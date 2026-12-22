@@ -209,11 +209,14 @@ predictive value here, so it is displayed but no longer moves the rank.)
 
 ### News
 
-**Where it comes from.** Only established newsrooms: Reuters, Bloomberg, WSJ,
+**Where it comes from.** First, established newsrooms: Reuters, Bloomberg, WSJ,
 Financial Times, AP, CNBC, Barron's and MarketWatch. Company headlines come
 from a Google News search restricted to those publishers (every item carries
-its publisher; anything else is dropped), with Yahoo Finance's ticker feed as
-a fallback. Market headlines come from the CNBC and WSJ Markets feeds and the
+its publisher; anything else is dropped). When fewer than three of those
+headlines actually name the company — common for quieter names — Yahoo
+Finance's ticker feed is added, labelled as such and **for reading only**: it
+mixes in promotional pieces and was not part of the back-test, so it never
+counts towards the tone or the rank. Market headlines come from the CNBC and WSJ Markets feeds and the
 Google News business section, filtered the same way. Quote pages and
 automated "stock outperforms competitors" recaps are discarded.
 
@@ -273,6 +276,32 @@ totals are assembled as *last full year + this year so far − the same stretch
 a year earlier* (which survives odd fiscal calendars), share counts are put on
 today's split basis, and a company's pre-reorganisation history is joined on.
 
+**When the SEC's summary feed is not enough.** For some companies that feed
+runs months behind the filings (in late 2026: Citigroup, NextEra, Duke,
+Southern, Dominion, Prologis, Williams), and it omits figures reported per
+share class (Visa, Berkshire). The app then reads the newest report's own data
+file directly. If figures are ever still behind the latest report, the stock's
+page says so. Companies whose download failed are retried every ten minutes.
+
+**Restated sales, spin-offs.** When last year's sales have since been restated,
+growth compares like with like, and the 12-month total uses the restated figure
+(Bank of America, Occidental in 2026). If the last annual report was still on
+the old basis no valid total exists, so sales, margin and price/sales stay
+blank until the next one (Honeywell, S&P Global). A note says so, and also when
+profit includes businesses that left.
+
+**Results dates.** Where Yahoo's calendar is unavailable, the next results date
+is estimated from last year's announcement for the same quarter and shown with
+a "~". Checked against Yahoo's dates for 126 companies: usually the same day,
+within a week for all but a handful.
+
+**Why some figures are blank.** No price/earnings for a company that made a
+loss; no return on equity or price/book when liabilities exceed assets; no
+profit growth when last year was a loss or included a business since sold; no
+free cash flow for banks and brokers (theirs follows deposits and trading) or
+where investment spending is not reported in a standard form; no company value
+for Charter, where partners hold a large stake outside the filed share count.
+
 **What they are worth for the rank — tested.** Fifteen ratios were rebuilt as
 they stood on each past day and run through the same 7-year walk-forward test
 as the price model (rank correlation with the next month's return, measured
@@ -280,12 +309,12 @@ within sectors):
 
 | Signal | Rank IC | t |
 | --- | --- | --- |
-| Value (earnings, cash flow, book, sales vs price) | −0.006 | −0.2 |
-| Quality (profitability, returns on capital) | −0.011 | −1.0 |
-| Growth (sales, profit) | +0.014 | +0.7 |
+| Value (earnings, cash flow, book, sales vs price) | −0.005 | −0.2 |
+| Quality (profitability, returns on capital) | −0.011 | −0.9 |
+| Growth (sales, profit) | +0.016 | +0.9 |
 | Conservative (low asset growth, buybacks, low accruals) | +0.004 | +0.3 |
 | Price model alone | +0.026 | +2.4 |
-| Price model + all 15 ratios | +0.019 | +1.7 |
+| Price model + all 15 ratios | +0.019 | +1.6 |
 
 Nothing was significant at 1, 3, 6 or 12 months, and adding the ratios made
 the ranking worse. That is what research would lead you to expect for 126 of
@@ -338,15 +367,16 @@ scan is served and flagged rather than an error.
 
 **Datacenter-IP fallback.** Some hosts (e.g. Render/AWS) get 429 from Yahoo's
 crumb endpoint, which blocks consensus, estimates and the analyst history. On
-such hosts the engine ranks on the price model alone (still validated), and
-the live tilt falls back to Yahoo's crumb-free *insights* endpoint (one
-research provider's rating + target, labelled by provider, e.g. "Argus Buy")
-plus news tone.
+such hosts the engine ranks on the price model alone (still validated), the
+live tilt uses news tone only, and analyst ratings and estimates are left
+blank. (Yahoo's *insights* endpoint used to offer one provider's rating
+without a crumb; it no longer returns ratings.) Company financials, news and
+estimated results dates still work there.
 
 **Persistence.** The track record and analyst-history cache live in `data/`
 (git-ignored), or in `DATA_DIR` if set. On hosts with an ephemeral filesystem
 (Render's free plan) that directory is wiped on every restart, so the live
-track record will not accumulate there — attach a persistent disk and point
+track record will not accumulate there, and the app says so — attach a persistent disk and point
 `DATA_DIR` at it, or run the app somewhere with a real disk.
 
 ## Architecture

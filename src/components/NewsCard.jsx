@@ -59,7 +59,8 @@ export default function NewsCard({ news }) {
           <NewspaperIcon fontSize="small" color="primary" /> In the news
         </Typography>
         <Typography sx={{ fontSize: "0.68rem", color: "text.secondary", mb: 1 }}>
-          Only {(news.publishers || []).join(", ")}.
+          Market headlines from {(news.publishers || []).join(", ")}. Only these count
+          towards the tone.
           {m && m.pos + m.neg >= 3 && (
             <>
               {" "}

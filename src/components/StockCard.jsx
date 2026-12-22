@@ -33,9 +33,9 @@ function FreshInfo({ stock }) {
     <Box sx={{ display: "flex", columnGap: 1.4, rowGap: 0.3, mt: 0.9, flexWrap: "wrap" }}>
       {a && (
         <Typography sx={cell}>
-          {stock.analyst.provider || "Analysts"}{" "}
+          Analysts{" "}
           <Box component="b" sx={b(toneColor(theme, a.tone))}>{a.label}</Box>
-          {!stock.analyst.provider && <> ({stock.analyst.count})</>}
+          {" "}({stock.analyst.count})
         </Typography>
       )}
       {up != null && (
@@ -280,11 +280,11 @@ export default function StockCard({ stock, onSelect }) {
           {stock.earningsInDays != null && stock.earningsInDays <= 14 && (
             <Chip
               size="small"
-              label={stock.earningsInDays === 0 ? "Earnings today" : `Earnings ${stock.earningsInDays}d`}
+              label={stock.earningsInDays === 0 ? "Earnings today" : `Earnings ${stock.earningsEstimated ? "~" : ""}${stock.earningsInDays}d`}
               color="warning"
               variant="outlined"
               sx={{ fontSize: "0.62rem", height: 22 }}
-              title={`Next earnings ${stock.earningsDate} — expect extra volatility`}
+              title={`Next earnings ${stock.earningsEstimated ? "expected around " : ""}${stock.earningsDate} — expect extra volatility`}
             />
           )}
         </Stack>

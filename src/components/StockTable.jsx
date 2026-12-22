@@ -118,7 +118,7 @@ export default function StockTable({ stocks, showShariah = true, onSelect }) {
                   {s.prediction?.pBeat != null ? s.prediction.pBeat.toFixed(0) + "%" : "–"}
                 </TableCell>
                 <TableCell align="right" sx={{ ...num, ...wide, color: toneColor(theme, a?.tone ?? 0) }}>
-                  {a ? `${a.label} (${s.analyst.provider || s.analyst.count})` : "–"}
+                  {a ? `${a.label} (${s.analyst.count})` : "–"}
                 </TableCell>
                 <TableCell align="right" sx={{ ...num, color: deltaColor(theme, up) }}>{up != null ? fmtPct(up) : "–"}</TableCell>
                 <TableCell align="right" sx={{ ...num, ...wide, color: toneColor(theme, e?.tone ?? 0) }}>{e ? e.label : "–"}</TableCell>

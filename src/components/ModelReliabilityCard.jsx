@@ -57,7 +57,7 @@ function Metric({ label, value, color, help }) {
   );
 }
 
-export default function ModelReliabilityCard({ model, fresh, study, filings }) {
+export default function ModelReliabilityCard({ model, fresh, study, filings, track }) {
   const theme = useTheme();
   if (!model) return null;
   const good = deltaColor(theme, 1);
@@ -69,7 +69,7 @@ export default function ModelReliabilityCard({ model, fresh, study, filings }) {
   const edgeColor = strength === "modest" ? good : strength === "weak" ? warn : bad;
   const cmp = model.compare;
   const liveCov = fresh?.coverage;
-  const hasLive = liveCov && (liveCov.estimates > 0 || liveCov.news > 0 || liveCov.analyst > 0);
+  const hasLive = liveCov && (liveCov.estimates > 0 || liveCov.tone > 0 || liveCov.analyst > 0);
 
   return (
     <Card>
@@ -142,9 +142,13 @@ export default function ModelReliabilityCard({ model, fresh, study, filings }) {
               label="Live tilt"
               value={`up to ${Math.round((fresh.blendWeight ?? 0) * 100)}% of rank`}
               color={theme.palette.primary.main}
-              help={`EPS-estimate revisions (${liveCov.estimates}, no free history to test) and news tone (${liveCov.news})${
-                fresh.usesLiveAnalyst ? `, plus live analyst ratings (${liveCov.analyst})` : ""
-              }. Small weight, scaled down when a stock has only part of it, and scored forward by the live track record.`}
+              help={`${
+                liveCov.estimates > 0
+                  ? `EPS-estimate revisions (${liveCov.estimates}, no free history to test) and news tone (${liveCov.tone})`
+                  : `News tone only (${liveCov.tone} companies): analyst estimates are not available on this server`
+              }${
+                fresh.usesLiveAnalyst && liveCov.analyst > 0 ? `, plus live analyst ratings (${liveCov.analyst})` : ""
+              }. Small weight, scaled down when a stock has only part of it${track?.temporary ? "" : ", and scored forward by the live track record"}.`}
             />
           )}
           {study && (

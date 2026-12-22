@@ -400,7 +400,7 @@ export default function App() {
                 market={data.market}
               />
               <NewsCard news={data.news} />
-              <ModelReliabilityCard model={data.model} fresh={data.freshInfo} study={data.news?.study} filings={data.filings} />
+              <ModelReliabilityCard model={data.model} fresh={data.freshInfo} study={data.news?.study} filings={data.filings} track={data.trackRecord} />
               <TrackRecordCard
                 track={data.trackRecord}
                 horizonDays={data.horizonDays}
@@ -521,7 +521,7 @@ export default function App() {
           }}
         >
           Data: Yahoo Finance (prices, analyst actions, estimates){data?.filings?.covered ? " · SEC EDGAR (company financials and filings)" : ""} · Reuters,
-          Bloomberg, WSJ, FT, AP, CNBC, Barron&apos;s, MarketWatch (news){data?.model?.trainedThrough ? ` · Model retrained each trading day on ${data.model.trainedRows?.toLocaleString()} stock-days through ${data.model.trainedThrough}` : ""}{" "}
+          Bloomberg, WSJ, FT, AP, CNBC, Barron&apos;s, MarketWatch (news; Yahoo Finance headlines where they have few){data?.model?.trainedThrough ? ` · Model retrained each trading day on ${data.model.trainedRows?.toLocaleString()} stock-days through ${data.model.trainedThrough}` : ""}{" "}
           · Live info refreshed every 30 minutes · Prices every 5 minutes
         </Typography>
       </Box>

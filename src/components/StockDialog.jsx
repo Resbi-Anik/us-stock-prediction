@@ -66,8 +66,9 @@ export default function StockDialog({ stock, model, fresh, onClose }) {
   const a = analystMeta(stock.analyst);
   const e = estimatesMeta(stock.estimates);
   const n = newsMeta(stock.news);
-  const st = stock.stats;
+  const st = stock.stats || {};
   const fl = stock.filings;
+  const marketCap = st.marketCap ?? fl?.marketCap;
   const pit = stock.analystPit;
   const good = deltaColor(theme, 1);
   const bad = theme.palette.error.main;
@@ -101,7 +102,7 @@ export default function StockDialog({ stock, model, fresh, onClose }) {
           {stock.sector && <Chip size="small" label={stock.sector} variant="outlined" sx={{ fontSize: "0.62rem", height: 22, color: "text.secondary" }} />}
           {stock.shariah && <Chip size="small" label="☪ approx. Shariah" color="success" variant="outlined" sx={{ fontSize: "0.62rem", height: 22 }} />}
           {stock.earningsDate && stock.earningsInDays != null && (
-            <Chip size="small" label={`Earnings ${stock.earningsDate}`} color={stock.earningsInDays <= 14 ? "warning" : "default"} variant="outlined" sx={{ fontSize: "0.62rem", height: 22 }} />
+            <Chip size="small" label={`Earnings ${stock.earningsEstimated ? "expected ~" : ""}${stock.earningsDate}`} color={stock.earningsInDays <= 14 ? "warning" : "default"} variant="outlined" sx={{ fontSize: "0.62rem", height: 22 }} />
           )}
         </Stack>
 
@@ -191,7 +192,7 @@ export default function StockDialog({ stock, model, fresh, onClose }) {
             <Box sx={grid}>
               {a && (
                 <Fact
-                  label={stock.analyst.provider ? `${stock.analyst.provider} rating` : `Consensus (${stock.analyst.count} analysts)`}
+                  label={`Consensus (${stock.analyst.count} analysts)`}
                   value={a.label}
                   color={toneColor(theme, a.tone)}
                 />
@@ -292,6 +293,11 @@ export default function StockDialog({ stock, model, fresh, onClose }) {
               )}
               {fl.liabilitiesPct != null && <Fact label="Liabilities / assets" value={fl.liabilitiesPct + "%"} />}
             </Box>
+            {fl.notes?.map((note) => (
+              <Typography key={note} sx={{ fontSize: "0.7rem", color: "text.secondary", mt: 0.8 }}>
+                Note: {note}
+              </Typography>
+            ))}
             {fl.recent?.length > 0 && (
               <Box sx={{ mt: 1 }}>
                 {fl.recent.map((f, i) => (
@@ -310,10 +316,10 @@ export default function StockDialog({ stock, model, fresh, onClose }) {
           </Section>
         )}
 
-        {st && (
+        {(marketCap != null || stock.fiftyTwoWeekHigh != null) && (
           <Section title="Key facts">
             <Box sx={grid}>
-              {st.marketCap != null && <Fact label="Market cap" value={fmtCap(st.marketCap)} />}
+              {marketCap != null && <Fact label="Market cap" value={fmtCap(marketCap)} />}
               {st.forwardPE != null && <Fact label="Forward P/E" value={st.forwardPE} />}
               {st.trailingPE != null && <Fact label="Trailing P/E" value={st.trailingPE} />}
               {st.revenueGrowthPct != null && <Fact label="Revenue growth (yoy)" value={fmtPct(st.revenueGrowthPct)} color={deltaColor(theme, st.revenueGrowthPct)} />}
@@ -334,6 +340,10 @@ export default function StockDialog({ stock, model, fresh, onClose }) {
             note={
               [
                 n && `Tone over the last week: ${n.label} (${stock.news.pos} positive, ${stock.news.neg} negative of ${stock.news.total}).`,
+                !n &&
+                  (stock.news.searchFailed
+                    ? "The newsroom search did not respond, so the tone could not be judged."
+                    : "Too little from the listed newsrooms to judge the tone this week."),
                 stock.news.sources?.length > 0 && `From ${stock.news.sources.slice(0, 5).join(", ")}.`,
               ]
                 .filter(Boolean)

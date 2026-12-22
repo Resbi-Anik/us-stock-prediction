@@ -146,3 +146,62 @@ test("news summary: recent, on-topic headlines dominate; a lone headline is damp
   const both = N.summariseNews([h(1, 0, true, true), h(-1, 0, false, true)], now);
   assert.ok(both.sentiment > 0, "a named positive outweighs an equally strong unnamed negative");
 });
+
+test("headlines from outside the listed newsrooms are shown but never scored", () => {
+  const now = Date.parse("2026-12-22T00:00:00Z");
+  const item = (title, source) => ({ title, link: "l", ts: now - 3600000, source });
+  const heads = N.prepareHeadlines(
+    [item("Honeywell beats profit estimates and raises outlook", "Yahoo Finance"), item("Honeywell stock soars on record quarter results", "Yahoo Finance")],
+    ["honeywell"],
+    { now, requirePublisher: false }
+  );
+  const only = N.summariseNews(heads, now);
+  assert.equal(only.sentiment, null);
+  assert.equal(only.pos + only.neg, 0);
+  assert.equal(only.headlines.length, 2);
+  assert.ok(only.headlines.every((h) => h.tone === 0));
+  const mixed = N.summariseNews([...heads, ...N.prepareHeadlines([item("Honeywell cuts full-year outlook on weak demand", "Reuters")], ["honeywell"], { now })], now);
+  assert.ok(mixed.sentiment < 0);
+  assert.equal(mixed.total, 1);
+});
+
+test("a company changing its own forecast is news; a bank changing one is an opinion", () => {
+  const now = Date.parse("2026-12-22T00:00:00Z");
+  const read = (title, keys, broker) =>
+    N.prepareHeadlines([{ title, link: "l", ts: now - 3600000, source: "Reuters" }], keys, { now, broker })[0];
+  for (const [title, key, sign] of [
+    ["UnitedHealth raises 2025 profit forecast", "unitedhealth", 1],
+    ["Philip Morris trims annual profit forecast amid nicotine pouch uncertainty", "philip morris", -1],
+    ["ConocoPhillips cuts outlook, logs lower earnings", "conocophillips", -1],
+  ]) {
+    const h = read(title, [key], false);
+    assert.equal(Math.sign(h.tone), sign, title);
+    assert.equal(h.event, "guidance");
+  }
+  assert.equal(read("Goldman cuts oil price forecast", ["goldman"], true).tone, 0);
+  // "upgrades" to a product is not an analyst upgrade
+  assert.equal(read("Apple unveils AI-powered upgrades to its devices", ["apple"], false).tone, 0);
+});
+
+test("a failed search is tried again before giving up", async () => {
+  let calls = 0;
+  const flaky = (failures) => async () => {
+    if (calls++ < failures) throw new Error("dropped");
+    return "ok";
+  };
+  assert.equal(await N.withRetry(flaky(2), [1, 1]), "ok");
+  assert.equal(calls, 3);
+  calls = 0;
+  await assert.rejects(N.withRetry(flaky(9), [1, 1]), /dropped/);
+  assert.equal(calls, 3);
+});
+
+test("a search that keeps failing is left alone for a while", async () => {
+  let now = 0, calls = 0, up = false;
+  const ask = N.circuit(2, 1000, () => now);
+  const fn = async () => { calls++; if (!up) throw new Error("down"); return "ok"; };
+  for (let i = 0; i < 5; i++) await assert.rejects(ask(fn));
+  assert.equal(calls, 2);
+  now = 1001; up = true;
+  assert.equal(await ask(fn), "ok");
+});

@@ -227,10 +227,6 @@ function attachFreshInfo(analyzed, fresh, analystValidated) {
     s.earningsDate = f.earningsDate || null;
     const d = f.earningsDate ? Math.round((new Date(f.earningsDate) - now) / 86400000) : null;
     s.earningsInDays = d == null || d < 0 ? null : d + 0; // null when stale; -0 -> 0
-    // the fallback provider ships only a raw target price; compute upside here
-    if (s.analyst && s.analyst.targetUpsidePct == null && s.analyst.targetMeanPrice != null && s.price > 0) {
-      s.analyst.targetUpsidePct = fin((s.analyst.targetMeanPrice / s.price - 1) * 100, 1);
-    }
   }
   const comp = (w, pick) => ({
     w,
@@ -308,12 +304,24 @@ function buildNewsPulse(analyzed, fresh) {
   };
 }
 
-/** Attach each company's SEC-filing facts; returns how many have them. */
+/**
+ * Attach each company's SEC-filing facts; returns how many have them. Where no
+ * confirmed results date is known, one is estimated from last year's.
+ */
 function attachFilings(analyzed, fund) {
   let covered = 0;
   const now = Date.now();
   for (const s of analyzed) {
-    s.filings = edgar.describe(fund.bySymbol[s.symbol], s.price, data.series[s.symbol]?.splits, s.symbol, now);
+    s.filings = edgar.describe(fund.bySymbol[s.symbol], s.price, data.series[s.symbol]?.splits, { symbol: s.symbol, now });
+    const est = fund.bySymbol[s.symbol]?.nextResults;
+    if (s.earningsInDays == null && est) {
+      const d = Math.ceil((Date.parse(est + "T00:00:00Z") - now) / 86400000);
+      if (d >= 0) {
+        s.earningsDate = est;
+        s.earningsInDays = d + 0;
+        s.earningsEstimated = true;
+      }
+    }
     if (s.filings) covered++;
   }
   return covered;
@@ -498,6 +506,8 @@ async function runScreen() {
   // 5) forward track record: snapshot today's ranking, score matured ones
   track.record(sess.asOf, analyzed);
   const trackRecord = track.summary(forwardReturnFn(sess.liveBar));
+  // Render wipes the disk on every restart unless one is attached (DATA_DIR)
+  trackRecord.temporary = !!process.env.RENDER && !process.env.DATA_DIR;
 
   const scored = new Set(analyzed.map((s) => s.symbol));
   const k = market.adj.length - 1;
@@ -532,6 +542,7 @@ async function runScreen() {
       fetchedAt: freshInfo.fetchedAt,
       mode: freshInfo.mode,
       coverage: freshInfo.coverage,
+      newsFailed: freshInfo.newsFailed || 0,
       blendWeight: LIVE_TILT,
       usesLiveAnalyst: !analystValidated,
     },

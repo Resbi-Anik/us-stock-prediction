@@ -11,6 +11,12 @@
  *   www.sec.gov/files/company_tickers.json        ticker -> CIK
  *   data.sec.gov/api/xbrl/companyfacts/CIK#.json  all reported facts
  *   data.sec.gov/submissions/CIK#.json            list of filings
+ *   www.sec.gov/Archives/.../<report>_htm.xml     one report's own data file
+ *
+ * The companyfacts feed sometimes runs months behind for a company (Citigroup
+ * and several utilities in 2026), and it leaves out figures reported per share
+ * class (Visa, Berkshire). In both cases the newest report's own data file is
+ * read directly and joined on.
  *
  * The SEC requires automated clients to identify themselves with a contact
  * address, and asks for at most 10 requests a second. The address is read
@@ -50,7 +56,11 @@ const FACTS_TTL_MS = 24 * 60 * 60 * 1000; // filings arrive quarterly; daily is 
 const FIRST_YEAR = 2014; // keep facts for periods ending from here on
 const CONCURRENCY = 1; // a company file can be tens of MB unpacked: one at a time keeps memory flat
 const REQUEST_GAP_MS = 120; // stay well under the SEC's 10 requests a second
-const RETRY_MS = 60 * 60 * 1000; // after a failed download
+const RETRY_MS = 60 * 60 * 1000; // after a total failure
+const PARTIAL_RETRY_MS = 10 * 60 * 1000; // when only some companies failed
+const MAX_PARTIAL_RETRIES = 5; // then wait for the next daily refresh
+const FILE_VERSION = 3; // bump when the compact form changes, so old copies are re-read
+const LAG_DAYS = 20; // figures ending this far before the latest report's period are behind it
 const DAY_MS = 86400000;
 const STALE_DAYS = 120; // a figure this far behind the latest report is not used
 
@@ -72,8 +82,16 @@ const FLOW_TAGS = {
     "NetCashProvidedByUsedInOperatingActivities",
     "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations",
   ],
-  capex: ["PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireProductiveAssets"],
+  capex: [
+    "PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireProductiveAssets",
+    "PaymentsToAcquireMachineryAndEquipment",
+    "PaymentsToAcquireOtherProductiveAssets", "PaymentsToAcquireOtherPropertyPlantAndEquipment",
+  ],
 };
+// Oil producers split investment in two; "other property" alone would be a
+// small part of it, so the two are added up.
+const OIL_CAPEX = "PaymentsToAcquireOilAndGasPropertyAndEquipment";
+const OTHER_CAPEX = "PaymentsToAcquireOtherPropertyPlantAndEquipment";
 const STOCK_TAGS = {
   assets: ["Assets"],
   liabilities: ["Liabilities"],
@@ -84,9 +102,10 @@ const SHARE_TAGS = [
   "WeightedAverageNumberOfSharesOutstandingBasic",
 ];
 
-// Reported share counts are in a different class from the traded ticker:
-// Berkshire reports Class A equivalents, and one A share = 1,500 B shares.
-const SHARE_SCALE = { "BRK-B": 1500 };
+// Companies whose per-share figures are only reported per share class: which
+// class the ticker is. Profit / that class's earnings per share gives the
+// share count on the traded class's own basis.
+const TRADED_CLASS = { V: "CommonClassAMember", "BRK-B": "EquivalentClassBMember" };
 
 // A reorganisation gives a company a new SEC registration and its history
 // stays under the old one; these are read too and joined on.
@@ -105,9 +124,9 @@ const FUND_STUDY = {
   years: 7,
   ratios: 15,
   // rank correlation with the next month's sector-relative return, and its t-stat
-  value: { ic: -0.006, t: -0.2 },
-  quality: { ic: -0.011, t: -1.0 },
-  growth: { ic: 0.014, t: 0.7 },
+  value: { ic: -0.005, t: -0.2 },
+  quality: { ic: -0.011, t: -0.9 },
+  growth: { ic: 0.016, t: 0.9 },
   conservative: { ic: 0.004, t: 0.3 },
   rankIc: { model: 0.026, withFundamentals: 0.019 },
   horizonsMonths: [1, 3, 6, 12],
@@ -128,7 +147,7 @@ const FORMS = new Set(["10-K", "10-Q", "10-K/A", "10-Q/A", "20-F", "40-F"]);
  * reported (later filings repeat old periods as comparatives; using the first
  * keeps the date the number actually became public).
  */
-function mergeTags(gaap, tags, unit, { largest = false } = {}) {
+function mergeTags(gaap, tags, unit, { total = null } = {}) {
   const seen = new Map();
   const minEnd = dayNum(FIRST_YEAR + "-01-01");
   tags.forEach((tag, priority) => {
@@ -150,12 +169,13 @@ function mergeTags(gaap, tags, unit, { largest = false } = {}) {
       // The earliest filing always wins, whichever tag it used: a company that
       // switches tags re-reports old periods under the new one a year later,
       // and that must not push back the date the number became public. Within
-      // one filing the preferred tag wins — except for revenue, where the
-      // LARGEST does: some companies tag only part of their sales with the
-      // preferred tag (a REIT's non-lease income), and total revenue is by
-      // definition the biggest.
-      const better =
-        !prev || row[3] < prev[3] || (row[3] === prev[3] && largest && row[2] > prev[2]);
+      // one filing the preferred tag wins — except for revenue. There the
+      // stated total does; without one, the LARGEST: some companies tag only
+      // part of their sales with the preferred tag (a REIT's non-lease
+      // income). A figure above the stated total is a gross amount before
+      // netting (Williams), not sales.
+      const beats = total && (tag === total || (tags[prev?.[4]] !== total && row[2] > prev?.[2]));
+      const better = !prev || row[3] < prev[3] || (row[3] === prev[3] && beats);
       if (better) seen.set(key, row);
     }
   });
@@ -213,14 +233,153 @@ function extractFacts(json) {
   const gaap = json?.facts?.["us-gaap"] || {};
   const out = { flows: {}, stocks: {}, shares: [] };
   for (const [k, tags] of Object.entries(FLOW_TAGS)) {
-    out.flows[k] = mergeTags(gaap, tags, "USD", { largest: k === "revenue" });
+    out.flows[k] = mergeTags(gaap, tags, "USD", { total: k === "revenue" ? "Revenues" : null });
+  }
+  const oil = mergeTags(gaap, [OIL_CAPEX], "USD");
+  if (oil.length) {
+    const other = new Map(mergeTags(gaap, [OTHER_CAPEX], "USD").map((r) => [r[0] + ":" + r[1], r[2]]));
+    const main = mergeTags(gaap, FLOW_TAGS.capex.filter((t) => t !== OTHER_CAPEX), "USD");
+    const have = new Set(main.map((r) => r[0] + ":" + r[1]));
+    const added = oil
+      .filter((r) => !have.has(r[0] + ":" + r[1]))
+      .map((r) => [r[0], r[1], r[2] + (other.get(r[0] + ":" + r[1]) || 0), r[3]]);
+    out.flows.capex = [...main, ...added].sort((a, b) => a[1] - b[1] || a[0] - b[0]);
   }
   for (const [k, tags] of Object.entries(STOCK_TAGS)) out.stocks[k] = mergeTags(gaap, tags, "USD");
   out.shares = reconcileShares(
     mergeTags(gaap, SHARE_TAGS, "shares"),
     impliedShares(gaap, out.flows.netIncome)
   );
+  out.cover = coverShares(json?.facts?.dei);
+  out.basis = comparisonBasis(gaap);
   return out;
+}
+
+/** Latest share count stated on a report's cover page: [end, value, filed] or null. */
+function coverShares(dei) {
+  const rows = dei?.EntityCommonStockSharesOutstanding?.units?.shares || [];
+  let best = null;
+  for (const r of rows) {
+    if (!r.end || !r.filed || !(r.val > 0)) continue;
+    const row = [dayNum(r.end), r.val, dayNum(r.filed)];
+    // several rows on one date are separate share classes: no single usable count
+    if (best && row[0] === best[0] && row[1] !== best[1] && row[2] === best[2]) best = [row[0], null, row[2]];
+    else if (!best || row[0] > best[0] || (row[0] === best[0] && row[2] > best[2])) best = row;
+  }
+  return best && best[1] ? best : null;
+}
+
+const DISCONTINUED_TAGS = [
+  "IncomeLossFromDiscontinuedOperationsNetOfTax",
+  "IncomeLossFromDiscontinuedOperationsNetOfTaxAttributableToReportingEntity",
+];
+
+/**
+ * After a spin-off or sale, last year's figures are restated without the
+ * business that left. This keeps what is needed to compare like with like:
+ *   end   end of the latest period
+ *   cur   sales, year to date       prev   the same stretch last year, as first
+ *   again the same stretch last year as restated in the newest report
+ *   disc  this year's profit from businesses sold or spun off
+ */
+function comparisonBasis(gaap) {
+  const rowsOf = (tag) => (gaap[tag]?.units?.USD || []).filter((r) => r.start && r.filed && FORMS.has(r.form));
+  let out = null;
+  for (const tag of FLOW_TAGS.revenue) {
+    const rows = rowsOf(tag);
+    if (!rows.length) continue;
+    const end = rows.reduce((m, r) => (r.end > m ? r.end : m), "");
+    if (out && dayNum(end) <= out.end) continue;
+    const cur = rows.filter((r) => r.end === end).sort((a, b) => (a.start < b.start ? -1 : 1))[0];
+    const e = dayNum(cur.end) - 365, s = dayNum(cur.start) - 365;
+    const prior = rows
+      .filter((r) => near(dayNum(r.end), e, 20) && near(dayNum(r.start), s, 20))
+      .sort((a, b) => (a.filed < b.filed ? -1 : 1));
+    out = {
+      end: dayNum(end),
+      cur: cur.val,
+      prev: prior.length ? prior[0].val : null,
+      again: prior.length ? prior[prior.length - 1].val : null,
+      disc: null,
+    };
+  }
+  if (!out) return null;
+  for (const tag of DISCONTINUED_TAGS) {
+    const rows = rowsOf(tag).filter((r) => dayNum(r.end) === out.end);
+    if (!rows.length) continue;
+    out.disc = rows.sort((a, b) => (a.start < b.start ? -1 : 1))[0].val;
+    break;
+  }
+  return out;
+}
+
+const INSTANCE_TAGS = new Set([
+  OIL_CAPEX,
+  ...Object.values(FLOW_TAGS).flat(),
+  ...Object.values(STOCK_TAGS).flat(),
+  ...SHARE_TAGS,
+  ...DISCONTINUED_TAGS,
+  "EarningsPerShareDiluted",
+  "EarningsPerShareBasic",
+  "EntityCommonStockSharesOutstanding",
+]);
+
+/**
+ * One report's own XBRL data file -> the same shape as the companyfacts feed,
+ * so everything downstream treats the two alike.
+ *
+ * Only company-wide figures are taken: a value broken down by segment, or
+ * belonging to a subsidiary that files jointly (utilities do this), carries a
+ * dimension and is skipped. The one exception is earnings per share of the
+ * traded class, for companies that report it no other way.
+ */
+function parseInstance(xml, { cik, filed, form, tradedClass = null }) {
+  const contexts = new Map();
+  for (const m of xml.matchAll(/<(?:\w+:)?context\b[^>]*\bid="([^"]+)"[^>]*>([\s\S]*?)<\/(?:\w+:)?context>/g)) {
+    const body = m[2];
+    const who = body.match(/<(?:\w+:)?identifier\b[^>]*>\s*0*(\d+)\s*</);
+    if (!who || +who[1] !== +cik) continue;
+    const dims = [...body.matchAll(/dimension="([^"]+)"[^>]*>\s*([^<\s]+)/g)];
+    let cls = false;
+    if (dims.length) {
+      cls =
+        !!tradedClass &&
+        dims.length === 1 &&
+        /StatementClassOfStockAxis$/.test(dims[0][1]) &&
+        dims[0][2].split(":").pop() === tradedClass;
+      if (!cls) continue;
+    }
+    const start = body.match(/startDate>\s*([\d-]{10})/);
+    const end = body.match(/(?:endDate|instant)>\s*([\d-]{10})/);
+    if (end) contexts.set(m[1], { start: start ? start[1] : null, end: end[1], cls });
+  }
+  const facts = { "us-gaap": {}, dei: {} };
+  for (const m of xml.matchAll(/<(us-gaap|dei):(\w+)\b([^>]*)>([^<]*)</g)) {
+    if (!INSTANCE_TAGS.has(m[2])) continue;
+    const ref = m[3].match(/contextRef="([^"]+)"/);
+    const ctx = ref && contexts.get(ref[1]);
+    const val = m[4].trim() === "" ? NaN : Number(m[4]);
+    if (!ctx || !Number.isFinite(val)) continue;
+    const perShare = m[2].startsWith("EarningsPerShare");
+    if (ctx.cls && !perShare) continue;
+    const unit = perShare ? "USD/shares" : /Shares/.test(m[2]) ? "shares" : "USD";
+    const tag = (facts[m[1]][m[2]] = facts[m[1]][m[2]] || { units: {} });
+    (tag.units[unit] = tag.units[unit] || []).push({
+      ...(ctx.start ? { start: ctx.start } : {}),
+      end: ctx.end,
+      val,
+      filed,
+      form,
+    });
+  }
+  return { facts };
+}
+
+/** End of the latest period with a profit or sales figure (day number, 0 if none). */
+function latestEnd(facts) {
+  let e = 0;
+  for (const k of ["netIncome", "revenue"]) for (const r of facts.flows[k] || []) if (r[1] > e) e = r[1];
+  return e;
 }
 
 /** Join two companies' compact facts, keeping the first report of each period. */
@@ -237,6 +396,9 @@ function mergeFacts(a, b) {
   const out = { flows: {}, stocks: {}, shares: join(a.shares, b.shares) };
   for (const k of Object.keys(FLOW_TAGS)) out.flows[k] = join(a.flows[k], b.flows[k]);
   for (const k of Object.keys(STOCK_TAGS)) out.stocks[k] = join(a.stocks[k], b.stocks[k]);
+  const newer = (x, y, at) => (!x ? y || null : !y ? x : at(y) > at(x) ? y : x);
+  out.cover = newer(a.cover, b.cover, (c) => c[0]);
+  out.basis = newer(a.basis, b.basis, (c) => c.end);
   return out;
 }
 
@@ -411,12 +573,25 @@ function snapshot(prep, day) {
   };
 }
 
+/**
+ * Yahoo lists spin-offs as odd-ratio "splits" (1.253) because the price was
+ * adjusted for them. They change the price, not the number of shares, so only
+ * true splits (2:1, 3:2, 1:8 ...) may restate a share count.
+ */
+function trueSplits(splits) {
+  const whole = (x) => Math.abs(x - Math.round(x)) < 0.002 && Math.round(x) >= 1;
+  return (splits || []).filter(({ ratio: r }) => r > 0 && (whole(r) || whole(1 / r) || whole(r * 2)));
+}
+
 /** Product of split ratios that took effect after day number `day`. */
 function splitFactorAfter(splits, day) {
   let f = 1;
   for (const s of splits || []) if (dayNum(s.date) > day) f *= s.ratio;
   return f;
 }
+
+/** Operating cash flow less investment; null unless the company reports both. */
+const freeCash = (snap) => (snap.cfo != null && snap.capex != null ? snap.cfo - snap.capex : null);
 
 const ratio = (a, b) => (a == null || b == null || !(b > 0) ? null : a / b);
 const growth = (a, b) => (a == null || b == null || !(b > 0) ? null : a / b - 1);
@@ -425,17 +600,16 @@ const growth = (a, b) => (a == null || b == null || !(b > 0) ? null : a / b - 1)
  * The ratios investors actually use, from a snapshot plus the price.
  * `price` must be the split-adjusted close; share counts are brought onto the
  * same (today's) share basis with the splits that happened after each filing.
- * shareScale converts reported shares into the traded class where they differ
- * (see SHARE_SCALE). Missing inputs give null, never a guess.
+ * Missing inputs give null, never a guess.
  */
-function ratios(snap, price, splits, shareScale = 1) {
+function ratios(snap, price, splits) {
   if (!snap) return null;
   const sharesNow =
-    snap.shares != null ? snap.shares * shareScale * splitFactorAfter(splits, snap.sharesFiled) : null;
+    snap.shares != null ? snap.shares * splitFactorAfter(splits, snap.sharesFiled) : null;
   const sharesPrev =
-    snap.sharesPrev != null ? snap.sharesPrev * shareScale * splitFactorAfter(splits, snap.sharesPrevFiled) : null;
+    snap.sharesPrev != null ? snap.sharesPrev * splitFactorAfter(splits, snap.sharesPrevFiled) : null;
   const mcap = sharesNow != null && price > 0 ? sharesNow * price : null;
-  const fcf = snap.cfo != null ? snap.cfo - (snap.capex || 0) : null;
+  const fcf = freeCash(snap);
   // beyond this it is a spin-off, merger or reverse split, not buybacks or issuance
   const shareGrowth = growth(sharesNow, sharesPrev);
   return {
@@ -461,7 +635,7 @@ function ratios(snap, price, splits, shareScale = 1) {
 
 // ---------- fetching ----------
 
-function httpGetJson(url) {
+function httpGet(url) {
   return new Promise((resolve, reject) => {
     const req = https.get(
       url,
@@ -469,7 +643,6 @@ function httpGetJson(url) {
         headers: {
           "User-Agent": `us-stock-weekly-picks ${contact()}`,
           "Accept-Encoding": "gzip",
-          Accept: "application/json",
         },
         timeout: 30000,
       },
@@ -481,7 +654,7 @@ function httpGetJson(url) {
           try {
             let buf = Buffer.concat(chunks);
             if (res.headers["content-encoding"] === "gzip") buf = zlib.gunzipSync(buf);
-            resolve(JSON.parse(buf.toString("utf8")));
+            resolve(buf.toString("utf8"));
           } catch (e) {
             reject(e);
           }
@@ -493,10 +666,10 @@ function httpGetJson(url) {
   });
 }
 
-async function getJson(url, retries = 2) {
+async function getText(url, retries = 2) {
   for (let a = 0; ; a++) {
     try {
-      return await httpGetJson(url);
+      return await httpGet(url);
     } catch (e) {
       // 404 = the SEC has nothing for this company; anything else may be transient
       if (a >= retries || /HTTP 404/.test(e.message)) throw e;
@@ -504,6 +677,8 @@ async function getJson(url, retries = 2) {
     }
   }
 }
+
+const getJson = async (url) => JSON.parse(await getText(url));
 
 const pad = (cik) => String(cik).padStart(10, "0");
 
@@ -563,25 +738,122 @@ function parseFilings(json, cik, limit = 6) {
   return out;
 }
 
+const isReportForm = (f) => f === "10-Q" || f === "10-K";
+const docUrl = (cik, accession, doc) =>
+  `https://www.sec.gov/Archives/edgar/data/${cik}/${accession.replace(/-/g, "")}/${doc}`;
+
+/** Annual and quarterly reports, newest first: [{form, period, filed, dataUrl}]. */
+function listReports(json, cik) {
+  const r = json?.filings?.recent;
+  if (!r) return [];
+  const out = [];
+  for (let i = 0; i < r.form.length; i++) {
+    if (!isReportForm(r.form[i]) || !r.reportDate[i]) continue;
+    out.push({
+      form: r.form[i],
+      period: r.reportDate[i],
+      filed: r.filingDate[i],
+      dataUrl: docUrl(cik, r.accessionNumber[i], r.primaryDocument[i].replace(/\.html?$/, "_htm.xml")),
+    });
+  }
+  return out;
+}
+
+/**
+ * When the next results are likely: the day last year's results for the same
+ * quarter were announced (8-K item 2.02), moved on 52 weeks so the weekday
+ * matches. If that has already passed (results are out, the report is still to
+ * be filed) the quarter after it is used. An estimate — companies confirm the
+ * date only weeks ahead. Older registrations' filing lists may be passed too.
+ */
+function estimateNextResults(lists, now = Date.now()) {
+  const subs = (Array.isArray(lists) ? lists : [lists]).filter((x) => x?.filings?.recent);
+  const reports = subs.flatMap((x) => listReports(x, 0)).sort((a, b) => (a.period < b.period ? -1 : 1));
+  if (!reports.length) return null;
+  const announcements = subs.flatMap(({ filings: { recent: r } }) =>
+    r.filingDate.filter((_, i) => r.form[i] === "8-K" && /\b2\.02\b/.test(r.items[i] || ""))
+  );
+  // last year's reports that came after the counterpart of the latest one
+  // (the next two quarters only, so a gap in the list never skips one)
+  const base = dayNum(reports[reports.length - 1].period) - 365;
+  const next = reports.filter((x) => dayNum(x.period) > base + LAG_DAYS && dayNum(x.period) < base + 230);
+  for (const rep of next) {
+    // the last results announcement up to the report itself
+    const said = announcements.filter((d) => d > rep.period && d <= rep.filed).sort().pop();
+    const est = dayNum(said || rep.filed) + 364;
+    if (est >= Math.floor(now / DAY_MS)) return isoOf(est);
+  }
+  return null;
+}
+
+/** Which reports must be read directly because the feed does not have them. */
+function reportsToRead(facts, reports, needsClass) {
+  if (!reports.length) return [];
+  const have = latestEnd(facts);
+  const behind = (r) => dayNum(r.period) > have + LAG_DAYS;
+  if (!behind(reports[0])) return needsClass ? [reports[0]] : [];
+  // the newest report has this year and the same stretch of last year; a missed
+  // annual report is needed too, to complete a trailing twelve months
+  return [reports[0], ...reports.slice(1).filter((r) => r.form === "10-K" && behind(r)).slice(0, 1)];
+}
+
 async function fetchCompany(symbol) {
   const map = await getCikMap();
   const cik = map[symbol.toUpperCase()] ?? map[symbol.toUpperCase().replace("-", ".")];
   if (!cik) throw new Error("no CIK for " + symbol);
   let facts = extractFacts(await getJson(`https://data.sec.gov/api/xbrl/companyfacts/CIK${pad(cik)}.json`));
   await sleep(REQUEST_GAP_MS);
+  let complete = true; // false = something failed and is worth another try soon
+  const failed = () => {
+    complete = false;
+    return null;
+  };
   for (const old of PREDECESSOR_CIKS[symbol] || []) {
-    const prior = await getJson(`https://data.sec.gov/api/xbrl/companyfacts/CIK${pad(old)}.json`).catch(() => null);
+    const prior = await getJson(`https://data.sec.gov/api/xbrl/companyfacts/CIK${pad(old)}.json`).catch(failed);
     if (prior) facts = mergeFacts(facts, extractFacts(prior));
     await sleep(REQUEST_GAP_MS);
   }
-  const filings = await getJson(`https://data.sec.gov/submissions/CIK${pad(cik)}.json`)
-    .then((j) => parseFilings(j, cik))
-    .catch(() => []);
+  const sub = await getJson(`https://data.sec.gov/submissions/CIK${pad(cik)}.json`).catch(failed);
   await sleep(REQUEST_GAP_MS);
-  return { symbol, cik, facts, filings };
+  const reports = listReports(sub, cik);
+  const tradedClass = TRADED_CLASS[symbol] || null;
+  for (const rep of reportsToRead(facts, reports, !!tradedClass)) {
+    const xml = await getText(rep.dataUrl).catch(failed);
+    if (xml) facts = mergeFacts(facts, extractFacts(parseInstance(xml, { cik, filed: rep.filed, form: rep.form, tradedClass })));
+    await sleep(REQUEST_GAP_MS);
+  }
+  let nextResults = estimateNextResults(sub);
+  if (!nextResults && sub) {
+    const older = [];
+    for (const old of PREDECESSOR_CIKS[symbol] || []) {
+      older.push(await getJson(`https://data.sec.gov/submissions/CIK${pad(old)}.json`).catch(failed));
+      await sleep(REQUEST_GAP_MS);
+    }
+    if (older.length) nextResults = estimateNextResults([sub, ...older]);
+  }
+  return {
+    symbol,
+    cik,
+    complete,
+    facts,
+    filings: parseFilings(sub, cik),
+    reportPeriod: reports.length ? reports[0].period : null,
+    nextResults,
+  };
 }
 
 // ---------- what the app shows ----------
+
+// For banks and brokers cash flow follows deposits and trading balances, not
+// the health of the business, so it is not shown.
+const LENDERS = new Set(["JPM", "BAC", "WFC", "C", "GS", "MS", "SCHW", "AXP"]);
+
+// Where partners own a large part through units exchangeable into shares, the
+// filed share count covers only part of the company.
+const PARTNER_UNITS = {
+  CHTR:
+    "Partners also own a large part of Charter through units exchangeable into shares. The filed share count leaves them out, so company value and the multiples based on it are not shown.",
+};
 
 const pct = (v, d = 1) => (v == null || !Number.isFinite(v) ? null : +(v * 100).toFixed(d));
 const mult = (y) => (y > 0 ? +(1 / y).toFixed(1) : null); // a yield -> a price multiple
@@ -589,32 +861,108 @@ const mult = (y) => (y > 0 ? +(1 / y).toFixed(1) : null); // a yield -> a price 
 /**
  * One company's filing-based facts for display: trailing-twelve-month results
  * as of now, the ratios that follow from today's price, and recent filings.
- * entry: {facts, filings}; returns null when nothing usable was filed.
+ * entry: {facts, filings, reportPeriod}; returns null when nothing usable was filed.
  */
-function describe(entry, price, splits, symbol, now = Date.now()) {
+/**
+ * Twelve-month sales are "last full year + this year so far - the same stretch
+ * a year earlier". When that earlier stretch has since been restated, the old
+ * figure must not be mixed with the new ones. The restated one is used when the
+ * annual report was already on the new basis, i.e. when what is left of last
+ * year runs at the same pace as the restated part. Otherwise no valid total
+ * can be formed until the next annual report: sales = null.
+ * Returns null when nothing was restated by more than 1%.
+ */
+function restatedSales(facts, total) {
+  const b = facts.basis;
+  const rows = facts.flows?.revenue || [];
+  const cur = rows.filter((r) => r[1] === b?.end).sort((x, y) => x[0] - y[0])[0];
+  if (!cur || !(b.again > 0) || !(total > 0)) return null;
+  const was = rows.find((r) => near(r[1], cur[1] - 365, 20) && near(r[0], cur[0] - 365, 20));
+  // a feed that lags holds the original; the newest report only the restated one
+  const prev = was && cur[2] === b.cur ? was[2] : b.prev;
+  if (!(prev > 0) || Math.abs(b.again / prev - 1) <= 0.01) return null;
+  const change = b.again / prev;
+  const out = { growth: b.cur / b.again - 1, change, sales: total };
+  const days = cur[1] - cur[0] + 1;
+  if (days > 330 || !was) return out; // a full year needs no assembling
+  const again = was[2] * change;
+  const rest = total - cur[2] + was[2] - again;
+  const pace = rest / (365 - days) / (again / days);
+  out.sales = pace > 0.8 && pace < 1.2 ? total + was[2] - again : null;
+  return out;
+}
+
+function describe(entry, price, splits, { symbol = null, now = Date.now() } = {}) {
   if (!entry || !entry.facts) return null;
   const today = Math.floor(now / DAY_MS) + 1; // everything filed up to and including today
   const snap = snapshot(prepare(entry.facts), today);
   if (!snap || today - dayNum(snap.periodEnd) > 270) return null; // stopped reporting
-  const r = ratios(snap, price, splits, SHARE_SCALE[symbol] || 1);
-  const report = (entry.filings || []).find((f) => f.form === "10-Q" || f.form === "10-K");
+  const real = trueSplits(splits);
+  const r = ratios(snap, price, real);
+  const report = (entry.filings || []).find((f) => isReportForm(f.form));
+  const notes = [];
+
+  // Company value uses the actual share count from the latest cover page when
+  // there is one; price / earnings keeps the diluted count, as is usual.
+  const pe = mult(r.earningsYield);
+  const cover = entry.facts.cover;
+  if (cover && r.marketCap && dayNum(snap.periodEnd) - cover[0] < STALE_DAYS && price > 0) {
+    const mcap = cover[1] * splitFactorAfter(real, cover[2]) * price;
+    if (mcap / r.marketCap > 0.7 && mcap / r.marketCap < 1.4) {
+      const k = r.marketCap / mcap;
+      r.marketCap = mcap;
+      for (const y of ["salesYield", "bookYield", "fcfYield"]) if (r[y] != null) r[y] *= k;
+    }
+  }
+
+  if (PARTNER_UNITS[symbol]) {
+    r.marketCap = r.salesYield = r.bookYield = r.fcfYield = null;
+    notes.push(PARTNER_UNITS[symbol]);
+  }
+  const lender = LENDERS.has(symbol);
+
+  // Businesses sold or spun off: compare the ones that remain, and say so.
+  const b = entry.facts.basis;
+  if (b && near(b.end, dayNum(snap.periodEnd), LAG_DAYS)) {
+    const re = restatedSales(entry.facts, snap.revenue);
+    if (re) {
+      r.revenueGrowth = re.growth;
+      if (Math.abs(re.change - 1) > 0.05) r.earningsGrowth = null; // last year's profit still includes them
+      const k = re.sales ? re.sales / snap.revenue : null;
+      snap.revenue = re.sales;
+      r.salesYield = k && r.salesYield != null ? r.salesYield * k : null;
+      for (const m of ["netMargin", "opMargin"]) r[m] = k && r[m] != null ? r[m] / k : null;
+      notes.push(
+        `Last year's sales have since been restated${b.disc ? " without businesses sold or spun off" : ""}, so sales growth compares like with like, year to date.${re.sales ? "" : " A comparable 12-month total is not available until the next annual report."}`
+      );
+    }
+    if (b.disc && snap.netIncome && Math.abs(b.disc / snap.netIncome) > 0.1) {
+      notes.push(
+        `Profit includes ${b.disc < 0 ? "a loss of " : ""}$${(Math.abs(b.disc) / 1e9).toFixed(1)}B from businesses since sold or spun off, so price / earnings and margin are not typical.`
+      );
+    }
+  }
+  const behind = entry.reportPeriod && dayNum(entry.reportPeriod) > dayNum(snap.periodEnd) + LAG_DAYS;
+  if (behind) notes.push(`A newer report (to ${entry.reportPeriod}) has been filed but is not in these figures yet.`);
   return {
     periodEnd: snap.periodEnd,
     revenue: snap.revenue,
     netIncome: snap.netIncome,
-    freeCashFlow: snap.cfo != null ? snap.cfo - (snap.capex || 0) : null,
+    freeCashFlow: lender ? null : freeCash(snap),
     marketCap: r.marketCap,
     revenueGrowthPct: pct(r.revenueGrowth),
     earningsGrowthPct: pct(r.earningsGrowth),
     netMarginPct: pct(r.netMargin),
     opMarginPct: pct(r.opMargin),
     roePct: pct(r.roe),
-    pe: mult(r.earningsYield),
+    pe,
     priceToSales: mult(r.salesYield),
     priceToBook: mult(r.bookYield),
-    fcfYieldPct: pct(r.fcfYield),
+    fcfYieldPct: lender ? null : pct(r.fcfYield),
     shareChangePct: pct(r.shareGrowth), // negative = the company bought back stock
     liabilitiesPct: pct(r.leverage, 0), // share of assets funded by liabilities
+    behind: !!behind,
+    notes,
     lastReport: report
       ? { ...report, daysAgo: Math.max(0, Math.floor((now - Date.parse(report.filed + "T00:00:00Z")) / DAY_MS)) }
       : null,
@@ -624,49 +972,77 @@ function describe(entry, price, splits, symbol, now = Date.now()) {
 
 // ---------- cached layer ----------
 
-let state = { fetchedAt: 0, bySymbol: {}, loaded: false };
+let state = { fetchedAt: 0, updatedAt: 0, bySymbol: {}, loaded: false };
 let inflight = null;
 let retryAt = 0;
+let partialTries = 0;
+let pending = []; // companies whose last download failed in whole or in part
+let lastError = null;
 
-function loadFromDisk() {
+function loadFromDisk(symbols) {
   if (state.loaded) return;
   state.loaded = true;
   const saved = store.readJson(FACTS_FILE);
-  if (saved && saved.bySymbol) state = { ...saved, loaded: true };
+  if (!saved || saved.version !== FILE_VERSION || !saved.bySymbol) return;
+  state = { fetchedAt: saved.fetchedAt, updatedAt: saved.fetchedAt, bySymbol: saved.bySymbol, loaded: true };
+  pending = symbols.filter((s) => !state.bySymbol[s] || state.bySymbol[s].complete === false);
 }
 
-async function refresh(symbols) {
+/** Fold downloaded rows into the previous copy; returns {bySymbol, got, pending}. */
+function applyRows(previous, symbols, rows) {
+  const bySymbol = { ...previous };
+  const again = [];
+  let got = 0;
+  symbols.forEach((sym, i) => {
+    const r = rows[i];
+    if (!r || r.error) {
+      again.push(sym); // keep the previous copy for a symbol that failed
+      return;
+    }
+    got++;
+    if (!r.complete) {
+      again.push(sym);
+      if (previous[sym]?.complete) return; // a full older copy beats a partial new one
+    }
+    const { symbol, ...entry } = r;
+    bySymbol[sym] = entry;
+  });
+  return { bySymbol, got, pending: again };
+}
+
+async function refresh(symbols, { all }) {
   const rows = await mapWithConcurrency(symbols, CONCURRENCY, fetchCompany);
-  const bySymbol = { ...state.bySymbol };
-  let fresh = 0;
-  for (const r of rows) {
-    if (!r || r.error) continue; // keep the previous copy for a symbol that failed
-    bySymbol[r.symbol] = { cik: r.cik, facts: r.facts, filings: r.filings };
-    fresh++;
-  }
-  if (!fresh) throw new Error("no company could be read from EDGAR");
-  state = { fetchedAt: Date.now(), bySymbol, loaded: true };
-  store.writeJson(FACTS_FILE, { fetchedAt: state.fetchedAt, bySymbol });
+  const next = applyRows(state.bySymbol, symbols, rows);
+  if (!next.got) throw new Error("no company could be read from EDGAR");
+  pending = next.pending;
+  const now = Date.now();
+  state = { fetchedAt: all ? now : state.fetchedAt, updatedAt: now, bySymbol: next.bySymbol, loaded: true };
+  store.writeJson(FACTS_FILE, { version: FILE_VERSION, fetchedAt: state.fetchedAt, bySymbol: state.bySymbol });
 }
 
 /**
  * Filing facts for the universe: { fetchedAt, bySymbol: {SYM: {cik, facts, filings}} }.
  * Never throws and never blocks on the network: it returns what is on hand
  * (possibly empty) and refreshes in the background when that is stale, so a
- * slow SEC response cannot delay a ranking. `wait` forces a first load.
+ * slow SEC response cannot delay a ranking. Companies that failed are retried
+ * within minutes rather than at the next daily refresh. `wait` forces a load.
  */
 async function getFundamentals(symbols, { wait = false } = {}) {
   if (!enabled()) return { fetchedAt: null, bySymbol: {}, enabled: false, refreshing: false, error: null };
-  loadFromDisk();
+  loadFromDisk(symbols);
   const now = Date.now();
-  if (now - state.fetchedAt > FACTS_TTL_MS && now >= retryAt && !inflight) {
-    inflight = refresh(symbols)
+  const all = now - state.fetchedAt > FACTS_TTL_MS;
+  const some = !all && pending.length > 0 && partialTries < MAX_PARTIAL_RETRIES;
+  if ((all || some) && now >= retryAt && !inflight) {
+    partialTries = all ? 0 : partialTries + 1;
+    inflight = refresh(all ? symbols : pending, { all })
       .then(() => {
         lastError = null;
+        retryAt = pending.length ? Date.now() + PARTIAL_RETRY_MS : 0;
       })
       .catch((e) => {
         lastError = e.message;
-        retryAt = Date.now() + RETRY_MS;
+        retryAt = Date.now() + (all ? RETRY_MS : PARTIAL_RETRY_MS);
       })
       .finally(() => {
         inflight = null;
@@ -674,17 +1050,16 @@ async function getFundamentals(symbols, { wait = false } = {}) {
   }
   if (wait && inflight) await inflight;
   return {
-    fetchedAt: state.fetchedAt || null,
+    fetchedAt: state.updatedAt || null,
     bySymbol: state.bySymbol,
     enabled: true,
     refreshing: !!inflight,
     error: lastError,
   };
 }
-let lastError = null;
 
 /** Changes whenever new filing data has been loaded (lets callers drop caches). */
-const stamp = () => state.fetchedAt || 0;
+const stamp = () => state.updatedAt || 0;
 
 module.exports = {
   enabled,
@@ -692,9 +1067,17 @@ module.exports = {
   stamp,
   describe,
   FUND_STUDY,
-  SHARE_SCALE,
   // pure helpers (engine, server, tests)
   extractFacts,
+  parseInstance,
+  coverShares,
+  comparisonBasis,
+  listReports,
+  reportsToRead,
+  estimateNextResults,
+  trueSplits,
+  restatedSales,
+  applyRows,
   reconcileShares,
   mergeFacts,
   quarterly,

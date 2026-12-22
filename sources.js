@@ -21,7 +21,7 @@
  * endpoint) and the app keeps ranking on whatever is left.
  */
 
-const { httpGet, getSession, quoteSummary, mapWithConcurrency } = require("./yahoo.js");
+const { getSession, quoteSummary, mapWithConcurrency } = require("./yahoo.js");
 const store = require("./store.js");
 const news = require("./news.js");
 
@@ -254,63 +254,6 @@ async function fetchLive(symbol) {
   };
 }
 
-// ---------- crumb-free fallback: Yahoo insights (single research provider) ----------
-//
-// Some datacenter IPs (e.g. Render/AWS) get 429 on the crumb endpoint itself,
-// killing quoteSummary. The insights endpoint needs no crumb and carries one
-// research provider's rating + price target (typically Argus). Coarser than
-// consensus — no analyst count, estimates, or earnings date — but combined
-// with news sentiment it keeps a live tilt alive on such hosts.
-
-const RATING_MAP = {
-  strong_buy: 1, buy: 2, overweight: 2, outperform: 2, hold: 3, neutral: 3,
-  underperform: 4, underweight: 4, sell: 5, strong_sell: 5,
-};
-
-async function fetchInsights(symbol) {
-  const res = await httpGet(
-    `https://query1.finance.yahoo.com/ws/insights/v2/finance/insights?symbol=${encodeURIComponent(symbol)}`
-  );
-  if (res.status !== 200) return null;
-  let rec = null;
-  try {
-    rec = JSON.parse(res.body)?.finance?.result?.recommendation || null;
-  } catch {
-    return null;
-  }
-  const key = rec?.rating ? rec.rating.toLowerCase().replace(/\s+/g, "_") : null;
-  const recMean = key ? RATING_MAP[key] : null;
-  if (recMean == null) return null;
-  return {
-    analyst: {
-      recMean,
-      recKey: key,
-      count: 1,
-      provider: (rec.provider || "research").split(" ")[0], // "Argus Research" -> "Argus"
-      targetMeanPrice: rec.targetPrice != null ? round(+rec.targetPrice) : null,
-      targetUpsidePct: null, // server computes this against the stock's own price
-      revisionDelta: null,
-    },
-    estimates: null,
-    surprise: null,
-    stats: null,
-    earningsDate: null,
-  };
-}
-
-/** Full snapshot via quoteSummary when the session works; insights fallback otherwise. */
-async function fetchLiveInfo(symbol, haveSession) {
-  if (haveSession) {
-    try {
-      const a = await fetchLive(symbol);
-      if (a && (a.analyst || a.estimates || a.earningsDate)) return a;
-    } catch {
-      /* fall through to insights */
-    }
-  }
-  return fetchInsights(symbol);
-}
-
 // ---------- the cached live layer ----------
 
 let cache = { at: 0, payload: null };
@@ -321,16 +264,18 @@ async function buildFreshInfo(symbols, names) {
   const haveSession = await getSession().then(() => true).catch(() => false);
 
   const [liveArr, newsArr, market] = await Promise.all([
-    mapWithConcurrency(symbols, 5, (sym) => fetchLiveInfo(sym, haveSession)),
+    // no session = this host is blocked from consensus data; news still works
+    haveSession ? mapWithConcurrency(symbols, 5, fetchLive) : [],
     mapWithConcurrency(symbols, 6, (sym) => news.fetchCompanyNews(sym, names[sym])),
     news.fetchMarketNews().catch(() => null),
   ]);
 
   const bySymbol = {};
-  const coverage = { analyst: 0, estimates: 0, surprise: 0, news: 0 };
+  // news = has headlines; tone = enough listed-newsroom news to score
+  const coverage = { analyst: 0, estimates: 0, surprise: 0, news: 0, tone: 0 };
   symbols.forEach((sym, i) => {
     const a = liveArr[i] && !liveArr[i].error ? liveArr[i] : null;
-    const n = newsArr[i] && !newsArr[i].error ? newsArr[i] : null;
+    const n = newsArr[i] && !newsArr[i].error && !newsArr[i].failed ? newsArr[i] : null;
     if (!a && !n) return;
     bySymbol[sym] = {
       analyst: a?.analyst || null,
@@ -344,18 +289,21 @@ async function buildFreshInfo(symbols, names) {
     if (a?.estimates) coverage.estimates++;
     if (a?.surprise) coverage.surprise++;
     if (n) coverage.news++;
+    if (n?.sentiment != null) coverage.tone++;
   });
   if (!Object.keys(bySymbol).length) throw new Error("live layer empty");
 
   return {
     fetchedAt: new Date().toISOString(),
-    mode: haveSession ? "consensus" : "fallback",
+    mode: haveSession ? "consensus" : "news-only",
     coverage,
     // how many companies' news came from the listed publishers vs the fallback feed
     newsVia: newsArr.reduce((acc, n) => {
       if (n && !n.error && n.via) acc[n.via] = (acc[n.via] || 0) + 1;
       return acc;
     }, {}),
+    // companies whose newsroom search did not answer, even after retries
+    newsFailed: symbols.filter((_, i) => newsArr[i] && (newsArr[i].error || newsArr[i].failed || newsArr[i].searchFailed)).length,
     marketNews: market,
     bySymbol,
   };
@@ -378,7 +326,7 @@ async function getFreshInfo(symbols, names = {}) {
         const fallback = cache.payload || {
           fetchedAt: null,
           mode: "none",
-          coverage: { analyst: 0, estimates: 0, surprise: 0, news: 0 },
+          coverage: { analyst: 0, estimates: 0, surprise: 0, news: 0, tone: 0 },
           bySymbol: {},
         };
         // brief negative cache so a dead network doesn't hammer the endpoints

@@ -195,8 +195,6 @@ test("ratios put share counts on today's split basis", () => {
   // a split between the two filings only restates the older count
   r = ED.ratios(snap, 10, [{ date: "2025-03-01", ratio: 1.2 }]);
   assert.ok(Math.abs(r.shareGrowth - (48 / 60 - 1)) < 1e-9);
-  // share-class conversion (e.g. Berkshire A -> B)
-  assert.equal(ED.ratios(snap, 10, [], 1500).marketCap, 480 * 1500);
 });
 
 test("share counts filed in millions are put back into single shares", () => {
@@ -286,7 +284,7 @@ test("describe() turns filings into the figures the app shows", () => {
     filings: [{ form: "10-Q", label: "Quarterly report", about: null, filed: "2025-11-01", url: "u" }],
   };
   const now = Date.parse("2025-11-21T12:00:00Z");
-  const x = ED.describe(entry, 10, [], "TEST", now);
+  const x = ED.describe(entry, 10, [], { now: now });
   assert.equal(x.periodEnd, "2025-09-30");
   assert.equal(x.revenue, 500);
   assert.equal(x.pe, 9.6); // 480 / 50
@@ -294,6 +292,205 @@ test("describe() turns filings into the figures the app shows", () => {
   assert.equal(x.shareChangePct, -4);
   assert.equal(x.lastReport.daysAgo, 20);
   // a company that stopped filing long ago shows nothing
-  assert.equal(ED.describe(entry, 10, [], "TEST", Date.parse("2027-06-01T00:00:00Z")), null);
-  assert.equal(ED.describe(null, 10, [], "TEST", now), null);
+  assert.equal(ED.describe(entry, 10, [], { now: Date.parse("2027-06-01T00:00:00Z") }), null);
+  assert.equal(ED.describe(null, 10, [], { now: now }), null);
+});
+
+// ---------- reading a report's own data file ----------
+
+const ctx = (id, period, dim = "") =>
+  `<xbrli:context id="${id}"><xbrli:entity><xbrli:identifier scheme="http://www.sec.gov/CIK">0000000042</xbrli:identifier>${
+    dim ? `<xbrli:segment><xbrldi:explicitMember dimension="us-gaap:${dim[0]}">${dim[1]}</xbrldi:explicitMember></xbrli:segment>` : ""
+  }</xbrli:entity><xbrli:period>${
+    period.length === 2
+      ? `<xbrli:startDate>${period[0]}</xbrli:startDate><xbrli:endDate>${period[1]}</xbrli:endDate>`
+      : `<xbrli:instant>${period[0]}</xbrli:instant>`
+  }</xbrli:period></xbrli:context>`;
+const fact = (tag, ref, v) => `<us-gaap:${tag} contextRef="${ref}" decimals="-6" id="f" unitRef="u">${v}</us-gaap:${tag}>`;
+const YTD = ["2026-01-01", "2026-09-30"];
+const PYTD = ["2025-01-01", "2025-09-30"];
+
+test("a report's own data file gives company-wide figures only", () => {
+  const xml = [
+    ctx("now", YTD),
+    ctx("ago", PYTD),
+    ctx("bal", ["2026-09-30"]),
+    ctx("seg", YTD, ["StatementBusinessSegmentsAxis", "x:RetailMember"]),
+    ctx("sub", YTD, ["LegalEntityAxis", "x:SubsidiaryMember"]),
+    ctx("now", YTD).replace('id="now"', 'id="other"').replace("0000000042", "0000000099"),
+    fact("Revenues", "now", "900"),
+    fact("Revenues", "ago", "800"),
+    fact("Revenues", "seg", "5000"),
+    fact("Revenues", "sub", "6000"),
+    fact("Revenues", "other", "7000"),
+    fact("Assets", "bal", "3000"),
+    `<us-gaap:NetIncomeLoss contextRef="now" unitRef="u" xsi:nil="true"></us-gaap:NetIncomeLoss>`,
+  ].join("\n");
+  const f = ED.extractFacts(ED.parseInstance(xml, { cik: 42, filed: "2026-11-05", form: "10-Q" }));
+  assert.deepEqual(f.flows.revenue.map((r) => r[2]), [800, 900]);
+  assert.equal(f.stocks.assets[0][2], 3000);
+  assert.equal(f.flows.netIncome.length, 0); // an empty value is not zero
+});
+
+test("a lagging feed is completed from the newest report", () => {
+  // the feed stops at the 2025 annual report; the Q3-2026 report is filed
+  const feed = ED.extractFacts({
+    facts: {
+      "us-gaap": {
+        Revenues: usd([
+          row("2025-01-01", "2025-09-30", 800, "2025-11-05"),
+          row("2025-01-01", "2025-12-31", 1100, "2026-02-20", "10-K"),
+        ]),
+      },
+    },
+  });
+  const reports = [
+    { form: "10-Q", period: "2026-09-30" }, { form: "10-Q", period: "2026-06-30" }, { form: "10-K", period: "2025-12-31" },
+  ];
+  assert.deepEqual(ED.reportsToRead(feed, reports, false), [reports[0]]);
+  const xml = [ctx("now", YTD), ctx("ago", PYTD), fact("Revenues", "now", "900"), fact("Revenues", "ago", "800")].join("");
+  const full = ED.mergeFacts(feed, ED.extractFacts(ED.parseInstance(xml, { cik: 42, filed: "2026-11-05", form: "10-Q" })));
+  const s = ED.snapshot(ED.prepare(full), d("2026-12-01"));
+  assert.equal(s.periodEnd, "2026-09-30");
+  assert.equal(s.revenue, 1100 + 900 - 800);
+  assert.deepEqual(ED.reportsToRead(full, reports, false), []); // now up to date
+  assert.deepEqual(ED.reportsToRead(full, reports, true), [reports[0]]); // per-class companies always need it
+  // a missed annual report is read as well
+  const older = ED.extractFacts({ facts: { "us-gaap": { Revenues: usd([row("2025-01-01", "2025-09-30", 800, "2025-11-05")]) } } });
+  assert.deepEqual(ED.reportsToRead(older, reports, false), [reports[0], reports[2]]);
+});
+
+test("share count comes from the traded class's own earnings per share", () => {
+  const cls = (id, m) => ctx(id, YTD, ["StatementClassOfStockAxis", "us-gaap:" + m]);
+  const xml = [
+    ctx("now", YTD), cls("a", "CommonClassAMember"), cls("c", "CommonClassCMember"),
+    fact("NetIncomeLoss", "now", "20000"), fact("EarningsPerShareDiluted", "a", "10"), fact("EarningsPerShareDiluted", "c", "40"),
+  ].join("");
+  const read = (tradedClass) => ED.extractFacts(ED.parseInstance(xml, { cik: 42, filed: "2026-11-05", form: "10-Q", tradedClass })).shares;
+  assert.deepEqual(read("CommonClassAMember").map((r) => r[2]), [2000]);
+  assert.deepEqual(read(null), []);
+});
+
+test("spin-off price adjustments never restate a share count", () => {
+  const s = (ratio) => ({ date: "2026-01-01", ratio });
+  assert.deepEqual(ED.trueSplits([s(4), s(1.253), s(0.954), s(0.125), s(1.5), s(1.061)]).map((x) => x.ratio), [4, 0.125, 1.5]);
+});
+
+test("company value uses the cover-page share count, price / earnings the diluted one", () => {
+  const json = company();
+  json.facts.dei = { EntityCommonStockSharesOutstanding: { units: { shares: [{ end: "2025-10-25", val: 45, filed: "2025-11-01" }] } } };
+  const now = Date.parse("2025-11-21T00:00:00Z");
+  const x = ED.describe({ facts: ED.extractFacts(json), filings: [] }, 10, [], { now: now });
+  assert.equal(x.marketCap, 450);
+  assert.equal(x.pe, 9.6);
+  assert.equal(x.priceToSales, 0.9);
+  // two share classes on one cover page: no single usable count
+  json.facts.dei.EntityCommonStockSharesOutstanding.units.shares.push({ end: "2025-10-25", val: 7, filed: "2025-11-01" });
+  assert.equal(ED.describe({ facts: ED.extractFacts(json), filings: [] }, 10, [], { now: now }).marketCap, 480);
+});
+
+test("after a spin-off growth compares the remaining business and says so", () => {
+  const json = company();
+  const g = json.facts["us-gaap"];
+  // as of November the 2025 annual report does not exist yet
+  g.Revenues.units.USD = g.Revenues.units.USD.filter((r) => r.filed < "2025-11-21");
+  // the newest report restates last year's nine months from 330 to 200
+  g.Revenues.units.USD.push(row("2024-01-01", "2024-09-30", 200, "2025-11-01"));
+  g.IncomeLossFromDiscontinuedOperationsNetOfTax = usd([row("2025-01-01", "2025-09-30", 20, "2025-11-01")]);
+  const x = ED.describe({ facts: ED.extractFacts(json), filings: [] }, 10, [], { now: Date.parse("2025-11-21T00:00:00Z") });
+  assert.equal(x.revenueGrowthPct, 95); // 390 / 200
+  assert.equal(x.earningsGrowthPct, null);
+  assert.equal(x.notes.length, 2);
+  // an ordinary company has nothing to explain
+  assert.deepEqual(ED.describe({ facts: ED.extractFacts(company()), filings: [] }, 10, [], { now: Date.parse("2025-11-21T00:00:00Z") }).notes, []);
+});
+
+test("figures behind the latest filed report are flagged", () => {
+  const e = { facts: ED.extractFacts(company()), filings: [], reportPeriod: "2025-12-31" };
+  const x = ED.describe(e, 10, [], { now: Date.parse("2026-02-20T00:00:00Z") - 6 * 86400000 });
+  assert.equal(x.periodEnd, "2025-09-30");
+  assert.equal(x.behind, true);
+  assert.match(x.notes[0], /newer report/);
+});
+
+test("the next results date is estimated from last year's announcement", () => {
+  const sub = {
+    filings: {
+      recent: {
+        form: ["10-Q", "8-K", "10-K", "8-K", "8-K", "8-K"],
+        reportDate: ["2026-09-30", "", "2025-12-31", "", "", ""],
+        filingDate: ["2026-11-01", "2026-10-28", "2026-02-15", "2026-02-10", "2026-01-29", "2026-01-05"],
+        items: ["", "2.02", "", "5.02", "2.02,9.01", "2.02"],
+        accessionNumber: Array(6).fill("0-0-0"),
+        primaryDocument: Array(6).fill("a.htm"),
+      },
+    },
+  };
+  assert.equal(ED.estimateNextResults(sub, Date.parse("2026-12-22")), "2027-01-28");
+  assert.equal(ED.estimateNextResults(sub, Date.parse("2027-02-22")), null); // already past
+  // results out but report not yet filed: move on to the quarter after
+  const r = sub.filings.recent;
+  const more = { form: "10-Q", reportDate: "2026-03-31", filingDate: "2026-05-01", items: "", accessionNumber: "0-0-0", primaryDocument: "a.htm" };
+  for (const k in more) r[k].push(more[k]);
+  assert.equal(ED.estimateNextResults(sub, Date.parse("2027-02-01")), "2027-04-30");
+  assert.equal(ED.estimateNextResults(null), null);
+});
+
+test("companies that failed are kept for a retry and never lose good data", () => {
+  const prev = { A: { complete: true, v: "old" }, B: { complete: true, v: "old" }, D: { complete: false, v: "old" } };
+  const rows = [{ error: "x" }, { symbol: "B", complete: false, v: "new" }, { symbol: "C", complete: true, v: "new" }, { symbol: "D", complete: false, v: "new" }];
+  const r = ED.applyRows(prev, ["A", "B", "C", "D"], rows);
+  assert.deepEqual(r.pending, ["A", "B", "D"]);
+  assert.equal(r.got, 3);
+  assert.deepEqual(["A", "B", "C", "D"].map((k) => r.bySymbol[k].v), ["old", "old", "new", "new"]);
+});
+
+test("a gross amount above the stated total is not taken for sales", () => {
+  const at = (v) => usd([row("2025-01-01", "2025-12-31", v, "2026-02-15", "10-K")]);
+  const f = ED.extractFacts({
+    facts: { "us-gaap": { RevenueFromContractWithCustomerExcludingAssessedTax: at(149), Revenues: at(119), SalesRevenueNet: at(160) } },
+  });
+  assert.equal(f.flows.revenue[0][2], 119);
+});
+
+test("free cash flow needs investment spending, and is not shown for lenders", () => {
+  const now = Date.parse("2025-11-21T00:00:00Z");
+  const json = company();
+  const show = (symbol) => ED.describe({ facts: ED.extractFacts(json), filings: [] }, 10, [], { symbol, now });
+  assert.equal(show("X").freeCashFlow, null); // capex never reported: unknown, not zero
+  assert.equal(show("X").fcfYieldPct, null);
+  const g = json.facts["us-gaap"];
+  const ytd = (v) => usd([row("2024-01-01", "2024-09-30", 6 * v, "2024-11-01"), row("2024-01-01", "2024-12-31", 8 * v, "2025-02-15", "10-K"), row("2025-01-01", "2025-09-30", 6 * v, "2025-11-01")]);
+  g.PaymentsToAcquirePropertyPlantAndEquipment = ytd(1);
+  assert.equal(show("X").freeCashFlow, 80 - 8);
+  assert.equal(show("JPM").freeCashFlow, null);
+  // an oil producer's two lines are added together
+  delete g.PaymentsToAcquirePropertyPlantAndEquipment;
+  g.PaymentsToAcquireOilAndGasPropertyAndEquipment = ytd(5);
+  g.PaymentsToAcquireOtherPropertyPlantAndEquipment = ytd(1);
+  assert.equal(show("X").freeCashFlow, 80 - 48);
+  // partner-held units: no company value, and a note saying why
+  assert.equal(show("CHTR").marketCap, null);
+  assert.equal(show("CHTR").notes.length, 1);
+  assert.ok(show("CHTR").pe > 0);
+});
+
+test("12-month sales never mix a restated year with the original", () => {
+  const D = ED.dayNum;
+  const sales = (fy, orig, again, cur) => {
+    const facts = {
+      basis: { end: D("2026-09-30"), cur, prev: orig, again, disc: null },
+      flows: { revenue: [
+        [D("2025-01-01"), D("2025-09-30"), orig, 0], [D("2025-01-01"), D("2025-12-31"), fy, 0], [D("2026-01-01"), D("2026-09-30"), cur, 0],
+      ] },
+    };
+    return ED.restatedSales(facts, fy + cur - orig);
+  };
+  // annual report already on the new basis (Bank of America, Occidental)
+  assert.ok(Math.abs(sales(113.1, 81.92, 84.73, 91.79).sales - 120.16) < 0.01);
+  assert.ok(Math.abs(sales(21.82, 19.91, 16.55, 19.7).sales - 24.97) < 0.01);
+  // annual report on the old basis (Honeywell, S&P Global): no valid total
+  assert.equal(sales(37.44, 30.58, 14.7, 15).sales, null);
+  assert.equal(sales(15.34, 11.42, 10.12, 11.07).sales, null);
+  assert.equal(sales(100, 75, 75.2, 80), null); // not restated
 });

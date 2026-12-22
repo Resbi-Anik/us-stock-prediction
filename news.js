@@ -1,11 +1,13 @@
 /**
- * News layer — headlines from established financial newsrooms only.
+ * News layer — headlines from established financial newsrooms.
  *
  * Sources
  *   Company news  Google News search restricted to the publishers below (each
  *                 item carries its publisher, so anything else is dropped).
- *                 Fallback: Yahoo Finance's per-ticker feed, when the search is
- *                 unavailable from this host.
+ *                 When those name the company fewer than three times, Yahoo
+ *                 Finance's per-ticker feed is added FOR READING ONLY: it mixes
+ *                 in promotional pieces and was not part of the back-test, so
+ *                 it never counts towards the tone or the rank.
  *   Market news   CNBC top news + WSJ Markets feeds, plus the Google News
  *                 business section filtered to the same publishers.
  *
@@ -46,6 +48,10 @@ const NEWS_STUDY = {
 const NEWS_WINDOW_DAYS = 7;
 const NEWS_HALF_LIFE_DAYS = 3;
 const CONTEXT_WEIGHT = 0.5; // an event headline that mentions, but does not name, the company
+const MIN_NAMED = 3; // fewer headlines naming the company than this -> also read Yahoo's ticker feed
+const SEARCH_RETRY_MS = [2000, 6000];
+const SEARCH_GIVE_UP = 6; // this many companies in a row without an answer = blocked
+const SEARCH_PAUSE_MS = 10 * 60000;
 const MARKET_WINDOW_HOURS = 36;
 const DAY_MS = 86400000;
 
@@ -254,11 +260,17 @@ function scoreHeadline(title, keys) {
 // Banks are quoted as analysts all day: "JPMorgan upgrades X", "Goldman cuts
 // its S&P 500 target". That is the bank's opinion of something else, not news
 // about the bank.
+const BROKERS = new Set(["JPM", "BAC", "WFC", "GS", "MS", "C", "BLK", "SCHW", "SPGI"]);
 const BROKER_VERBS =
   "(?:upgrades|downgrades|initiates|reiterates|raises|lifts|boosts|hikes|cuts|slashes|lowers|trims|says|sees|names|picks|expects|warns|strategists?|analysts?|economists?)";
 const escapeRe = (k) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** True when the company is the one giving the opinion in an analyst-type headline. */
+/**
+ * True when the company is the one giving the opinion in an analyst-type
+ * headline. For guidance this only makes sense for BROKERS: when any other
+ * company "raises its forecast" that is its own news, and the most important
+ * kind, so callers must not ask (see prepareHeadlines).
+ */
 function isBrokerVoice(title, keys, event) {
   if (!keys || !keys.length || (event !== "analyst" && event !== "guidance")) return false;
   const t = title.toLowerCase().replace(/[’‘]/g, "'");
@@ -308,6 +320,38 @@ async function getFeed(url) {
   return parseRss(res.body);
 }
 
+/** Stops asking a service that has failed `limit` times in a row, for `pauseMs`. */
+function circuit(limit, pauseMs, clock = Date.now) {
+  let misses = 0, until = 0;
+  return async (fn) => {
+    if (clock() < until) throw new Error("paused after repeated failures");
+    try {
+      const out = await fn();
+      misses = 0;
+      return out;
+    } catch (err) {
+      if (++misses >= limit) {
+        until = clock() + pauseMs;
+        misses = 0;
+      }
+      throw err;
+    }
+  };
+}
+const viaSearch = circuit(SEARCH_GIVE_UP, SEARCH_PAUSE_MS);
+
+/** Run `fn`, trying again after each pause in `waits` (ms) when it fails. */
+async function withRetry(fn, waits) {
+  for (let i = 0; ; i++) {
+    try {
+      return await fn();
+    } catch (err) {
+      if (i >= waits.length) throw err;
+      await new Promise((r) => setTimeout(r, waits[i]));
+    }
+  }
+}
+
 const googleSearchUrl = (query) =>
   "https://news.google.com/rss/search?q=" + encodeURIComponent(query) + "&hl=en-US&gl=US&ceid=US:en";
 const yahooTickerUrl = (symbol) =>
@@ -326,7 +370,7 @@ const isJunk = (title) => title.trim().split(/\s+/).length < 4 || JUNK.some((re)
 const normTitle = (t) => t.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 
 /** Score raw feed items for one company and drop duplicates / stale / off-list items. */
-function prepareHeadlines(items, keys, { now = Date.now(), requirePublisher = true } = {}) {
+function prepareHeadlines(items, keys, { now = Date.now(), requirePublisher = true, broker = false } = {}) {
   const cutoff = now - NEWS_WINDOW_DAYS * DAY_MS;
   const seen = new Set();
   const heads = [];
@@ -339,12 +383,13 @@ function prepareHeadlines(items, keys, { now = Date.now(), requirePublisher = tr
     if (!norm || seen.has(norm)) continue; // syndicated duplicates
     seen.add(norm);
     let s = scoreHeadline(it.title, keys);
-    if (isBrokerVoice(it.title, keys, s.event)) s = { tone: 0, event: null, fundamental: false };
+    if ((broker || s.event === "analyst") && isBrokerVoice(it.title, keys, s.event)) s = { tone: 0, event: null, fundamental: false };
     heads.push({
       title: it.title,
       link: it.link,
       ts: it.ts,
       source: publisher || it.source || null,
+      listed: !!publisher,
       tone: s.tone,
       event: s.event,
       fundamental: s.fundamental,
@@ -386,22 +431,24 @@ function summariseNews(heads, now = Date.now()) {
     }
     return n ? round((wNet / wAbs) * Math.min(1, n / 3)) : null;
   };
-  const toned = used.filter((h) => h.tone);
+  // only the listed newsrooms count towards the tone
+  const trusted = used.filter((h) => h.listed !== false);
+  const toned = trusted.filter((h) => h.tone);
   const events = {};
   for (const h of toned) if (h.fundamental) events[h.event] = (events[h.event] || 0) + 1;
   const bySource = {};
   for (const h of used) if (h.source) bySource[h.source] = (bySource[h.source] || 0) + 1;
 
   // most material first: events about this company, then by how recent
-  const rank = (h) => (h.relevant ? 4 : 0) + (h.fundamental ? 2 : 0) + (h.tone ? 1 : 0);
+  const rank = (h) => (h.listed !== false ? 0.5 : 0) + (h.relevant ? 4 : 0) + (h.fundamental ? 2 : 0) + (h.tone ? 1 : 0);
   const ordered = [...used].sort((a, b) => rank(b) - rank(a) || (b.ts || 0) - (a.ts || 0));
   return {
-    sentiment: tally(used),
+    sentiment: tally(trusted),
     // tone of real events only (earnings, guidance, analyst, legal, deals ...)
-    eventSentiment: tally(used.filter((h) => h.fundamental)),
+    eventSentiment: tally(trusted.filter((h) => h.fundamental)),
     pos: toned.filter((h) => h.tone > 0).length,
     neg: toned.filter((h) => h.tone < 0).length,
-    total: used.length,
+    total: trusted.length,
     relevant: rel.length,
     events,
     sources: Object.entries(bySource).sort((a, b) => b[1] - a[1]).map(([name]) => name),
@@ -409,9 +456,9 @@ function summariseNews(heads, now = Date.now()) {
       title: h.title,
       link: h.link,
       published: h.ts ? new Date(h.ts).toISOString().slice(0, 10) : null,
-      tone: h.tone > 0 ? 1 : h.tone < 0 ? -1 : 0,
+      tone: h.listed === false ? 0 : h.tone > 0 ? 1 : h.tone < 0 ? -1 : 0,
       source: h.source,
-      event: h.fundamental ? h.event : null,
+      event: h.listed !== false && h.fundamental ? h.event : null,
       named: h.relevant, // false = a wider story whose article mentions the company
     })),
   };
@@ -420,26 +467,32 @@ function summariseNews(heads, now = Date.now()) {
 const round = (v) => +v.toFixed(2);
 
 /**
- * A company's news from the listed publishers; falls back to Yahoo's ticker
- * feed (unlabelled publishers) when the search is unavailable. null = nothing.
+ * A company's news from the listed publishers; when they name it fewer than
+ * MIN_NAMED times, Yahoo's ticker feed is added for reading (never scored).
+ * null = nothing found; { failed: true } = nothing, and the search was down.
  */
 async function fetchCompanyNews(symbol, name) {
   const keys = relevanceKeys(symbol, name);
   let heads = [];
   let via = "publishers";
+  let searchFailed = false;
   try {
-    const items = await getFeed(googleSearchUrl(`"${searchName(symbol, name)}" ${SITE_FILTER} when:${NEWS_WINDOW_DAYS}d`));
-    heads = prepareHeadlines(items, keys);
+    // one dropped request must not leave a much-covered company without news
+    const url = googleSearchUrl(`"${searchName(symbol, name)}" ${SITE_FILTER} when:${NEWS_WINDOW_DAYS}d`);
+    const items = await viaSearch(() => withRetry(() => getFeed(url), SEARCH_RETRY_MS));
+    heads = prepareHeadlines(items, keys, { broker: BROKERS.has(symbol) });
   } catch {
-    heads = [];
+    searchFailed = true;
   }
-  if (heads.length < 3) {
+  // Many of a search's hits only mention the company deep in the article, so
+  // what counts is how many are actually about it.
+  if (heads.filter((h) => h.relevant).length < MIN_NAMED) {
     try {
       const items = await getFeed(yahooTickerUrl(symbol));
       const more = prepareHeadlines(
         items.map((it) => ({ ...it, source: it.source || "Yahoo Finance" })),
         keys,
-        { requirePublisher: false }
+        { requirePublisher: false, broker: BROKERS.has(symbol) }
       );
       const seen = new Set(heads.map((h) => normTitle(h.title)));
       for (const h of more) if (!seen.has(normTitle(h.title))) heads.push(h);
@@ -449,7 +502,8 @@ async function fetchCompanyNews(symbol, name) {
     }
   }
   const summary = summariseNews(heads);
-  return summary ? { ...summary, via } : null;
+  if (!summary) return searchFailed ? { failed: true } : null;
+  return { ...summary, via, searchFailed };
 }
 
 // ---------- market-wide news ----------
@@ -521,6 +575,8 @@ module.exports = {
   isRelevant,
   scoreHeadline,
   isBrokerVoice,
+  withRetry,
+  circuit,
   parseRss,
   prepareHeadlines,
   summariseNews,

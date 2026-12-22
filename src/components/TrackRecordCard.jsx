@@ -55,6 +55,12 @@ export default function TrackRecordCard({ track, horizonDays = 21 }) {
               </Typography>
             )}
           </>
+        ) : track.temporary ? (
+          <Typography sx={{ fontSize: "0.75rem", color: "text.secondary" }}>
+            <b>Not building up on this site.</b> Scoring a ranking takes {horizonDays} trading days, but this server&apos;s
+            storage is erased each time it restarts, so past rankings are lost before they can be scored. A copy running on
+            a computer or a server with permanent storage does keep its record.
+          </Typography>
         ) : (
           <Typography sx={{ fontSize: "0.75rem", color: "text.secondary" }}>
             Recording live since <b>{track.firstDate}</b> — {track.snapshots} daily ranking
