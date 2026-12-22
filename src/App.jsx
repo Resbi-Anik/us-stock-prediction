@@ -25,6 +25,7 @@ import TrackRecordCard from "./components/TrackRecordCard.jsx";
 import StockCard from "./components/StockCard.jsx";
 import StockTable from "./components/StockTable.jsx";
 import StockDialog from "./components/StockDialog.jsx";
+import BasketCard from "./components/BasketCard.jsx";
 import { marketStateLabel } from "./format.js";
 import { rankAndTier, buildSummary } from "./summary.js";
 import { getTheme, BRAND_GRADIENT } from "./theme.js";
@@ -392,20 +393,26 @@ export default function App() {
                   }}
                 />
               </Paper>
-              <ModelReliabilityCard model={data.model} fresh={data.freshInfo} />
-              <TrackRecordCard
-                track={data.trackRecord}
-                horizonDays={data.horizonDays}
-              />
               <SummaryCard
                 summary={summary}
                 scanned={ranked.length}
                 market={data.market}
               />
+              <ModelReliabilityCard model={data.model} fresh={data.freshInfo} />
+              <TrackRecordCard
+                track={data.trackRecord}
+                horizonDays={data.horizonDays}
+              />
             </Box>
 
             {/* Main content */}
             <Box sx={{ minWidth: 0 }}>
+              <BasketCard
+                stocks={ranked}
+                basket={data.model.basket}
+                filtered={shariahOnly}
+                onSelect={setSelected}
+              />
               <SectionTitle
                 icon={
                   <ArrowUpwardIcon

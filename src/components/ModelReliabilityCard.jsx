@@ -142,11 +142,23 @@ export default function ModelReliabilityCard({ model, fresh }) {
               label="Live tilt"
               value={`${Math.round((fresh.blendWeight ?? 0) * 100)}% of rank · untested`}
               color={theme.palette.primary.main}
-              help={`EPS-estimate revisions (${liveCov.estimates}), latest earnings surprise (${liveCov.surprise}) and news tone (${liveCov.news})${
+              help={`EPS-estimate revisions (${liveCov.estimates}) and news tone (${liveCov.news})${
                 fresh.usesLiveAnalyst ? `, plus live analyst ratings (${liveCov.analyst})` : ""
               }. Real and current, but there is no free history to test it on — so it gets a small weight and is scored forward by the live track record.`}
             />
           )}
+          <Metric
+            label="Earnings surprise"
+            value="shown, not ranked on"
+            color="text.secondary"
+            help="Tested on about 40,000 dated earnings reports: beating or missing estimates did not predict the following month for these stocks, so it no longer moves the rank."
+          />
+          <Metric
+            label="Stronger models"
+            value="tested, rejected"
+            color="text.secondary"
+            help="Gradient-boosted trees, training on ~450 stocks, multi-horizon ensembles and market-regime terms were each run through the same walk-forward test. None ranked better than the simple model, so none is used."
+          />
           <Metric
             label="Absolute up/down call"
             value="not predicted"

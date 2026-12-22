@@ -29,8 +29,7 @@
  *   2. + analyst    point-in-time price-target upside / consensus, blended in
  *                   only if the blend ranked at least as well in the same
  *                   walk-forward test (so this layer is validated too)
- *   3. + live tilt  EPS-estimate revisions, latest earnings surprise and news
- *                   tone — real, current, but with no free history to test
+ *   3. + live tilt  EPS-estimate revisions and news tone — real, current, but with no free history to test
  *                   against, so it gets a small weight and is scored forward
  *                   by the live track record.
  *
@@ -193,8 +192,7 @@ function pctileBySym(pairs) {
 /**
  * Attach the live snapshot to each stock and compute externalScore: a 0-100
  * cross-sectional percentile from the signals that have NO back-test —
- * EPS-estimate revisions (breadth + size), the latest earnings surprise and
- * news tone. When the validated ranking could not use analyst history (e.g. a
+ * EPS-estimate revisions (breadth + size) and news tone. When the validated ranking could not use analyst history (e.g. a
  * host blocked from it), live target upside and consensus join the tilt
  * instead. Stocks with fewer than two components get null (no tilt).
  */
@@ -223,10 +221,11 @@ function attachFreshInfo(analyzed, fresh, analystValidated) {
     ),
   });
   const comps = [
-    comp(0.3, (s) => s.estimates?.breadth), // share of EPS revisions that were upward
-    comp(0.25, (s) => s.estimates?.chg30Pct), // size of the 30-day EPS estimate change
-    comp(0.15, (s) => (s.surprise?.lastPct != null ? clamp(s.surprise.lastPct, -30, 30) : null)),
-    comp(0.3, (s) => s.news?.sentiment),
+    comp(0.35, (s) => s.estimates?.breadth), // share of EPS revisions that were upward
+    comp(0.3, (s) => s.estimates?.chg30Pct), // size of the 30-day EPS estimate change
+    comp(0.35, (s) => s.news?.sentiment),
+    // The latest earnings surprise is shown but no longer tilts the rank: on
+    // ~40,000 dated EPS surprises it did not predict the following month here.
   ];
   if (!analystValidated) {
     comps.push(
@@ -466,6 +465,11 @@ async function runScreen() {
       usesLiveAnalyst: !analystValidated,
     },
     market: {
+      // how rough the coming month is likely to be, read from market volatility
+      risk: (() => {
+        const now = E.marketRegime(market);
+        return { ...now, history: validation.regime || null };
+      })(),
       regime: spyAbove200 ? "risk-on" : "risk-off",
       spyAbove200,
       spyChg20d: fin(market.mom20[k], 1),

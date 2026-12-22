@@ -64,6 +64,39 @@ What that taught us:
    average month regardless of rank; the app predicts which stocks do *better
    than others*.
 
+### Stronger techniques that were tested and rejected
+
+Before adding anything "more powerful", each candidate was run through the
+same walk-forward test. None beat the simple model, so none is used:
+
+| Technique | Out-of-sample result (vs rank IC 0.026 for the price model) |
+| --- | --- |
+| Gradient-boosted trees (depth 3–4, 100–150 trees) | IC 0.000–0.009 |
+| Training on ~450 S&P 500 stocks instead of 126 | IC 0.020 |
+| Ensemble of models trained on 5/10/21/63-day horizons | IC 0.025 |
+| Market-regime interaction terms | IC 0.028, but t-stat fell from 2.4 to 0.9 |
+| Post-earnings drift (≈40,000 dated EPS surprises + price reaction) | IC ≈ 0.00; no gain when blended |
+| Penalising "already ran up" stocks (high RSI, far above 20-day average) | they did not do worse afterwards |
+
+Two sobering side results are worth knowing. On the wider 450-stock universe
+the same model still ranked positively but more weakly (IC ≈ 0.01,
+top-minus-bottom ≈ 0.6 %/month), so the numbers above are an upper bound. And
+weighting picks by lower risk, or capping sectors, *reduced* returns: much of
+the edge comes from volatile names, which is exactly why position size
+matters.
+
+What did hold up, and was added:
+
+- **A top-10 basket back-test.** The edge only exists across a group of
+  picks. Re-forming an equal-weight top-10 basket every month out-of-sample,
+  net of 0.1% costs per trade, it beat the average stock by about 1 %/month
+  and did so in ~58% of months — while still losing money in about one month
+  in three, with a worst month near −31%.
+- **A market-risk gauge.** Where S&P 500 volatility sits within its own past
+  year reliably predicts how rough the next month is (a 5%+ fall happened
+  after 27% of "stressed" readings vs 13% of "calm" ones). It says little
+  about direction, and the app shows both facts.
+
 **Known limitation — survivorship.** Because the universe is today's large
 companies, past losers that shrank or were delisted are missing from the
 history. That flatters any backtest (especially of volatile names), so treat
@@ -104,6 +137,13 @@ planted signal out-of-sample, and reports *no* edge on pure noise.
   no edge). Then how each layer is treated: volatility forecast (reliable),
   analyst layer (tested), live tilt (untested), absolute direction (not
   predicted), and the survivorship caveat.
+- **Right now** — the market-risk gauge (calm / normal / stressed) with what
+  the following month actually looked like after such readings, plus how many
+  stocks sit in each tier.
+- **Top-10 basket** — the top picks as one equally weighted basket, its sector
+  mix (with a warning when most of it is one sector), and what that basket
+  did in the walk-forward test: advantage over the average stock, share of
+  winning and losing months, worst month and deepest fall.
 - **Live track record** — the app's own daily rankings scored 21 trading days
   later from real prices, with the same days re-scored *without* the live tilt
   so you can see whether the tilt earns its place.
@@ -145,11 +185,12 @@ The model percentile and this analyst percentile are blended 80/20 **only if
 the blend ranked at least as well in the same walk-forward test**.
 
 **3. Live tilt (not back-testable, 15%).** EPS-estimate revisions over the
-last 30 days (breadth and size), the latest earnings surprise, and
-recency-weighted news tone from headlines that actually name the company.
-These are real and current, but there is no free history to test them
-against, so they get a small weight and the live track record scores the
-ranking with and without them.
+last 30 days (breadth and size) and recency-weighted news tone from headlines
+that actually name the company. These are real and current, but there is no
+free history to test them against, so they get a small weight and the live
+track record scores the ranking with and without them. (The latest earnings
+surprise used to be part of this tilt; once it could be tested it showed no
+predictive value here, so it is displayed but no longer moves the rank.)
 
 **The prediction.** In the walk-forward test, every out-of-sample stock-day is
 bucketed by rank decile; the app records what each decile went on to do

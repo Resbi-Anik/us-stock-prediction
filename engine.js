@@ -34,6 +34,27 @@
  *   The edge is real but modest (rank IC ~0.03, top-minus-bottom about
  *   1%/month, positive in most but not all years). Every number the app shows
  *   is recomputed from the walk-forward on each retrain; nothing is hard-coded.
+ *
+ * WHAT WAS TRIED AND REJECTED (same walk-forward, so the result is comparable)
+ *
+ *   Each of these is a standard "stronger" technique; none ranked better
+ *   out-of-sample than the ridge above, so none is used:
+ *    - gradient-boosted trees (depth 3-4, 100-150 trees): IC 0.000-0.009;
+ *    - training on ~450 S&P 500 names instead of the 126 shown: IC 0.020;
+ *    - averaging models trained on 5/10/21/63-day horizons: IC 0.025;
+ *    - market-regime interaction terms: IC up slightly, significance down;
+ *    - post-earnings drift from ~40,000 dated EPS surprises and the price
+ *      reaction to them: IC ~0.00 here, and no gain when blended in.
+ *   On the wider 450-name universe the same weights still ranked positively
+ *   but more weakly (IC ~0.01, top-minus-bottom ~0.6%/month), so the figures
+ *   measured on this universe are best read as an upper bound.
+ *
+ *   What did hold up, and is therefore computed here on every retrain:
+ *    - a BASKET back-test: the edge only shows across a group of picks, so the
+ *      top-N basket is re-formed monthly out-of-sample, net of trading costs;
+ *    - a MARKET-RISK gauge: where the market's volatility sits within its own
+ *      past year reliably predicts how rough the next month is (not its
+ *      direction).
  */
 
 const HORIZON = 21; // trading days a call is judged against (~1 month)
@@ -47,6 +68,10 @@ const ANALYST_MIN_SHARE = 0.6; // share of stocks needing rating history to use 
 const ANALYST_BLEND = 0.2; // weight of the analyst percentile in the blended rank
 const ANALYST_MIX = { upside: 0.7, consensus: 0.3 }; // inside the analyst percentile
 const DIP_THRESHOLD = 0.03; // a "dip after buying" = 3% below the entry price
+const BASKET_N = 10; // size of the back-tested top-picks basket
+const BASKET_COST = 0.001; // trading cost per side on the names replaced each month
+const REGIME_VOL_BARS = 20; // market volatility window for the risk gauge
+const REGIME_LOOKBACK = 252; // ... ranked against its own past year
 const VOL_FLOOR = 0.004; // daily-vol floor when risk-scaling the training target
 const DAY_MS = 86400000;
 
@@ -717,9 +742,14 @@ function tallyDay(tally, t, fold, sc, lab) {
     qr[b] += lab[q].rel;
     qc[b]++;
   });
+  // the top-N basket, equal-weighted, and the average stock it is judged against
+  const top = order.slice(-Math.min(BASKET_N, order.length));
   tally.days.push({
     t,
     fold,
+    top: top.map((q) => lab[q].m.stock.symbol),
+    topRet: mean(top.map((q) => lab[q].fwd)),
+    uni: mean(lab.map((e) => e.fwd)),
     ic: spearman(sc, lab.map((e) => e.rel)),
     sRaw: qs[4] / qc[4] - qs[0] / qc[0],
     sRel: qr[4] / qc[4] - qr[0] / qc[0],
@@ -889,6 +919,8 @@ function fit(ctx) {
       baseRateUp: upN ? +((upCount / upN) * 100).toFixed(1) : null,
       vol: summariseVol(volPairs, absZ),
       dip: summariseDips(dips),
+      basket: summariseBasket(adopt ? tBlend : tModel, market),
+      regime: regimeStats(market),
     },
   };
 }
@@ -1003,6 +1035,157 @@ function summariseDips(d) {
   };
 }
 
+/**
+ * "What if I had simply bought the top picks every month?" — the out-of-sample
+ * days re-read as a strategy: hold the top BASKET_N equally weighted for one
+ * horizon, then re-form. Costs are charged on the names replaced. Every one of
+ * the HORIZON possible start days is run and the results pooled, so the answer
+ * does not hinge on which day of the month the rebalance happens to fall.
+ */
+function summariseBasket(tally, market) {
+  const days = tally.days;
+  if (days.length < HORIZON * 12) return null;
+  const all = { b: [], u: [], s: [] };
+  const dd = { b: [], u: [], s: [] };
+  const turn = [];
+  const ts = [];
+  let months = 0;
+  const drawdown = (rets) => {
+    let v = 1, peak = 1, worst = 0;
+    for (const r of rets) {
+      v *= 1 + r;
+      if (v > peak) peak = v;
+      worst = Math.min(worst, v / peak - 1);
+    }
+    return worst;
+  };
+  for (let ph = 0; ph < HORIZON; ph++) {
+    const b = [], u = [], s = [];
+    let prev = null;
+    for (let q = ph; q < days.length; q += HORIZON) {
+      const d = days[q];
+      let replaced = 1; // the first month buys the whole basket
+      if (prev) {
+        replaced = d.top.filter((x) => !prev.has(x)).length / d.top.length;
+        turn.push(replaced);
+      }
+      prev = new Set(d.top);
+      b.push(d.topRet - replaced * 2 * BASKET_COST);
+      u.push(d.uni);
+      s.push(market.adj[d.t + HORIZON] / market.adj[d.t] - 1);
+    }
+    if (ph === 0) months = b.length;
+    all.b.push(...b); all.u.push(...u); all.s.push(...s);
+    dd.b.push(drawdown(b)); dd.u.push(drawdown(u)); dd.s.push(drawdown(s));
+    const t = tStat(b.map((r, i) => r - u[i]));
+    if (t != null) ts.push(t);
+  }
+  const share = (a, f) => pctOf(a.filter(f).length / a.length, 0);
+  const sd = (a) => {
+    const m = mean(a);
+    return Math.sqrt(a.reduce((x, v) => x + (v - m) ** 2, 0) / Math.max(1, a.length - 1));
+  };
+  const excess = all.b.map((r, i) => r - all.u[i]);
+  return {
+    n: BASKET_N,
+    months, // non-overlapping months per start day
+    costBps: BASKET_COST * 1e4,
+    avgPct: pctOf(mean(all.b)),
+    universeAvgPct: pctOf(mean(all.u)),
+    marketAvgPct: pctOf(mean(all.s)),
+    excessPct: pctOf(mean(excess)), // vs simply owning every stock equally
+    excessT: roundTo(mean(ts), 1),
+    beatUniversePct: share(excess, (x) => x > 0),
+    beatMarketPct: share(all.b.map((r, i) => r - all.s[i]), (x) => x > 0),
+    lossMonthsPct: share(all.b, (x) => x < 0),
+    universeLossMonthsPct: share(all.u, (x) => x < 0),
+    volPct: pctOf(sd(all.b), 1),
+    universeVolPct: pctOf(sd(all.u), 1),
+    worstMonthPct: pctOf(Math.min(...all.b), 0),
+    universeWorstMonthPct: pctOf(Math.min(...all.u), 0),
+    maxDrawdownPct: pctOf(mean(dd.b), 0),
+    universeMaxDrawdownPct: pctOf(mean(dd.u), 0),
+    marketMaxDrawdownPct: pctOf(mean(dd.s), 0),
+    turnoverPct: turn.length ? pctOf(mean(turn), 0) : null,
+  };
+}
+
+// ---------- market-risk gauge ----------
+
+const REGIMES = ["calm", "normal", "stressed"];
+const regimeName = (rank) => (rank == null ? null : rank < 1 / 3 ? "calm" : rank < 2 / 3 ? "normal" : "stressed");
+
+/**
+ * Per bar: the market's 1-month volatility and where it ranks within its own
+ * trailing year (0 = calmest, 1 = most turbulent). Uses only past data.
+ */
+function regimeSeries(market) {
+  const vol = stdSeries(market.ret, REGIME_VOL_BARS);
+  const rank = new Array(vol.length).fill(null);
+  for (let t = 0; t < vol.length; t++) {
+    if (vol[t] == null) continue;
+    let n = 0, below = 0;
+    for (let j = Math.max(0, t - REGIME_LOOKBACK + 1); j <= t; j++) {
+      if (vol[j] == null) continue;
+      n++;
+      if (vol[j] < vol[t]) below++;
+    }
+    if (n >= REGIME_LOOKBACK * 0.8) rank[t] = below / n;
+  }
+  return { vol, rank };
+}
+
+/** The gauge's reading on the latest bar. */
+function marketRegime(market) {
+  const { vol, rank } = regimeSeries(market);
+  const k = vol.length - 1;
+  return {
+    state: regimeName(rank[k]),
+    volRank: rank[k] == null ? null : Math.round(rank[k] * 100),
+    volAnnPct: vol[k] == null ? null : roundTo(vol[k] * Math.sqrt(252) * 100, 1),
+  };
+}
+
+/**
+ * What the market actually did in the month after each reading, over all the
+ * history available. Volatility clusters, so the gauge is informative about
+ * how ROUGH the next month is; it says little about direction, and the stats
+ * are reported so that is visible rather than assumed.
+ */
+function regimeStats(market) {
+  const { rank } = regimeSeries(market);
+  const a = market.adj;
+  const by = Object.fromEntries(REGIMES.map((r) => [r, { fwd: [], dip: [] }]));
+  let total = 0;
+  for (let t = 0; t + HORIZON < a.length; t++) {
+    const name = regimeName(rank[t]);
+    if (!name) continue;
+    let worst = 0;
+    for (let j = 1; j <= HORIZON; j++) worst = Math.min(worst, a[t + j] / a[t] - 1);
+    by[name].fwd.push(a[t + HORIZON] / a[t] - 1);
+    by[name].dip.push(worst);
+    total++;
+  }
+  if (!total) return null;
+  const out = {};
+  for (const r of REGIMES) {
+    const f = by[r].fwd.slice().sort((x, y) => x - y);
+    const d = by[r].dip.slice().sort((x, y) => x - y);
+    out[r] = f.length
+      ? {
+          sharePct: pctOf(f.length / total, 0),
+          avgPct: pctOf(mean(f), 1),
+          upPct: pctOf(f.filter((x) => x > 0).length / f.length, 0),
+          lowPct: pctOf(quantile(f, 0.1), 1), // 1 month in 10 was worse than this
+          highPct: pctOf(quantile(f, 0.9), 1),
+          medianDipPct: pctOf(quantile(d, 0.5), 1),
+          dip5Pct: pctOf(d.filter((x) => x <= -0.05).length / d.length, 0), // fell 5%+ at some point
+        }
+      : null;
+  }
+  return out;
+}
+
 // ---------- live scoring ----------
 
 /**
@@ -1051,4 +1234,6 @@ module.exports = {
   // pipeline
   prepMarket, featureSeries, gradeScore, prepEvents, analystSnapshot,
   prepare, crossSection, fit, scoreLive, sessionOpenMs,
+  marketRegime, regimeStats,
+  BASKET_N,
 };

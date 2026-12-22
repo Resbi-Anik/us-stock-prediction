@@ -131,11 +131,42 @@ test("fit recovers a planted cross-sectional signal out-of-sample", () => {
   assert.ok(v.dip.kTypical > 0 && v.dip.kBad > v.dip.kTypical);
   assert.ok(v.dip.dippedPct > 0 && v.dip.dippedPct < 100);
   assert.ok(v.dip.recoveredPct >= 0 && v.dip.recoveredPct <= 100);
+  // the top-N basket re-formed monthly beats the average stock when a real signal exists
+  assert.equal(v.basket.n, E.BASKET_N);
+  assert.ok(v.basket.months >= 12);
+  assert.ok(v.basket.excessPct > 0, `basket should beat the average stock, got ${v.basket.excessPct}`);
+  assert.ok(v.basket.maxDrawdownPct <= 0 && v.basket.worstMonthPct <= v.basket.avgPct);
+  assert.ok(v.basket.turnoverPct >= 0 && v.basket.turnoverPct <= 100);
+  // market-risk gauge: three states that partition the history
+  const shares = ["calm", "normal", "stressed"].map((r) => v.regime[r].sharePct);
+  assert.ok(Math.abs(shares.reduce((a, b) => a + b, 0) - 100) <= 2);
   // live scoring returns one entry per stock, percentiles spanning 0..1
   const live = E.scoreLive(ctx, model, Date.parse(spy.dates.at(-1) + "T20:00:00Z"));
   assert.equal(live.length, stocks.length);
   near(Math.max(...live.map((e) => e.modelPctl)), 1);
   near(Math.min(...live.map((e) => e.modelPctl)), 0);
+});
+
+test("market-risk gauge reads current volatility against its own past year", () => {
+  // deterministic +/- moves whose size is the volatility of that stretch
+  const build = (volOf) => {
+    const adj = [100];
+    for (let i = 1; i < 700; i++) adj.push(adj[i - 1] * Math.exp(volOf(i) * (i % 2 ? 1 : -1) * (1 + (i % 5) / 10)));
+    const dates = adj.map((_, i) => new Date(Date.UTC(2020, 0, 1) + i * 86400000).toISOString().slice(0, 10));
+    return E.prepMarket({ dates, adj });
+  };
+  const quietThenWild = build((i) => (i < 650 ? 0.005 : 0.03));
+  const wildThenQuiet = build((i) => (i < 650 ? 0.03 : 0.005));
+  const hot = E.marketRegime(quietThenWild);
+  assert.equal(hot.state, "stressed");
+  assert.ok(hot.volRank > 80 && hot.volAnnPct > 30);
+  assert.equal(E.marketRegime(wildThenQuiet).state, "calm");
+  // too little history -> no reading rather than a guess
+  assert.equal(E.marketRegime(E.prepMarket({ dates: ["2020-01-01", "2020-01-02"], adj: [100, 101] })).state, null);
+  // the three states partition the history, each with its own outcome stats
+  const stats = E.regimeStats(quietThenWild);
+  const total = ["calm", "normal", "stressed"].reduce((a, r) => a + (stats[r]?.sharePct || 0), 0);
+  assert.ok(Math.abs(total - 100) <= 2, `shares should sum to 100, got ${total}`);
 });
 
 test("fit finds no edge in pure noise (the validation is not self-flattering)", () => {
