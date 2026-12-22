@@ -34,8 +34,19 @@
  *                   weak, inconclusive). Small weight, scored forward by the
  *                   live track record.
  *
+ * Company financials come from SEC filings (edgar.js). They are shown, not
+ * ranked on: point-in-time value, quality and growth ratios were put through
+ * the same walk-forward test and did not improve the ranking.
+ *
  * See engine.js for the model and the evidence behind it.
  */
+
+// local settings (the SEC contact address) live in an untracked .env file
+try {
+  process.loadEnvFile?.(require("path").join(__dirname, ".env"));
+} catch {
+  /* no .env — settings come from the host's environment */
+}
 
 const http = require("http");
 const fs = require("fs");
@@ -47,6 +58,7 @@ const Y = require("./yahoo.js");
 const track = require("./track.js");
 const sources = require("./sources.js");
 const news = require("./news.js");
+const edgar = require("./edgar.js");
 
 const PORT = process.env.PORT || 3000;
 const CACHE_TTL_MS = 5 * 60 * 1000; // light refresh cadence
@@ -296,6 +308,17 @@ function buildNewsPulse(analyzed, fresh) {
   };
 }
 
+/** Attach each company's SEC-filing facts; returns how many have them. */
+function attachFilings(analyzed, fund) {
+  let covered = 0;
+  const now = Date.now();
+  for (const s of analyzed) {
+    s.filings = edgar.describe(fund.bySymbol[s.symbol], s.price, data.series[s.symbol]?.splits, s.symbol, now);
+    if (s.filings) covered++;
+  }
+  return covered;
+}
+
 function recentActions(symbol, max = 4) {
   const evs = data.analyst?.bySymbol?.[symbol];
   if (!evs || !evs.length) return [];
@@ -462,6 +485,8 @@ async function runScreen() {
         : +((1 - s.tiltWeight) * s.validatedPct + s.tiltWeight * s.externalScore).toFixed(1);
   }
   analyzed.sort((a, b) => b.compositeScore - a.compositeScore);
+  const fund = await edgar.getFundamentals(WATCHLIST);
+  const fundCovered = attachFilings(analyzed, fund);
   const topCut = Math.max(1, Math.round(N * TIER_QUANTILE));
   analyzed.forEach((s, idx) => {
     s.rank = idx + 1;
@@ -521,6 +546,14 @@ async function runScreen() {
       spyChg20d: fin(market.mom20[k], 1),
     },
     news: buildNewsPulse(analyzed, freshInfo),
+    filings: {
+      source: "SEC EDGAR",
+      enabled: fund.enabled,
+      covered: fundCovered,
+      fetchedAt: fund.fetchedAt ? new Date(fund.fetchedAt).toISOString() : null,
+      loading: fund.refreshing && !fundCovered,
+      study: edgar.FUND_STUDY,
+    },
     summary: buildSummary(analyzed),
     trackRecord,
     stocks: analyzed,
@@ -531,7 +564,7 @@ function refresh() {
   if (!inflight) {
     inflight = runScreen()
       .then((payload) => {
-        cache = { at: Date.now(), payload };
+        cache = { at: Date.now(), payload, fundStamp: payload.filings.fetchedAt ? Date.parse(payload.filings.fetchedAt) : 0 };
         lastError = null;
         return payload;
       })
@@ -553,7 +586,9 @@ function refresh() {
  * served, flagged stale, instead of an error or a long hang.
  */
 async function getScreen() {
-  if (cache.payload && Date.now() - cache.at < CACHE_TTL_MS) return cache.payload;
+  // filing data arrives in the background; rebuild as soon as a new batch lands
+  const filingsCurrent = cache.fundStamp === edgar.stamp();
+  if (cache.payload && filingsCurrent && Date.now() - cache.at < CACHE_TTL_MS) return cache.payload;
   const p = refresh();
   if (!cache.payload) return p;
   const quick = await Promise.race([p.catch(() => null), Y.sleep(STALE_WAIT_MS).then(() => null)]);
@@ -617,6 +652,9 @@ const server = http.createServer(async (req, res) => {
       generatedAt: cache.payload?.generatedAt || null,
       refreshing: !!inflight,
       lastError: lastError ? lastError.message : null,
+      filings: cache.payload?.filings
+        ? { enabled: cache.payload.filings.enabled, covered: cache.payload.filings.covered }
+        : null,
     });
     return;
   }

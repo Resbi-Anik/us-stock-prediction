@@ -111,6 +111,18 @@ npm run build      # build the React app into dist/
 node server.js     # serve app + API
 ```
 
+**Company financials (optional, free).** The SEC asks automated clients to
+identify themselves with a contact address. Copy `.env.example` to `.env` and
+put your email in it:
+
+```bash
+SEC_CONTACT_EMAIL=you@example.com
+```
+
+`.env` is git-ignored and the address is sent only to sec.gov. Without it the
+app runs exactly as before, just without the filings section. On a host such
+as Render, set `SEC_CONTACT_EMAIL` as an environment variable instead.
+
 Then open **http://localhost:3000**. The first scan takes ~15–30 s (10 years of
 prices and the analyst history are downloaded once, then cached); later
 refreshes take a couple of seconds.
@@ -123,8 +135,8 @@ refreshes take a couple of seconds.
 `npm run dev` in another, then open the Vite URL (proxies `/api` to :3000).
 
 **Tests:** `npm test` (Node's built-in runner, no dependencies). They cover the
-numerics, the no-look-ahead guarantee of the analyst features, live-bar
-merging, and two end-to-end checks on synthetic markets: the model recovers a
+numerics, the no-look-ahead guarantee of the analyst features and of the
+SEC-filing figures, the headline reader, live-bar merging, and two end-to-end checks on synthetic markets: the model recovers a
 planted signal out-of-sample, and reports *no* edge on pure noise.
 
 ## What's on screen
@@ -242,6 +254,47 @@ live app does.)
 A keyword reader will still misjudge some headlines; irony, multi-company
 stories and unusual phrasing are beyond it.
 
+### Company financials (SEC filings)
+
+**Where they come from.** SEC EDGAR, the US regulator's own database: every
+figure a listed company reports in its annual (10-K) and quarterly (10-Q)
+filings, as structured data, free. It is the primary source — what data
+vendors resell — and unlike Yahoo it is not blocked on cloud hosts.
+
+**What the app shows** (`edgar.js`). For each company: sales, profit and free
+cash flow over the latest twelve months, their growth, margins, return on
+equity, price multiples at today's price, how many shares were bought back or
+issued, and links to the latest reports and announcements.
+
+**Built point-in-time.** Every fact carries the date it was *filed*, so the
+app can rebuild what was publicly known on any past day: the first filing of
+each period is the one used (later restatements are ignored), twelve-month
+totals are assembled as *last full year + this year so far − the same stretch
+a year earlier* (which survives odd fiscal calendars), share counts are put on
+today's split basis, and a company's pre-reorganisation history is joined on.
+
+**What they are worth for the rank — tested.** Fifteen ratios were rebuilt as
+they stood on each past day and run through the same 7-year walk-forward test
+as the price model (rank correlation with the next month's return, measured
+within sectors):
+
+| Signal | Rank IC | t |
+| --- | --- | --- |
+| Value (earnings, cash flow, book, sales vs price) | −0.006 | −0.2 |
+| Quality (profitability, returns on capital) | −0.011 | −1.0 |
+| Growth (sales, profit) | +0.014 | +0.7 |
+| Conservative (low asset growth, buybacks, low accruals) | +0.004 | +0.3 |
+| Price model alone | +0.026 | +2.4 |
+| Price model + all 15 ratios | +0.019 | +1.7 |
+
+Nothing was significant at 1, 3, 6 or 12 months, and adding the ratios made
+the ranking worse. That is what research would lead you to expect for 126 of
+the most heavily analysed companies in a period when expensive growth stocks
+kept winning — it is not proof that fundamentals never matter, and a broader
+or longer sample could differ. So the financials are **shown for context and
+not ranked on**: they tell you what you would be buying, not whether it will
+beat the others next month.
+
 **The prediction.** In the walk-forward test, every out-of-sample stock-day is
 bucketed by rank decile; the app records what each decile went on to do
 relative to the average stock, forces the curve monotone, and reads each
@@ -265,7 +318,9 @@ normal distribution.
 
 ## Data and refresh
 
-All data comes from free, keyless Yahoo Finance endpoints.
+Prices, analyst data and estimates come from free, keyless Yahoo Finance
+endpoints; company financials from SEC EDGAR; news from the newsrooms listed
+above.
 
 | Data | Refresh | Used for |
 | --- | --- | --- |
@@ -274,6 +329,7 @@ All data comes from free, keyless Yahoo Finance endpoints.
 | Dated analyst rating / target history | ~daily, cached on disk | validated analyst layer |
 | Consensus, estimates, earnings, key stats | every 30 min | live tilt + displayed facts |
 | Company and market headlines (listed newsrooms only) | every 30 min | news card, per-stock headlines, small tilt |
+| SEC filings: reported financials and recent filings | daily, in the background | per-stock financials (shown, not ranked on) |
 
 The model retrains whenever a new trading day has completed (a couple of
 seconds). While the market is open the last bar is the live price; its
@@ -304,6 +360,8 @@ track record will not accumulate there — attach a persistent disk and point
   cookie+crumb session, daily-bar history.
 - `sources.js` — real-world info: dated analyst history (back-testable) and the
   live snapshot (consensus, estimates, earnings, key stats).
+- `edgar.js` — company financials from SEC filings, rebuilt point-in-time, and
+  the results of their back-test.
 - `news.js` — company and market headlines from established newsrooms, the
   event-aware headline scorer, and the results of its back-test.
 - `track.js` — the forward-only live track record.
@@ -326,3 +384,5 @@ track record will not accumulate there — attach a persistent disk and point
 - **Refresh cadence:** `CACHE_TTL_MS` / `FULL_REFRESH_MS` in `server.js`,
   `AUTO_REFRESH_SECONDS` in `src/App.jsx`, and the TTLs in `sources.js`.
 - **Port / data directory:** `PORT=8080 DATA_DIR=/var/data node server.js`.
+- **SEC filings:** set `SEC_CONTACT_EMAIL` (see *Run it*); unset turns the
+  layer off.

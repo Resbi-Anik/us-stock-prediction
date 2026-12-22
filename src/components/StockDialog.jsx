@@ -12,7 +12,7 @@ import { useTheme } from "@mui/material/styles";
 import Sparkline from "./Sparkline.jsx";
 import { Prediction, DipNote, toneColor } from "./StockCard.jsx";
 import {
-  fmtPct, fmtPrice, fmtCap, verdictMeta, riskMeta, analystMeta, estimatesMeta, newsMeta, actionLabel, summarize, eventLabel,
+  fmtPct, fmtPrice, fmtCap, fmtMoney, verdictMeta, riskMeta, analystMeta, estimatesMeta, newsMeta, actionLabel, summarize, eventLabel,
 } from "../format.js";
 import { deltaColor } from "../theme.js";
 
@@ -67,6 +67,7 @@ export default function StockDialog({ stock, model, fresh, onClose }) {
   const e = estimatesMeta(stock.estimates);
   const n = newsMeta(stock.news);
   const st = stock.stats;
+  const fl = stock.filings;
   const pit = stock.analystPit;
   const good = deltaColor(theme, 1);
   const bad = theme.palette.error.main;
@@ -256,6 +257,56 @@ export default function StockDialog({ stock, model, fresh, onClose }) {
                 />
               )}
             </Box>
+          </Section>
+        )}
+
+        {fl && (
+          <Section
+            title="From the company's SEC filings"
+            note={`Official figures for the 12 months to ${fl.periodEnd}, as filed with the US regulator. Shown for context — tested, and not used in the rank.`}
+          >
+            <Box sx={grid}>
+              {fl.revenue != null && <Fact label="Sales, 12 months" value={fmtMoney(fl.revenue)} />}
+              {fl.revenueGrowthPct != null && (
+                <Fact label="Sales growth (yoy)" value={fmtPct(fl.revenueGrowthPct)} color={deltaColor(theme, fl.revenueGrowthPct)} />
+              )}
+              {fl.netIncome != null && (
+                <Fact label="Profit, 12 months" value={fmtMoney(fl.netIncome)} color={fl.netIncome < 0 ? bad : undefined} />
+              )}
+              {fl.earningsGrowthPct != null && (
+                <Fact label="Profit growth (yoy)" value={fmtPct(fl.earningsGrowthPct)} color={deltaColor(theme, fl.earningsGrowthPct)} />
+              )}
+              {fl.netMarginPct != null && <Fact label="Profit margin" value={fl.netMarginPct.toFixed(1) + "%"} />}
+              {fl.roePct != null && <Fact label="Return on equity" value={fl.roePct.toFixed(1) + "%"} />}
+              {fl.freeCashFlow != null && (
+                <Fact label="Free cash flow" value={fmtMoney(fl.freeCashFlow)} color={fl.freeCashFlow < 0 ? bad : undefined} />
+              )}
+              {fl.fcfYieldPct != null && <Fact label="Cash flow / price" value={fl.fcfYieldPct.toFixed(1) + "%"} />}
+              {fl.pe != null && <Fact label="Price / earnings" value={fl.pe} />}
+              {fl.priceToSales != null && <Fact label="Price / sales" value={fl.priceToSales} />}
+              {fl.shareChangePct != null && Math.abs(fl.shareChangePct) >= 0.1 && (
+                <Fact
+                  label={fl.shareChangePct < 0 ? "Shares bought back (yoy)" : "Shares issued (yoy)"}
+                  value={Math.abs(fl.shareChangePct).toFixed(1) + "%"}
+                />
+              )}
+              {fl.liabilitiesPct != null && <Fact label="Liabilities / assets" value={fl.liabilitiesPct + "%"} />}
+            </Box>
+            {fl.recent?.length > 0 && (
+              <Box sx={{ mt: 1 }}>
+                {fl.recent.map((f, i) => (
+                  <Typography key={i} sx={{ fontSize: "0.74rem", py: 0.2 }}>
+                    <Link href={f.url} target="_blank" rel="noopener noreferrer" underline="hover" color="inherit">
+                      {f.label}
+                      {f.about ? `: ${f.about}` : ""}
+                    </Link>
+                    <Box component="span" sx={{ color: "text.secondary", fontSize: "0.66rem" }}>
+                      {" "}· {f.form} · {f.filed}
+                    </Box>
+                  </Typography>
+                ))}
+              </Box>
+            )}
           </Section>
         )}
 

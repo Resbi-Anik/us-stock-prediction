@@ -17,6 +17,12 @@ export function fmtPriceShort(v) {
   return "$" + (v >= 1000 ? Math.round(v).toLocaleString("en-US") : v >= 100 ? v.toFixed(0) : v.toFixed(1));
 }
 
+/** Dollar amounts from filings, which can be negative (a loss). */
+export function fmtMoney(v) {
+  if (v == null) return "–";
+  return (v < 0 ? "−" : "") + fmtCap(Math.abs(v));
+}
+
 export function fmtCap(v) {
   if (v == null) return "–";
   if (v >= 1e12) return "$" + (v / 1e12).toFixed(2) + "T";

@@ -9,3 +9,8 @@ services:
     startCommand: node server.js
     healthCheckPath: /api/health
     autoDeploy: true
+    envVars:
+      # contact address the SEC requires on EDGAR requests; set it in the
+      # Render dashboard (it is never stored in this repo)
+      - key: SEC_CONTACT_EMAIL
+        sync: false

@@ -24,7 +24,9 @@ function FreshInfo({ stock }) {
   const n = newsMeta(stock.news);
   const e = estimatesMeta(stock.estimates);
   const up = targetUpside(stock);
-  if (!a && !n && !e && up == null) return null;
+  const fl = stock.filings;
+  const hasFiled = fl && (fl.revenueGrowthPct != null || fl.netMarginPct != null);
+  if (!a && !n && !e && up == null && !hasFiled) return null;
   const cell = { fontSize: "0.7rem", color: "text.secondary", whiteSpace: "nowrap" };
   const b = (color) => ({ color, fontVariantNumeric: "tabular-nums" });
   return (
@@ -50,6 +52,21 @@ function FreshInfo({ stock }) {
         <Typography sx={cell} title={`EPS vs estimate, quarter ended ${stock.surprise.quarter}`}>
           Last earnings{" "}
           <Box component="b" sx={b(deltaColor(theme, stock.surprise.lastPct))}>{fmtPct(stock.surprise.lastPct)}</Box>
+        </Typography>
+      )}
+      {hasFiled && (
+        <Typography sx={cell} title={`From SEC filings, 12 months to ${fl.periodEnd}`}>
+          {fl.revenueGrowthPct != null && (
+            <>
+              Sales <Box component="b" sx={b(deltaColor(theme, fl.revenueGrowthPct))}>{fmtPct(fl.revenueGrowthPct)}</Box>
+            </>
+          )}
+          {fl.revenueGrowthPct != null && fl.netMarginPct != null && " · "}
+          {fl.netMarginPct != null && (
+            <>
+              margin <Box component="b" sx={b(fl.netMarginPct < 0 ? theme.palette.error.main : "text.primary")}>{fl.netMarginPct.toFixed(0)}%</Box>
+            </>
+          )}
         </Typography>
       )}
       {n && (

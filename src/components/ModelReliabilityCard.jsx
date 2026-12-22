@@ -57,7 +57,7 @@ function Metric({ label, value, color, help }) {
   );
 }
 
-export default function ModelReliabilityCard({ model, fresh, study }) {
+export default function ModelReliabilityCard({ model, fresh, study, filings }) {
   const theme = useTheme();
   if (!model) return null;
   const good = deltaColor(theme, 1);
@@ -153,6 +153,16 @@ export default function ModelReliabilityCard({ model, fresh, study }) {
               value="tested · weak"
               color="text.secondary"
               help={`Back-tested on ${study.months} months and about ${Math.round(study.headlines / 1000)},000 headlines from the listed newsrooms. Tone matched what a stock had just done (rank correlation ${study.sameWeekIc}) but barely predicted the next month (${study.nextMonthIc}, not statistically significant): reputable news is in the price within a day. So it explains moves more than it forecasts them, and only nudges the rank.`}
+            />
+          )}
+          {filings?.study && (
+            <Metric
+              label="Company financials"
+              value={filings.enabled ? "tested · no edge" : "tested · off"}
+              color="text.secondary"
+              help={`Sales, profit, cash flow and valuation come straight from SEC filings${
+                filings.enabled ? ` (${filings.covered} companies)` : ""
+              }. Rebuilt as they stood on each past day and run through the same ${filings.study.years}-year test: cheap, profitable or fast-growing companies did not go on to beat the others over ${filings.study.horizonsMonths.join(", ")} months, and adding all ${filings.study.ratios} ratios made the ranking worse (${filings.study.rankIc.withFundamentals} vs ${filings.study.rankIc.model}). So they are shown for context, not ranked on.`}
             />
           )}
           <Metric
