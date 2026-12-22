@@ -1,4 +1,4 @@
-# Render Blueprint — creates this app at https://weekly-prediction.onrender.com
+# Render Blueprint for the "weekly-prediction" service, live at https://us-stock-prediction.onrender.com
 # One-time setup: Render dashboard -> New -> Blueprint -> select this repo -> Apply.
 services:
   - type: web

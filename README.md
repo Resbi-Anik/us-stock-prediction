@@ -137,6 +137,9 @@ planted signal out-of-sample, and reports *no* edge on pure noise.
   no edge). Then how each layer is treated: volatility forecast (reliable),
   analyst layer (tested), live tilt (untested), absolute direction (not
   predicted), and the survivorship caveat.
+- **In the news** — market headlines from the listed newsrooms with their
+  tone, and which sectors the week's company news has been unkind or kind to
+  (a sector-wide shock shows up as many companies turning negative at once).
 - **Right now** — the market-risk gauge (calm / normal / stressed) with what
   the following month actually looked like after such readings, plus how many
   stocks sit in each tier.
@@ -184,13 +187,60 @@ for later splits, and a day only ever sees events published before its open.
 The model percentile and this analyst percentile are blended 80/20 **only if
 the blend ranked at least as well in the same walk-forward test**.
 
-**3. Live tilt (not back-testable, 15%).** EPS-estimate revisions over the
-last 30 days (breadth and size) and recency-weighted news tone from headlines
-that actually name the company. These are real and current, but there is no
-free history to test them against, so they get a small weight and the live
-track record scores the ranking with and without them. (The latest earnings
+**3. Live tilt (up to 15%).** EPS-estimate revisions over the last 30 days
+(breadth and size — no free history to test) and news tone (tested, weak —
+see *News* below). The weight is scaled down for a stock that has only part of
+this information, and the live track record scores the ranking with and
+without the tilt. (The latest earnings
 surprise used to be part of this tilt; once it could be tested it showed no
 predictive value here, so it is displayed but no longer moves the rank.)
+
+### News
+
+**Where it comes from.** Only established newsrooms: Reuters, Bloomberg, WSJ,
+Financial Times, AP, CNBC, Barron's and MarketWatch. Company headlines come
+from a Google News search restricted to those publishers (every item carries
+its publisher; anything else is dropped), with Yahoo Finance's ticker feed as
+a fallback. Market headlines come from the CNBC and WSJ Markets feeds and the
+Google News business section, filtered the same way. Quote pages and
+automated "stock outperforms competitors" recaps are discarded.
+
+**How a headline is read** (`news.js`). Events first — earnings versus
+expectations, guidance changes, analyst actions, regulatory and legal news,
+contracts, buybacks and dividends, management exits — then price commentary
+("shares slide") and general tone. Details that matter:
+
+- In "Intel wins China orders as Nvidia falters" only the clause naming the
+  company counts, so it is good news for one and bad for the other.
+- A real event in an article that *mentions* the company without naming it in
+  the headline (a sector-wide export rule, a tariff) counts at half weight.
+- A bank quoted as an analyst ("JPMorgan upgrades X") is not news about the
+  bank; a probe *ending* is good news; questions and "could/might" headlines
+  are discounted.
+
+**What it is worth — tested.** Google News can be searched by date, so the
+scorer was back-tested on 60 monthly snapshots over five years (≈333,000
+headlines, 7,558 stock-months), using only headlines dated *before* each
+ranking day:
+
+| Question | Result |
+| --- | --- |
+| Does tone match what the stock did that same week? | Yes, strongly: rank correlation 0.15 (t 6.6) |
+| Does tone predict the *next* month? | Barely: 0.03 (t 1.1, not significant) |
+| Does adding it to the rank help? | No real change: IC 0.036 → 0.037 |
+| Did top-ranked picks under negative news do worse? | No: +1.5% vs the average stock (t 1.3) |
+| Stocks that rose with *no* news | Faded: −0.5% vs average next month (t −2.0) |
+
+In plain words: reputable news is in the price within a day. It explains why
+a stock just moved far better than it predicts where it goes next. So the app
+uses news mainly to **show and explain** — the "In the news" card, sector
+roll-up and per-stock headlines with publisher and event type — and lets it
+nudge the rank only slightly. (Caveat: Google's index of older articles is
+thinner than today's feed, so the test saw fewer headlines per stock than the
+live app does.)
+
+A keyword reader will still misjudge some headlines; irony, multi-company
+stories and unusual phrasing are beyond it.
 
 **The prediction.** In the walk-forward test, every out-of-sample stock-day is
 bucketed by rank decile; the app records what each decile went on to do
@@ -222,7 +272,8 @@ All data comes from free, keyless Yahoo Finance endpoints.
 | 10 years of daily bars + splits | every ~12 h | training, validation |
 | Last 5 bars (live price when open) | every 5 min | re-scoring today's cross-section |
 | Dated analyst rating / target history | ~daily, cached on disk | validated analyst layer |
-| Consensus, estimates, earnings, key stats, news RSS | every 30 min | live tilt + displayed facts |
+| Consensus, estimates, earnings, key stats | every 30 min | live tilt + displayed facts |
+| Company and market headlines (listed newsrooms only) | every 30 min | news card, per-stock headlines, small tilt |
 
 The model retrains whenever a new trading day has completed (a couple of
 seconds). While the market is open the last bar is the live price; its
@@ -252,7 +303,9 @@ track record will not accumulate there — attach a persistent disk and point
 - `yahoo.js` — shared Yahoo client: retries with host failover, the
   cookie+crumb session, daily-bar history.
 - `sources.js` — real-world info: dated analyst history (back-testable) and the
-  live snapshot (consensus, estimates, earnings, key stats, news sentiment).
+  live snapshot (consensus, estimates, earnings, key stats).
+- `news.js` — company and market headlines from established newsrooms, the
+  event-aware headline scorer, and the results of its back-test.
 - `track.js` — the forward-only live track record.
 - `store.js` — tiny JSON file store for `data/`.
 - `universe.js` — the universe with sector and approximate Shariah tags.

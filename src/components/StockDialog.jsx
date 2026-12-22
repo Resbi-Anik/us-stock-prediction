@@ -12,7 +12,7 @@ import { useTheme } from "@mui/material/styles";
 import Sparkline from "./Sparkline.jsx";
 import { Prediction, DipNote, toneColor } from "./StockCard.jsx";
 import {
-  fmtPct, fmtPrice, fmtCap, verdictMeta, riskMeta, analystMeta, estimatesMeta, newsMeta, actionLabel, summarize,
+  fmtPct, fmtPrice, fmtCap, verdictMeta, riskMeta, analystMeta, estimatesMeta, newsMeta, actionLabel, summarize, eventLabel,
 } from "../format.js";
 import { deltaColor } from "../theme.js";
 
@@ -153,7 +153,9 @@ export default function StockDialog({ stock, model, fresh, onClose }) {
           <Layer label="Validated rank" note="what the predictions are read from" value={stock.validatedPct} />
           <Layer
             label="Live tilt"
-            note={`EPS revisions, earnings, news — ${tilt}% weight, not back-testable`}
+            note={`EPS-estimate revisions and news tone — ${
+              stock.tiltWeight ? Math.round(stock.tiltWeight * 100) : tilt
+            }% weight for this stock`}
             value={stock.externalScore}
             color="text.disabled"
           />
@@ -278,7 +280,14 @@ export default function StockDialog({ stock, model, fresh, onClose }) {
         {stock.news?.headlines?.length > 0 && (
           <Section
             title="Recent headlines"
-            note={n ? `Tone over the last week: ${n.label} (${stock.news.pos} positive, ${stock.news.neg} negative of ${stock.news.total}).` : undefined}
+            note={
+              [
+                n && `Tone over the last week: ${n.label} (${stock.news.pos} positive, ${stock.news.neg} negative of ${stock.news.total}).`,
+                stock.news.sources?.length > 0 && `From ${stock.news.sources.slice(0, 5).join(", ")}.`,
+              ]
+                .filter(Boolean)
+                .join(" ") || undefined
+            }
           >
             {stock.news.headlines.map((h, i) => (
               <Box key={i} sx={{ display: "flex", gap: 0.8, alignItems: "baseline", py: 0.3 }}>
@@ -294,7 +303,11 @@ export default function StockDialog({ stock, model, fresh, onClose }) {
                   ) : (
                     h.title
                   )}
-                  {h.published && <Box component="span" sx={{ color: "text.secondary", fontSize: "0.66rem" }}> · {h.published}</Box>}
+                  <Box component="span" sx={{ color: "text.secondary", fontSize: "0.66rem" }}>
+                    {h.source && <> · {h.source}</>}
+                    {h.event && <> · {eventLabel(h.event)}</>}
+                    {h.published && <> · {h.published}</>}
+                  </Box>
                 </Typography>
               </Box>
             ))}

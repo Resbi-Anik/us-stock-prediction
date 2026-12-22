@@ -26,6 +26,7 @@ import StockCard from "./components/StockCard.jsx";
 import StockTable from "./components/StockTable.jsx";
 import StockDialog from "./components/StockDialog.jsx";
 import BasketCard from "./components/BasketCard.jsx";
+import NewsCard from "./components/NewsCard.jsx";
 import { marketStateLabel } from "./format.js";
 import { rankAndTier, buildSummary } from "./summary.js";
 import { getTheme, BRAND_GRADIENT } from "./theme.js";
@@ -398,7 +399,8 @@ export default function App() {
                 scanned={ranked.length}
                 market={data.market}
               />
-              <ModelReliabilityCard model={data.model} fresh={data.freshInfo} />
+              <NewsCard news={data.news} />
+              <ModelReliabilityCard model={data.model} fresh={data.freshInfo} study={data.news?.study} />
               <TrackRecordCard
                 track={data.trackRecord}
                 horizonDays={data.horizonDays}

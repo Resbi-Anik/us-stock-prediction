@@ -4,37 +4,6 @@ const S = require("../sources.js");
 const { mergeRecent, sessionInfo, pctileBySym } = require("../server.js");
 const track = require("../track.js");
 
-test("headline scoring: direction words", () => {
-  assert.equal(S.scoreText("Nvidia beats estimates, stock surges"), 1);
-  assert.equal(S.scoreText("Regulators open probe as shares plunge"), -1);
-  assert.equal(S.scoreText("Company to present at conference"), 0);
-});
-
-test("headline relevance: whole words for short keys, prefix for long ones", () => {
-  const ups = S.relevanceKeys("UPS", "United Parcel Service, Inc.");
-  assert.ok(S.isRelevant("UPS raises guidance", ups));
-  assert.ok(!S.isRelevant("Analysts see upside in chip stocks", ups));
-  const xom = S.relevanceKeys("XOM", "Exxon Mobil Corporation");
-  assert.ok(S.isRelevant("ExxonMobil's new field comes online", xom));
-  const aapl = S.relevanceKeys("AAPL", "Apple Inc.");
-  assert.ok(S.isRelevant("Apple's services revenue hits record", aapl));
-  assert.ok(!S.isRelevant("Stocks slide as yields jump", aapl));
-});
-
-test("news summary prefers on-topic headlines and weights recent ones more", () => {
-  const now = Date.parse("2026-01-10T00:00:00Z");
-  const day = 86400000;
-  const h = (s, ageDays, relevant = true) => ({ title: "t" + ageDays + s, link: null, ts: now - ageDays * day, s, relevant });
-  // three on-topic headlines: fresh positive x2 outweighs an old negative
-  const a = S.summariseNews([h(1, 0), h(1, 1), h(-1, 6), h(-1, 0, false), h(-1, 0, false)], now);
-  assert.ok(a.sentiment > 0.5, `got ${a.sentiment}`);
-  assert.equal(a.relevant, 3);
-  // a single classified headline is dampened, not reported as certainty
-  const b = S.summariseNews([h(1, 0), h(0, 0), h(0, 1)], now);
-  assert.ok(b.sentiment > 0 && b.sentiment < 0.5, `got ${b.sentiment}`);
-  assert.equal(S.summariseNews([], now), null);
-});
-
 test("estimate revisions tolerate Yahoo's empty-object placeholders", () => {
   const out = {
     earningsTrend: {

@@ -29,9 +29,10 @@
  *   2. + analyst    point-in-time price-target upside / consensus, blended in
  *                   only if the blend ranked at least as well in the same
  *                   walk-forward test (so this layer is validated too)
- *   3. + live tilt  EPS-estimate revisions and news tone — real, current, but with no free history to test
- *                   against, so it gets a small weight and is scored forward
- *                   by the live track record.
+ *   3. + live tilt  EPS-estimate revisions (no free history to test) and news
+ *                   tone from established newsrooms (back-tested in news.js:
+ *                   weak, inconclusive). Small weight, scored forward by the
+ *                   live track record.
  *
  * See engine.js for the model and the evidence behind it.
  */
@@ -45,6 +46,7 @@ const E = require("./engine.js");
 const Y = require("./yahoo.js");
 const track = require("./track.js");
 const sources = require("./sources.js");
+const news = require("./news.js");
 
 const PORT = process.env.PORT || 3000;
 const CACHE_TTL_MS = 5 * 60 * 1000; // light refresh cadence
@@ -53,7 +55,8 @@ const FULL_REFRESH_MS = 12 * 60 * 60 * 1000; // re-download full history
 const HISTORY_RANGE = "10y";
 const LIVE_TAIL_BARS = 420; // bars needed to rebuild every feature for "today"
 const TIER_QUANTILE = 0.2; // top/bottom fifth by final score become leans
-const LIVE_TILT = 0.15; // weight of the un-back-testable live layer in the final rank
+const LIVE_TILT = 0.15; // most the live layer (EPS revisions + news tone) can weigh in the final rank
+const NEWS_TONE_CUT = 0.15; // |tone| beyond this counts as positive / negative news
 const HORIZON = E.HORIZON;
 
 let data = null; // { at, series: {SYM: bars}, analyst: {fetchedAt, bySymbol}, failed: [] }
@@ -190,11 +193,14 @@ function pctileBySym(pairs) {
 }
 
 /**
- * Attach the live snapshot to each stock and compute externalScore: a 0-100
- * cross-sectional percentile from the signals that have NO back-test —
- * EPS-estimate revisions (breadth + size) and news tone. When the validated ranking could not use analyst history (e.g. a
- * host blocked from it), live target upside and consensus join the tilt
- * instead. Stocks with fewer than two components get null (no tilt).
+ * Attach the live snapshot to each stock and compute its live tilt:
+ *   externalScore  0-100 cross-sectional percentile from EPS-estimate
+ *                  revisions (breadth + size) and news tone. When the
+ *                  validated ranking could not use analyst history (a host
+ *                  blocked from it), live target upside and consensus join in.
+ *   tiltWeight     LIVE_TILT scaled by how much of that information exists
+ *                  for the stock, so a stock with only news is nudged less
+ *                  than one with news and estimate revisions.
  */
 function attachFreshInfo(analyzed, fresh, analystValidated) {
   const info = (fresh && fresh.bySymbol) || {};
@@ -235,19 +241,59 @@ function attachFreshInfo(analyzed, fresh, analystValidated) {
       comp(0.2, (s) => (s.analyst?.recMean != null ? -s.analyst.recMean : null))
     );
   }
+  const wAll = comps.reduce((a, c) => a + c.w, 0);
   for (const s of analyzed) {
     let acc = 0;
     let wsum = 0;
-    let have = 0;
     for (const c of comps) {
       const v = c.map.get(s.symbol);
       if (v == null) continue;
       acc += c.w * v;
       wsum += c.w;
-      have++;
     }
-    s.externalScore = have >= 2 ? Math.round(acc / wsum) : null;
+    s.externalScore = wsum > 0 ? Math.round(acc / wsum) : null;
+    s.tiltWeight = wsum > 0 ? +(LIVE_TILT * (wsum / wAll)).toFixed(3) : 0;
   }
+}
+
+/**
+ * The week's company news rolled up: which sectors it has been unkind or kind
+ * to, plus the market-wide headlines. A sector-wide shock (a tariff, an export
+ * rule) shows up here as many companies turning negative at once.
+ */
+function buildNewsPulse(analyzed, fresh) {
+  const by = {};
+  for (const s of analyzed) {
+    const v = s.news?.sentiment;
+    if (v == null) continue;
+    const g = (by[s.sector] = by[s.sector] || { sector: s.sector, n: 0, sum: 0, pos: 0, neg: 0, events: {} });
+    g.n++;
+    g.sum += v;
+    if (v > NEWS_TONE_CUT) g.pos++;
+    else if (v < -NEWS_TONE_CUT) g.neg++;
+    for (const [e, c] of Object.entries(s.news.events || {})) g.events[e] = (g.events[e] || 0) + c;
+  }
+  const sectors = Object.values(by)
+    .filter((g) => g.n >= 3)
+    .map((g) => {
+      const top = Object.entries(g.events).sort((a, b) => b[1] - a[1])[0];
+      return {
+        sector: g.sector,
+        tone: fin(g.sum / g.n),
+        pos: g.pos,
+        neg: g.neg,
+        n: g.n,
+        topEvent: top && top[1] >= 3 ? top[0] : null,
+      };
+    })
+    .sort((a, b) => a.tone - b.tone);
+  return {
+    market: fresh.marketNews || null,
+    sectors,
+    publishers: news.PUBLISHERS.map((p) => p.name),
+    via: fresh.newsVia || {},
+    study: news.NEWS_STUDY,
+  };
 }
 
 function recentActions(symbol, max = 4) {
@@ -413,7 +459,7 @@ async function runScreen() {
     s.compositeScore =
       s.externalScore == null
         ? s.validatedPct
-        : +((1 - LIVE_TILT) * s.validatedPct + LIVE_TILT * s.externalScore).toFixed(1);
+        : +((1 - s.tiltWeight) * s.validatedPct + s.tiltWeight * s.externalScore).toFixed(1);
   }
   analyzed.sort((a, b) => b.compositeScore - a.compositeScore);
   const topCut = Math.max(1, Math.round(N * TIER_QUANTILE));
@@ -474,6 +520,7 @@ async function runScreen() {
       spyAbove200,
       spyChg20d: fin(market.mom20[k], 1),
     },
+    news: buildNewsPulse(analyzed, freshInfo),
     summary: buildSummary(analyzed),
     trackRecord,
     stocks: analyzed,

@@ -65,6 +65,34 @@ export function newsMeta(n) {
   return { label, tone: s > 0.15 ? 1 : s < -0.15 ? -1 : 0 };
 }
 
+const EVENT_LABELS = {
+  earnings: "Earnings",
+  guidance: "Guidance",
+  analyst: "Analyst call",
+  regulatory: "Regulatory / legal",
+  deal: "Deal",
+  business: "Business",
+  capital: "Buyback / dividend",
+  management: "Management",
+};
+/** Headline event type -> reader-facing label. */
+export const eventLabel = (e) => EVENT_LABELS[e] || "";
+
+/** The event type most of a company's toned headlines were about, if any. */
+export function mainEvent(n) {
+  const top = Object.entries(n?.events || {}).sort((a, b) => b[1] - a[1])[0];
+  return top && top[1] >= 2 ? top[0] : null;
+}
+
+/** ISO time -> "3h ago" / "2d ago". */
+export function timeAgo(iso) {
+  if (!iso) return "";
+  const mins = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
+  if (mins < 60) return `${mins}m ago`;
+  if (mins < 48 * 60) return `${Math.round(mins / 60)}h ago`;
+  return `${Math.round(mins / 1440)}d ago`;
+}
+
 /** 30-day EPS-estimate revisions -> "12↑ 3↓" + tone. */
 export function estimatesMeta(e) {
   if (!e) return null;

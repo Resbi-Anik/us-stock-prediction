@@ -9,7 +9,7 @@ import LinearProgress from "@mui/material/LinearProgress";
 import { useTheme } from "@mui/material/styles";
 import Sparkline from "./Sparkline.jsx";
 import {
-  fmtPct, fmtPrice, fmtPriceShort, verdictMeta, riskMeta, analystMeta, newsMeta, estimatesMeta, targetUpside,
+  fmtPct, fmtPrice, fmtPriceShort, verdictMeta, riskMeta, analystMeta, newsMeta, estimatesMeta, targetUpside, eventLabel, mainEvent,
 } from "../format.js";
 import { deltaColor } from "../theme.js";
 
@@ -53,8 +53,14 @@ function FreshInfo({ stock }) {
         </Typography>
       )}
       {n && (
-        <Typography sx={cell}>
+        <Typography
+          sx={cell}
+          title={`${stock.news.pos} positive, ${stock.news.neg} negative headlines this week${
+            stock.news.sources?.length ? " — " + stock.news.sources.slice(0, 4).join(", ") : ""
+          }`}
+        >
           News <Box component="b" sx={b(toneColor(theme, n.tone))}>{n.label}</Box>
+          {mainEvent(stock.news) && <> · {eventLabel(mainEvent(stock.news)).toLowerCase()}</>}
         </Typography>
       )}
     </Box>

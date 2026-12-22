@@ -57,7 +57,7 @@ function Metric({ label, value, color, help }) {
   );
 }
 
-export default function ModelReliabilityCard({ model, fresh }) {
+export default function ModelReliabilityCard({ model, fresh, study }) {
   const theme = useTheme();
   if (!model) return null;
   const good = deltaColor(theme, 1);
@@ -140,11 +140,19 @@ export default function ModelReliabilityCard({ model, fresh }) {
           {hasLive && (
             <Metric
               label="Live tilt"
-              value={`${Math.round((fresh.blendWeight ?? 0) * 100)}% of rank · untested`}
+              value={`up to ${Math.round((fresh.blendWeight ?? 0) * 100)}% of rank`}
               color={theme.palette.primary.main}
-              help={`EPS-estimate revisions (${liveCov.estimates}) and news tone (${liveCov.news})${
+              help={`EPS-estimate revisions (${liveCov.estimates}, no free history to test) and news tone (${liveCov.news})${
                 fresh.usesLiveAnalyst ? `, plus live analyst ratings (${liveCov.analyst})` : ""
-              }. Real and current, but there is no free history to test it on — so it gets a small weight and is scored forward by the live track record.`}
+              }. Small weight, scaled down when a stock has only part of it, and scored forward by the live track record.`}
+            />
+          )}
+          {study && (
+            <Metric
+              label="News tone"
+              value="tested · weak"
+              color="text.secondary"
+              help={`Back-tested on ${study.months} months and about ${Math.round(study.headlines / 1000)},000 headlines from the listed newsrooms. Tone matched what a stock had just done (rank correlation ${study.sameWeekIc}) but barely predicted the next month (${study.nextMonthIc}, not statistically significant): reputable news is in the price within a day. So it explains moves more than it forecasts them, and only nudges the rank.`}
             />
           )}
           <Metric

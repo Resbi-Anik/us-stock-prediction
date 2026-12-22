@@ -11,11 +11,10 @@
  *     any past day and BACK-TEST the signal (see engine.js). Refreshed about
  *     once a day and cached on disk.
  *
- *  B. LIVE SNAPSHOT (getFreshInfo) — what is true right now and has no free
- *     history: EPS-estimate revisions, the latest earnings surprise, headline
- *     tone, plus consensus/target/short-interest/valuation facts for display.
- *     This cannot be back-tested, so it only tilts the ranking modestly and is
- *     scored forward by the live track record.
+ *  B. LIVE SNAPSHOT (getFreshInfo) — what is true right now: EPS-estimate
+ *     revisions, the latest earnings surprise, consensus / target /
+ *     short-interest / valuation facts, and the NEWS layer (news.js: company
+ *     and market headlines from established newsrooms, scored for events).
  *
  * Everything degrades gracefully: any symbol, or a whole layer, may come back
  * empty (network hiccup, consent wall, datacenter IP blocked from the crumb
@@ -24,13 +23,12 @@
 
 const { httpGet, getSession, quoteSummary, mapWithConcurrency } = require("./yahoo.js");
 const store = require("./store.js");
+const news = require("./news.js");
 
 const FRESH_TTL_MS = 30 * 60 * 1000; // live snapshot refresh
 const HISTORY_TTL_MS = 20 * 60 * 60 * 1000; // analyst history refresh (~daily)
 const HISTORY_FILE = "analyst-history.json";
 const HISTORY_YEARS = 11;
-const NEWS_WINDOW_DAYS = 7;
-const NEWS_HALF_LIFE_DAYS = 3;
 const MIN_ANALYSTS = 3; // below this, consensus/target are too noisy to use
 const DAY_MS = 86400000;
 
@@ -313,171 +311,6 @@ async function fetchLiveInfo(symbol, haveSession) {
   return fetchInsights(symbol);
 }
 
-// ---------- news headlines -> lexicon sentiment ----------
-
-const POS_RE = [
-  /\b(beats?|tops?|exceed(s|ed)?|surg(e|es|ed|ing)|soar(s|ed|ing)?|jump(s|ed|ing)?|rall(y|ies|ied)|climb(s|ed|ing)?|gain(s|ed|ing)?|advanc(e|es|ed|ing)|rebound(s|ed|ing)?)\b/,
-  /\b(upgrade[sd]?|rais(es?|ed|ing)|boost(s|ed)?|hik(e|es|ed)|outperform(s|ed)?|overweight|buy rating|price target raised|top pick)\b/,
-  /\b(record|all-time high|breakthrough|approval|approved|wins?|won|strong|robust|bullish|upbeat|momentum|buyback|dividend (increase|hike))\b/,
-  /\b(better[- ]than[- ]expected|blowout|smash(es|ed)?|accelerat(es|ed|ing))\b/,
-];
-const NEG_RE = [
-  /\b(miss(es|ed)?|fall(s|ing)?|fell|drop(s|ped|ping)?|plung(e|es|ed|ing)|plummet(s|ed|ing)?|sink(s|ing)?|sank|tumbl(e|es|ed|ing)|slump(s|ed|ing)?|slid(e|es)?|declin(e|es|ed|ing)|los(es|ing)|crash(es|ed)?|sell-?off)\b/,
-  /\b(downgrade[sd]?|cuts?|slash(es|ed)?|lower(s|ed)?|underperform(s|ed)?|underweight|sell rating|price target (cut|lowered))\b/,
-  /\b(lawsuit|sue[sd]?|probe|investigation|antitrust|recall(s|ed)?|layoffs?|bankrupt(cy)?|fraud|warn(s|ing|ed)?|halt(s|ed)?|weak|bearish|short seller|delays?)\b/,
-  /\b(worse[- ]than[- ]expected|guidance cut|disappoint(s|ed|ing)?)\b/,
-];
-
-function decodeEntities(s) {
-  return s
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&(#39|apos);/g, "'")
-    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(+n));
-}
-
-function rssField(item, tag) {
-  const m = item.match(new RegExp(`<${tag}>(?:<!\\[CDATA\\[)?([\\s\\S]*?)(?:\\]\\]>)?</${tag}>`));
-  return m ? decodeEntities(m[1].trim()) : null;
-}
-
-function scoreText(text) {
-  const t = text.toLowerCase();
-  let pos = 0;
-  let neg = 0;
-  for (const re of POS_RE) if (re.test(t)) pos++;
-  for (const re of NEG_RE) if (re.test(t)) neg++;
-  return pos > neg ? 1 : neg > pos ? -1 : 0;
-}
-
-// Names the press uses that differ from the listed company name.
-const ALIASES = {
-  GOOGL: ["google", "alphabet"],
-  META: ["meta", "facebook", "instagram"],
-  "BRK-B": ["berkshire", "buffett"],
-  T: ["at&t"],
-  JNJ: ["johnson & johnson", "j&j"],
-  PG: ["procter"],
-  KO: ["coca-cola", "coke"],
-  XOM: ["exxon"],
-  JPM: ["jpmorgan", "jp morgan"],
-  BAC: ["bank of america"],
-  GS: ["goldman"],
-  MS: ["morgan stanley"],
-  GE: ["ge aerospace", "general electric"],
-  GM: ["general motors", "gm"],
-  GD: ["general dynamics"],
-  IBM: ["ibm"],
-  MMM: ["3m"],
-  LLY: ["eli lilly", "lilly"],
-  UNH: ["unitedhealth"],
-  UNP: ["union pacific"],
-  UPS: ["ups", "united parcel"],
-  AXP: ["american express", "amex"],
-  AMT: ["american tower"],
-  HD: ["home depot"],
-  SPGI: ["s&p global"],
-  TMUS: ["t-mobile"],
-  MCD: ["mcdonald"],
-  LOW: ["lowe's", "lowes"],
-};
-const GENERIC = new Set(["the", "inc", "corp", "corporation", "company", "group", "holdings", "plc", "and"]);
-
-/** Lower-case phrases that mark a headline as being about this company. */
-function relevanceKeys(symbol, name) {
-  const keys = new Set(ALIASES[symbol] || []);
-  if (symbol.length >= 3) keys.add(symbol.toLowerCase());
-  if (!ALIASES[symbol] && name) {
-    const first = name.toLowerCase().split(/[\s,.]+/).filter((w) => w && !GENERIC.has(w))[0];
-    if (first && first.length >= 3) keys.add(first);
-  }
-  return [...keys];
-}
-
-function isRelevant(title, keys) {
-  if (!keys.length) return true;
-  const t = " " + title.toLowerCase().replace(/['’]s\b/g, "").replace(/[^a-z0-9&\- ]+/g, " ") + " ";
-  // long keys may be a prefix ("exxon" in "exxonmobil"); short ones must be whole words
-  return keys.some((k) => (k.length >= 5 ? t.includes(" " + k) : t.includes(" " + k + " ")));
-}
-
-/**
- * Score a set of headlines: recency-weighted net tone in [-1, 1], dampened
- * when only a couple of headlines carried any signal. Uses headlines that
- * name the company when there are enough of them (a ticker feed is full of
- * general market stories), otherwise all of them.
- *
- * heads: [{title, link, ts (ms|null), s (-1|0|1), relevant}]
- */
-function summariseNews(heads, now = Date.now()) {
-  if (!heads.length) return null;
-  const rel = heads.filter((h) => h.relevant);
-  const used = rel.length >= 3 ? rel : heads;
-  let wNet = 0;
-  let wAbs = 0;
-  let pos = 0;
-  let neg = 0;
-  for (const h of used) {
-    if (!h.s) continue;
-    const ageDays = h.ts ? Math.max(0, (now - h.ts) / DAY_MS) : NEWS_WINDOW_DAYS / 2;
-    const w = Math.pow(0.5, ageDays / NEWS_HALF_LIFE_DAYS);
-    wNet += w * h.s;
-    wAbs += w;
-    if (h.s > 0) pos++;
-    else neg++;
-  }
-  const classified = pos + neg;
-  const ordered = [...rel, ...heads.filter((h) => !h.relevant)];
-  return {
-    sentiment: classified > 0 ? round((wNet / wAbs) * Math.min(1, classified / 3)) : null,
-    pos,
-    neg,
-    total: heads.length,
-    relevant: rel.length,
-    headlines: ordered.slice(0, 5).map((h) => ({
-      title: h.title,
-      link: h.link,
-      published: h.ts ? new Date(h.ts).toISOString().slice(0, 10) : null,
-      tone: h.s,
-    })),
-  };
-}
-
-async function fetchNews(symbol, name) {
-  const url = `https://feeds.finance.yahoo.com/rss/2.0/headline?s=${encodeURIComponent(
-    symbol
-  )}&region=US&lang=en-US`;
-  const res = await httpGet(url);
-  if (res.status !== 200) return null;
-  const items = [...res.body.matchAll(/<item>([\s\S]*?)<\/item>/g)].map((m) => m[1]);
-  if (!items.length) return null;
-
-  const cutoff = Date.now() - NEWS_WINDOW_DAYS * DAY_MS;
-  const keys = relevanceKeys(symbol, name);
-  const seen = new Set();
-  const heads = [];
-  for (const it of items) {
-    const title = rssField(it, "title");
-    if (!title) continue;
-    const norm = title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-    if (seen.has(norm)) continue; // syndicated duplicates
-    seen.add(norm);
-    const pub = rssField(it, "pubDate");
-    const ts = pub ? Date.parse(pub) : NaN;
-    if (!Number.isNaN(ts) && ts < cutoff) continue;
-    heads.push({
-      title,
-      link: rssField(it, "link"),
-      ts: Number.isNaN(ts) ? null : ts,
-      s: scoreText(title + " " + (rssField(it, "description") || "")),
-      relevant: isRelevant(title, keys),
-    });
-  }
-  return summariseNews(heads);
-}
-
 // ---------- the cached live layer ----------
 
 let cache = { at: 0, payload: null };
@@ -487,9 +320,10 @@ async function buildFreshInfo(symbols, names) {
   // Session first, so the per-symbol fetches don't each race the handshake.
   const haveSession = await getSession().then(() => true).catch(() => false);
 
-  const [liveArr, newsArr] = await Promise.all([
+  const [liveArr, newsArr, market] = await Promise.all([
     mapWithConcurrency(symbols, 5, (sym) => fetchLiveInfo(sym, haveSession)),
-    mapWithConcurrency(symbols, 6, (sym) => fetchNews(sym, names[sym])),
+    mapWithConcurrency(symbols, 6, (sym) => news.fetchCompanyNews(sym, names[sym])),
+    news.fetchMarketNews().catch(() => null),
   ]);
 
   const bySymbol = {};
@@ -517,6 +351,12 @@ async function buildFreshInfo(symbols, names) {
     fetchedAt: new Date().toISOString(),
     mode: haveSession ? "consensus" : "fallback",
     coverage,
+    // how many companies' news came from the listed publishers vs the fallback feed
+    newsVia: newsArr.reduce((acc, n) => {
+      if (n && !n.error && n.via) acc[n.via] = (acc[n.via] || 0) + 1;
+      return acc;
+    }, {}),
+    marketNews: market,
     bySymbol,
   };
 }
@@ -557,10 +397,6 @@ module.exports = {
   getAnalystHistory,
   MIN_ANALYSTS,
   // exported for tests
-  scoreText,
-  relevanceKeys,
-  isRelevant,
-  summariseNews,
   parseEstimates,
   parseSurprise,
 };
