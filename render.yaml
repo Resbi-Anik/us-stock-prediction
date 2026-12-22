@@ -7,4 +7,5 @@ services:
     plan: free
     buildCommand: npm ci && npm run build
     startCommand: node server.js
+    healthCheckPath: /api/health
     autoDeploy: true

@@ -6,66 +6,56 @@ import Box from "@mui/material/Box";
 import Stack from "@mui/material/Stack";
 import Divider from "@mui/material/Divider";
 import LinearProgress from "@mui/material/LinearProgress";
-import Tooltip from "@mui/material/Tooltip";
 import { useTheme } from "@mui/material/styles";
 import Sparkline from "./Sparkline.jsx";
-import { fmtPct, fmtPrice, verdictMeta, riskMeta, summarize, analystMeta, newsMeta } from "../format.js";
+import {
+  fmtPct, fmtPrice, fmtPriceShort, verdictMeta, riskMeta, analystMeta, newsMeta, estimatesMeta, targetUpside,
+} from "../format.js";
 import { deltaColor } from "../theme.js";
 
-function toneColor(theme, tone) {
+export function toneColor(theme, tone) {
   return tone > 0 ? deltaColor(theme, 1) : tone < 0 ? theme.palette.error.main : theme.palette.text.primary;
 }
 
-/** Live analyst-consensus / target-upside / news-tone row (only when data exists). */
+/** The real-world facts behind a rank: analysts, targets, estimate revisions, earnings, news. */
 function FreshInfo({ stock }) {
   const theme = useTheme();
   const a = analystMeta(stock.analyst);
   const n = newsMeta(stock.news);
-  if (!a && !n) return null;
+  const e = estimatesMeta(stock.estimates);
+  const up = targetUpside(stock);
+  if (!a && !n && !e && up == null) return null;
   const cell = { fontSize: "0.7rem", color: "text.secondary", whiteSpace: "nowrap" };
+  const b = (color) => ({ color, fontVariantNumeric: "tabular-nums" });
   return (
-    <Box sx={{ display: "flex", gap: 1.4, mt: 0.9, flexWrap: "wrap" }}>
+    <Box sx={{ display: "flex", columnGap: 1.4, rowGap: 0.3, mt: 0.9, flexWrap: "wrap" }}>
       {a && (
         <Typography sx={cell}>
           {stock.analyst.provider || "Analysts"}{" "}
-          <Box component="b" sx={{ color: toneColor(theme, a.tone) }}>
-            {a.label}
-          </Box>
+          <Box component="b" sx={b(toneColor(theme, a.tone))}>{a.label}</Box>
           {!stock.analyst.provider && <> ({stock.analyst.count})</>}
         </Typography>
       )}
-      {stock.analyst?.targetUpsidePct != null && (
+      {up != null && (
         <Typography sx={cell}>
-          Target{" "}
-          <Box component="b" sx={{ color: deltaColor(theme, stock.analyst.targetUpsidePct), fontVariantNumeric: "tabular-nums" }}>
-            {fmtPct(stock.analyst.targetUpsidePct)}
-          </Box>
+          Target <Box component="b" sx={b(deltaColor(theme, up))}>{fmtPct(up)}</Box>
+        </Typography>
+      )}
+      {e && (
+        <Typography sx={cell} title="Analyst EPS-estimate revisions in the last 30 days">
+          EPS revisions <Box component="b" sx={b(toneColor(theme, e.tone))}>{e.label}</Box>
+        </Typography>
+      )}
+      {stock.surprise && (
+        <Typography sx={cell} title={`EPS vs estimate, quarter ended ${stock.surprise.quarter}`}>
+          Last earnings{" "}
+          <Box component="b" sx={b(deltaColor(theme, stock.surprise.lastPct))}>{fmtPct(stock.surprise.lastPct)}</Box>
         </Typography>
       )}
       {n && (
-        <Tooltip
-          title={
-            stock.news.headlines?.length ? (
-              <Box>
-                {stock.news.headlines.map((h, i) => (
-                  <Typography key={i} sx={{ fontSize: "0.7rem", mb: 0.5 }}>
-                    • {h.title}
-                  </Typography>
-                ))}
-              </Box>
-            ) : (
-              ""
-            )
-          }
-        >
-          <Typography sx={{ ...cell, cursor: "help", textDecoration: "underline dotted", textUnderlineOffset: 3 }}>
-            News{" "}
-            <Box component="b" sx={{ color: toneColor(theme, n.tone) }}>
-              {n.label}
-            </Box>{" "}
-            ({stock.news.pos}↑ {stock.news.neg}↓)
-          </Typography>
-        </Tooltip>
+        <Typography sx={cell}>
+          News <Box component="b" sx={b(toneColor(theme, n.tone))}>{n.label}</Box>
+        </Typography>
       )}
     </Box>
   );
@@ -82,21 +72,104 @@ function Stat({ label, value, color }) {
   );
 }
 
-export default function StockCard({ stock, model }) {
+/** One number of the prediction, with its plain-language label underneath. */
+export function PredTile({ value, label, color, title }) {
+  return (
+    <Box title={title} sx={{ flex: 1, minWidth: 0, textAlign: "center", px: 0.4 }}>
+      <Typography sx={{ fontSize: "0.92rem", fontWeight: 700, color, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>
+        {value}
+      </Typography>
+      <Typography sx={{ fontSize: "0.6rem", color: "text.secondary", lineHeight: 1.25 }}>{label}</Typography>
+    </Box>
+  );
+}
+
+export function Prediction({ stock }) {
+  const theme = useTheme();
+  const p = stock.prediction;
+  if (!p) return null;
+  return (
+    <Box sx={{ display: "flex", py: 0.9, borderRadius: 2, bgcolor: "action.hover" }}>
+      <PredTile
+        value={p.edgePct != null ? fmtPct(p.edgePct, 2) : "–"}
+        label="expected vs avg stock, 1 mo"
+        color={p.edgePct != null ? deltaColor(theme, p.edgePct) : undefined}
+        title="What stocks at this rank went on to earn relative to the average stock over the next month, in the walk-forward test"
+      />
+      <Divider orientation="vertical" flexItem />
+      <PredTile
+        value={p.pBeat != null ? p.pBeat.toFixed(0) + "%" : "–"}
+        label="odds to beat avg stock"
+        title="Share of stocks at this rank that beat the average stock over the next month. The typical stock sits a bit under 50% because a few big winners pull the average up."
+      />
+      <Divider orientation="vertical" flexItem />
+      <PredTile
+        value={`${fmtPriceShort(p.low80)}–${fmtPriceShort(p.high80)}`}
+        label="80% price range, 1 mo"
+        title="Price band that contained the 1-month outcome about 80% of the time in the walk-forward test"
+      />
+    </Box>
+  );
+}
+
+export function FactorChips({ factors, max = 3 }) {
+  const theme = useTheme();
+  if (!factors?.length) return null;
+  const helps = factors.filter((f) => f.effect > 0).slice(0, Math.max(1, max - 1));
+  const hurts = factors.filter((f) => f.effect < 0).slice(0, max - helps.length);
+  return (
+    <Stack direction="row" spacing={0.5} useFlexGap sx={{ mt: 1, flexWrap: "wrap" }}>
+      {[...helps, ...hurts].map((f, i) => {
+        const color = f.effect > 0 ? deltaColor(theme, 1) : theme.palette.error.main;
+        return (
+          <Chip
+            key={i}
+            size="small"
+            variant="outlined"
+            label={`${f.effect > 0 ? "▲" : "▼"} ${f.text}`}
+            title={f.effect > 0 ? "Lifts this stock's model rank" : "Lowers this stock's model rank"}
+            sx={{ fontSize: "0.62rem", height: 20, color, borderColor: "divider", "& .MuiChip-label": { letterSpacing: 0, fontWeight: 600 } }}
+          />
+        );
+      })}
+    </Stack>
+  );
+}
+
+export default function StockCard({ stock, onSelect }) {
   const theme = useTheme();
   const v = verdictMeta(stock.verdict);
   const risk = riskMeta(stock.riskTier);
-  const signals = stock.signals.slice(0, 3);
 
-  const strongSide = stock.verdict === "BUY";
-  const scoreColor = strongSide
-    ? deltaColor(theme, 1)
-    : stock.verdict === "SELL"
-    ? theme.palette.error.main
-    : theme.palette.text.secondary;
+  const scoreColor =
+    stock.verdict === "BUY"
+      ? deltaColor(theme, 1)
+      : stock.verdict === "SELL"
+      ? theme.palette.error.main
+      : theme.palette.text.secondary;
+
+  const open = () => onSelect?.(stock.symbol);
 
   return (
-    <Card sx={{ height: "100%", display: "flex", flexDirection: "column" }}>
+    <Card
+      role="button"
+      tabIndex={0}
+      aria-label={`${stock.symbol} details`}
+      onClick={open}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          open();
+        }
+      }}
+      sx={{
+        height: "100%",
+        display: "flex",
+        flexDirection: "column",
+        cursor: "pointer",
+        "&:focus-visible": { outline: `2px solid ${theme.palette.primary.main}`, outlineOffset: 2 },
+      }}
+    >
       <CardContent sx={{ flex: 1 }}>
         <Box sx={{ display: "flex", justifyContent: "space-between", gap: 1 }}>
           <Box sx={{ display: "flex", gap: 1, alignItems: "flex-start", minWidth: 0 }}>
@@ -136,15 +209,17 @@ export default function StockCard({ stock, model }) {
               </Typography>
             </Box>
           </Box>
-          <Box sx={{ textAlign: "right" }}>
-            <Typography sx={{ fontSize: "1.02rem", fontWeight: 600 }}>${fmtPrice(stock.price)}</Typography>
-            <Typography sx={{ fontSize: "0.76rem", fontWeight: 600, color: deltaColor(theme, stock.chg5d) }}>
-              {fmtPct(stock.chg5d)} wk
+          <Box sx={{ textAlign: "right", flexShrink: 0 }}>
+            <Typography sx={{ fontSize: "1.02rem", fontWeight: 600, fontVariantNumeric: "tabular-nums" }}>
+              ${fmtPrice(stock.price)}
+            </Typography>
+            <Typography sx={{ fontSize: "0.76rem", fontWeight: 600, color: deltaColor(theme, stock.chg1d) }}>
+              {fmtPct(stock.chg1d)} day
             </Typography>
           </Box>
         </Box>
 
-        <Stack direction="row" spacing={0.6} sx={{ mt: 1 }} flexWrap="wrap" useFlexGap>
+        <Stack direction="row" spacing={0.6} useFlexGap sx={{ mt: 1, flexWrap: "wrap" }}>
           <Chip size="small" label={v.label} color={v.color} variant={stock.verdict === "HOLD" ? "outlined" : "filled"} sx={{ fontSize: "0.66rem", height: 22 }} />
           <Chip size="small" label={risk.label} color={risk.color} variant="outlined" sx={{ fontSize: "0.66rem", height: 22 }} />
           {stock.shariah && (
@@ -168,17 +243,19 @@ export default function StockCard({ stock, model }) {
         <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, mt: 1.2 }}>
           <Sparkline values={stock.spark} />
           <Stack spacing={0.3}>
+            <Stat label="1wk" value={fmtPct(stock.chg5d)} color={deltaColor(theme, stock.chg5d)} />
             <Stat label="1mo" value={fmtPct(stock.chg20d)} color={deltaColor(theme, stock.chg20d)} />
             <Stat label="RSI" value={stock.rsi ?? "–"} />
-            <Stat label="Range" value={`±${stock.expectedRangePct}%`} />
           </Stack>
         </Box>
 
         <Divider sx={{ my: 1.1 }} />
 
-        <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
+        <Prediction stock={stock} />
+
+        <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", mt: 1.1 }}>
           <Typography sx={{ fontSize: "0.74rem", color: "text.secondary" }}>
-            {stock.externalScore != null ? "Strength + live tilt" : "Relative strength"}
+            {stock.externalScore != null ? "Validated rank + live tilt" : "Validated rank"}
           </Typography>
           <Typography sx={{ fontSize: "0.78rem", fontWeight: 700, color: scoreColor }}>
             {stock.rankPct}
@@ -191,22 +268,11 @@ export default function StockCard({ stock, model }) {
           variant="determinate"
           value={stock.rankPct}
           sx={{ height: 6, borderRadius: 999, mt: 0.6, "& .MuiLinearProgress-bar": { bgcolor: scoreColor } }}
-          aria-label="Relative-strength percentile"
+          aria-label="Final rank percentile"
         />
 
         <FreshInfo stock={stock} />
-
-        <Typography sx={{ fontSize: "0.71rem", color: "text.secondary", mt: 0.9 }}>
-          {summarize(stock, model)}
-        </Typography>
-
-        {signals.length > 0 && (
-          <Stack direction="row" spacing={0.5} sx={{ mt: 1 }} flexWrap="wrap" useFlexGap>
-            {signals.map((g, i) => (
-              <Chip key={i} size="small" label={g.text} variant="outlined" sx={{ fontSize: "0.62rem", height: 20 }} />
-            ))}
-          </Stack>
-        )}
+        <FactorChips factors={stock.factors} />
       </CardContent>
     </Card>
   );

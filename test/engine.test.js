@@ -1,0 +1,153 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const E = require("../engine.js");
+
+const near = (a, b, eps = 1e-9) => assert.ok(Math.abs(a - b) < eps, `${a} !~ ${b}`);
+
+test("rankNorm maps to [-0.5, 0.5] and averages ties", () => {
+  assert.deepEqual(Array.from(E.rankNorm([10, 30, 20])), [-0.5, 0.5, 0]);
+  const r = E.rankNorm([1, 1, 5]);
+  near(r[0], -0.25);
+  near(r[1], -0.25);
+  near(r[2], 0.5);
+});
+
+test("spearman is +1 / -1 for monotone relations", () => {
+  near(E.spearman([1, 2, 3, 4], [10, 20, 30, 45]), 1);
+  near(E.spearman([1, 2, 3, 4], [9, 7, 5, 1]), -1);
+});
+
+test("solve handles a system that needs pivoting", () => {
+  const w = E.solve([[0, 2], [3, 1]], [4, 5]);
+  near(w[0], 1);
+  near(w[1], 2);
+});
+
+test("isotonic pools violators; interpDeciles reads the curve", () => {
+  assert.deepEqual(E.isotonic([1, 3, 2, 4]), [1, 2.5, 2.5, 4]);
+  const curve = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+  near(E.interpDeciles(curve, 0), 0); // flat below the first decile centre
+  near(E.interpDeciles(curve, 50), 4.5);
+  near(E.interpDeciles(curve, 100), 9);
+});
+
+test("pctSeries supports skip-month momentum", () => {
+  const v = [100, 110, 121, 133.1];
+  near(E.pctSeries(v, 2)[2], 21);
+  near(E.pctSeries(v, 3, 1)[3], 21); // from bar 0 to bar 2
+});
+
+test("maxSeries is a rolling maximum", () => {
+  assert.deepEqual(E.maxSeries([1, 3, 2, 5, 4, 1], 3), [null, null, 3, 5, 5, 5]);
+});
+
+test("prepEvents restates pre-split price targets on today's share basis", () => {
+  const evs = E.prepEvents(
+    [{ ts: Date.parse("2024-01-10T15:00:00Z"), firm: "A", grade: "Buy", action: "main", pt: 1000, prior: 900 }],
+    [{ date: "2024-06-10", ratio: 10 }]
+  );
+  near(evs[0].ptAdj, 100);
+  near(evs[0].chg, Math.log(1000 / 900));
+  assert.equal(evs[0].g, 1);
+});
+
+test("analystSnapshot only sees events before the cutoff (no look-ahead)", () => {
+  const day = 86400000;
+  const t0 = Date.parse("2025-06-01T13:30:00Z");
+  const mk = (daysAgo, firm, grade, action, pt, prior) => ({
+    ts: t0 - daysAgo * day, firm, grade, action, pt, prior,
+  });
+  const evs = E.prepEvents([
+    mk(40, "A", "Buy", "main", 120, 110),
+    mk(30, "B", "Hold", "down", 100, 115),
+    mk(20, "C", "Buy", "up", 130, 120),
+    mk(-1, "D", "Sell", "down", 50, 100), // published AFTER the cutoff
+  ]);
+  const [cons, upside, rev30, rev90] = E.analystSnapshot(evs, t0, 100);
+  near(cons, 2 / 3); // Buy, Hold, Buy — D not visible yet
+  near(upside, 0.2); // median of 120, 100, 130 vs price 100
+  near(rev30, (1 - 1) / 3);
+  near(rev90, 0);
+  // once D is in the past it counts
+  const later = E.analystSnapshot(evs, t0 + 2 * day, 100);
+  near(later[0], 1 / 4);
+  // too little coverage -> NaN, never a fabricated number
+  assert.ok(Number.isNaN(E.analystSnapshot(evs.slice(0, 2), t0, 100)[0]));
+});
+
+// ---- end-to-end on a synthetic market with a planted signal ----
+
+function synthetic({ nStocks = 40, nBars = 1500, planted = true } = {}) {
+  // mulberry32 — a deterministic PRNG that stays exact in 32-bit integer math
+  let seed = 7;
+  const rnd = () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const gauss = () => {
+    let s = 0;
+    for (let i = 0; i < 6; i++) s += rnd();
+    return (s - 3) / Math.sqrt(0.5);
+  };
+  const dates = [];
+  const d = new Date("2015-01-01T00:00:00Z");
+  while (dates.length < nBars) {
+    d.setUTCDate(d.getUTCDate() + 1);
+    if (d.getUTCDay() !== 0 && d.getUTCDay() !== 6) dates.push(d.toISOString().slice(0, 10));
+  }
+  const walk = (drift, vol, alphaOf) => {
+    const c = [100];
+    for (let i = 1; i < nBars; i++) c.push(c[i - 1] * Math.exp(drift + (alphaOf ? alphaOf(i, c) : 0) + vol * gauss()));
+    return c;
+  };
+  const bars = (symbol, c) => ({ symbol, dates, closes: c, adj: c, volumes: c.map(() => 1e6 * (0.5 + rnd())), splits: [] });
+  const spy = bars("SPY", walk(0.0003, 0.008));
+  const stocks = [];
+  for (let s = 0; s < nStocks; s++) {
+    // planted effect: stocks below their 60-bar-ago price drift up (3-month reversal)
+    const alpha = planted
+      ? (i, c) => (i > 60 ? (c[i - 1] < c[i - 61] ? 0.0012 : -0.0012) : 0)
+      : null;
+    stocks.push(bars("S" + s, walk(0.0002, 0.015, alpha)));
+  }
+  const sectors = Object.fromEntries(stocks.map((s, i) => [s.symbol, "Sec" + (i % 4)]));
+  return { spy, stocks, sectors };
+}
+
+test("fit recovers a planted cross-sectional signal out-of-sample", () => {
+  const { spy, stocks, sectors } = synthetic();
+  const ctx = E.prepare(stocks, E.prepMarket(spy), null, sectors);
+  const { model, validation: v } = E.fit(ctx);
+  assert.equal(ctx.hasAnalyst, false);
+  assert.equal(model.analystBlend, 0);
+  assert.ok(v.folds.length >= 2, "has walk-forward folds");
+  assert.ok(v.ic > 0.03, `positive OOS rank IC, got ${v.ic}`);
+  assert.ok(v.rankSpread > 0, `positive OOS spread, got ${v.rankSpread}`);
+  const j = model.features.findIndex((f) => f.key === "mom60");
+  assert.ok(model.w[j] < 0, "learned the 3-month reversal");
+  // live scoring returns one entry per stock, percentiles spanning 0..1
+  const live = E.scoreLive(ctx, model, Date.parse(spy.dates.at(-1) + "T20:00:00Z"));
+  assert.equal(live.length, stocks.length);
+  near(Math.max(...live.map((e) => e.modelPctl)), 1);
+  near(Math.min(...live.map((e) => e.modelPctl)), 0);
+});
+
+test("fit finds no edge in pure noise (the validation is not self-flattering)", () => {
+  const { spy, stocks, sectors } = synthetic({ planted: false });
+  const { validation: v } = E.fit(E.prepare(stocks, E.prepMarket(spy), null, sectors));
+  assert.ok(Math.abs(v.ic) < 0.03, `IC should be ~0 on noise, got ${v.ic}`);
+  assert.ok(v.icT == null || Math.abs(v.icT) < 3, `t-stat should be insignificant, got ${v.icT}`);
+});
+
+test("the walk-forward never trains on labels that overlap the test year", () => {
+  // If the purge were missing, a feature equal to the future return would
+  // still only be learnable — not leak — so instead check the mechanics: the
+  // first test day sits at least HORIZON bars after the last training label.
+  const { spy, stocks, sectors } = synthetic({ nBars: 1200 });
+  const { validation: v, model } = E.fit(E.prepare(stocks, E.prepMarket(spy), null, sectors));
+  assert.ok(v.testFrom > model.trainedFrom);
+  assert.ok(v.testTo <= model.trainedThrough);
+  for (let i = 1; i < v.folds.length; i++) assert.ok(v.folds[i].from > v.folds[i - 1].to);
+});

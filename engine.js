@@ -1,0 +1,1021 @@
+/**
+ * Decision engine (v6) — pure functions, no I/O.
+ *
+ * WHAT CHANGED AND WHY (from a 7-year purged walk-forward study on 10y of data)
+ *
+ *   The v4/v5 engine (pooled logistic regression on 14 raw technical features,
+ *   one 12-month holdout) looked fine on its single holdout but had ~zero edge
+ *   when re-tested properly: rank IC 0.005 and a top-minus-bottom spread of
+ *   about -0.03%/month across seven walk-forward years. Two things were hurting
+ *   it: features were standardised across the whole pool (so market-wide moves
+ *   leaked into a cross-sectional target), and one feature (market regime) is
+ *   identical for every stock on a given day and cannot rank anything.
+ *
+ *   v6 therefore:
+ *    - rank-normalises every feature WITHIN each day's cross-section, so the
+ *      model only ever sees "how does this stock compare with its peers today";
+ *    - widens the technical set (12-1 and 6-1 momentum, 52-week-high proximity,
+ *      200-day trend, beta, stock-specific volatility, market-adjusted
+ *      momentum, sector-relative momentum);
+ *    - adds POINT-IN-TIME ANALYST features rebuilt from the dated history of
+ *      broker rating and price-target changes (consensus, upside to the median
+ *      target, upgrade/downgrade balance, target revisions, dispersion). These
+ *      are backtestable, unlike a live consensus snapshot;
+ *    - fits a ridge regression on the cross-sectional RANK of the
+ *      sector-relative forward return (closed form — no gradient descent);
+ *    - validates with an expanding walk-forward: each test year is scored by a
+ *      model trained only on labels fully realised before that year began
+ *      (a HORIZON-bar purge removes the label overlap the old split leaked).
+ *
+ *   Deliberately EXCLUDED: size / liquidity features. The universe is today's
+ *   large caps, so "was small in the past" trivially predicts "grew a lot" —
+ *   that is survivorship bias, not a signal (it showed t-stats above 3).
+ *
+ *   The edge is real but modest (rank IC ~0.03, top-minus-bottom about
+ *   1%/month, positive in most but not all years). Every number the app shows
+ *   is recomputed from the walk-forward on each retrain; nothing is hard-coded.
+ */
+
+const HORIZON = 21; // trading days a call is judged against (~1 month)
+const MIN_NAMES = 20; // min stocks in a day's cross-section
+const MIN_SECTOR_PEERS = 3; // below this the label falls back to the market mean
+const FOLD_BARS = 252; // one walk-forward test year
+const MIN_TRAIN_BARS = 400; // history required before the first test year
+const MAX_FOLDS = 7;
+const RIDGE_LAMBDA = 1e-3;
+const ANALYST_MIN_SHARE = 0.6; // share of stocks needing rating history to use it
+const ANALYST_BLEND = 0.2; // weight of the analyst percentile in the blended rank
+const ANALYST_MIX = { upside: 0.7, consensus: 0.3 }; // inside the analyst percentile
+const VOL_FLOOR = 0.004; // daily-vol floor when risk-scaling the training target
+const DAY_MS = 86400000;
+
+// hi = what a high value (vs peers) means, lo = what a low value means
+const TECH_FEATURES = [
+  { key: "mom5", label: "1-week return", hi: "Up this week", lo: "Down this week" },
+  { key: "mom20", label: "1-month return", hi: "1-month gain", lo: "1-month dip" },
+  { key: "mom60", label: "3-month return", hi: "Strong 3-month run", lo: "3-month pullback" },
+  { key: "mom120", label: "6-month return", hi: "Strong 6 months", lo: "Weak 6 months" },
+  { key: "mom6_1", label: "6-month momentum (ex last month)", hi: "Strong 6-mo momentum", lo: "Weak 6-mo momentum" },
+  { key: "mom12_1", label: "12-month momentum (ex last month)", hi: "Strong 12-mo momentum", lo: "Weak 12-mo momentum" },
+  { key: "rsi14", label: "RSI-14", hi: "RSI-14 high", lo: "RSI-14 low" },
+  { key: "rsi2", label: "RSI-2", hi: "Short-term overbought", lo: "Short-term oversold" },
+  { key: "macd", label: "MACD histogram", hi: "MACD rising", lo: "MACD falling" },
+  { key: "distSMA20", label: "Distance from 20-day average", hi: "Above 20-day average", lo: "Below 20-day average" },
+  { key: "distSMA50", label: "Distance from 50-day average", hi: "Above 50-day average", lo: "Below 50-day average" },
+  { key: "distSMA200", label: "Distance from 200-day average", hi: "Above 200-day trend", lo: "Below 200-day trend" },
+  { key: "bollB", label: "Bollinger-band position", hi: "Near upper Bollinger band", lo: "Near lower Bollinger band" },
+  { key: "hi52", label: "Distance from 52-week high", hi: "Near 52-week high", lo: "Far below 52-week high" },
+  { key: "disp20", label: "1-month price dispersion", hi: "Big move this month", lo: "Tight range this month" },
+  { key: "vol20", label: "1-month volatility", hi: "Volatile lately", lo: "Calm lately" },
+  { key: "vol60", label: "3-month volatility", hi: "High 3-month volatility", lo: "Low 3-month volatility" },
+  { key: "beta", label: "Market beta", hi: "High beta", lo: "Low beta" },
+  { key: "idioVol", label: "Stock-specific volatility", hi: "High stock-specific risk", lo: "Low stock-specific risk" },
+  { key: "maxRet20", label: "Largest 1-day gain (month)", hi: "Recent big up-day", lo: "No big up-days" },
+  { key: "volRatio", label: "Volume vs 1-month average", hi: "Volume surge this week", lo: "Quiet volume this week" },
+  { key: "volTrend", label: "Volume trend", hi: "Rising volume trend", lo: "Falling volume trend" },
+  { key: "secMom20", label: "1-month return vs sector", hi: "Beating sector this month", lo: "Lagging sector this month" },
+  { key: "secMom120", label: "6-month return vs sector", hi: "Beating sector over 6 months", lo: "Lagging sector over 6 months" },
+  { key: "resMom", label: "Market-adjusted momentum", hi: "Strong market-adjusted momentum", lo: "Weak market-adjusted momentum" },
+];
+const TECH_D = TECH_FEATURES.length;
+const F = Object.fromEntries(TECH_FEATURES.map((f, i) => [f.key, i]));
+
+// ---------- indicator series (all O(n)) ----------
+
+function smaSeries(v, p) {
+  const out = new Array(v.length).fill(null);
+  let s = 0;
+  for (let i = 0; i < v.length; i++) {
+    s += v[i];
+    if (i >= p) s -= v[i - p];
+    if (i >= p - 1) out[i] = s / p;
+  }
+  return out;
+}
+
+function stdSeries(v, p) {
+  const out = new Array(v.length).fill(null);
+  let s = 0;
+  let sq = 0;
+  for (let i = 0; i < v.length; i++) {
+    s += v[i];
+    sq += v[i] * v[i];
+    if (i >= p) {
+      s -= v[i - p];
+      sq -= v[i - p] * v[i - p];
+    }
+    if (i >= p - 1) {
+      const mean = s / p;
+      out[i] = Math.sqrt(Math.max(0, sq / p - mean * mean));
+    }
+  }
+  return out;
+}
+
+function emaSeries(v, p) {
+  const out = new Array(v.length).fill(null);
+  const k = 2 / (p + 1);
+  let e = null;
+  let seed = 0;
+  for (let i = 0; i < v.length; i++) {
+    if (e == null) {
+      seed += v[i];
+      if (i === p - 1) {
+        e = seed / p;
+        out[i] = e;
+      }
+    } else {
+      e = v[i] * k + e * (1 - k);
+      out[i] = e;
+    }
+  }
+  return out;
+}
+
+function rsiSeries(v, p) {
+  const out = new Array(v.length).fill(null);
+  if (v.length <= p) return out;
+  let g = 0;
+  let l = 0;
+  for (let i = 1; i <= p; i++) {
+    const d = v[i] - v[i - 1];
+    if (d >= 0) g += d;
+    else l -= d;
+  }
+  let ag = g / p;
+  let al = l / p;
+  out[p] = al === 0 ? 100 : 100 - 100 / (1 + ag / al);
+  for (let i = p + 1; i < v.length; i++) {
+    const d = v[i] - v[i - 1];
+    ag = (ag * (p - 1) + Math.max(d, 0)) / p;
+    al = (al * (p - 1) + Math.max(-d, 0)) / p;
+    out[i] = al === 0 ? 100 : 100 - 100 / (1 + ag / al);
+  }
+  return out;
+}
+
+/** % change over d bars, optionally ending `skip` bars ago (e.g. 12-1 momentum). */
+function pctSeries(v, d, skip = 0) {
+  const out = new Array(v.length).fill(null);
+  for (let i = d; i < v.length; i++) out[i] = (v[i - skip] / v[i - d] - 1) * 100;
+  return out;
+}
+
+function macdHistSeries(c) {
+  const e12 = emaSeries(c, 12);
+  const e26 = emaSeries(c, 26);
+  const out = new Array(c.length).fill(null);
+  const k = 2 / 10;
+  let sig = null;
+  let cnt = 0;
+  let seed = 0;
+  for (let i = 0; i < c.length; i++) {
+    if (e12[i] == null || e26[i] == null) continue;
+    const m = e12[i] - e26[i];
+    if (sig == null) {
+      seed += m;
+      cnt++;
+      if (cnt === 9) {
+        sig = seed / 9;
+        out[i] = m - sig;
+      }
+    } else {
+      sig = m * k + sig * (1 - k);
+      out[i] = m - sig;
+    }
+  }
+  return out;
+}
+
+/** Rolling max over p bars (monotonic deque). */
+function maxSeries(v, p) {
+  const out = new Array(v.length).fill(null);
+  const dq = [];
+  let head = 0;
+  for (let i = 0; i < v.length; i++) {
+    while (dq.length > head && v[dq[dq.length - 1]] <= v[i]) dq.pop();
+    dq.push(i);
+    if (dq[head] <= i - p) head++;
+    if (i >= p - 1) out[i] = v[dq[head]];
+  }
+  return out;
+}
+
+const logReturns = (c) => c.map((x, i) => (i ? Math.log(x / c[i - 1]) : 0));
+
+// ---------- small numeric helpers ----------
+
+/** Tie-aware rank transform to [-0.5, 0.5]. */
+function rankNorm(vals) {
+  const n = vals.length;
+  const idx = Array.from({ length: n }, (_, i) => i).sort((a, b) => vals[a] - vals[b]);
+  const out = new Float64Array(n);
+  let i = 0;
+  while (i < n) {
+    let j = i;
+    while (j + 1 < n && vals[idx[j + 1]] === vals[idx[i]]) j++;
+    const p = n > 1 ? (i + j) / 2 / (n - 1) - 0.5 : 0;
+    for (let k = i; k <= j; k++) out[idx[k]] = p;
+    i = j + 1;
+  }
+  return out;
+}
+
+function spearman(a, b) {
+  const ra = rankNorm(a);
+  const rb = rankNorm(b);
+  let s = 0;
+  let sa = 0;
+  let sb = 0;
+  for (let i = 0; i < ra.length; i++) {
+    s += ra[i] * rb[i];
+    sa += ra[i] * ra[i];
+    sb += rb[i] * rb[i];
+  }
+  const d = Math.sqrt(sa * sb);
+  return d > 0 ? s / d : 0;
+}
+
+/** Solve A w = b (Gauss-Jordan with partial pivoting). A is small (D x D). */
+function solve(A, b) {
+  const n = b.length;
+  const M = A.map((row, i) => [...row, b[i]]);
+  for (let i = 0; i < n; i++) {
+    let p = i;
+    for (let r = i + 1; r < n; r++) if (Math.abs(M[r][i]) > Math.abs(M[p][i])) p = r;
+    [M[i], M[p]] = [M[p], M[i]];
+    const d = M[i][i] || 1e-12;
+    for (let j = i; j <= n; j++) M[i][j] /= d;
+    for (let r = 0; r < n; r++) {
+      if (r === i) continue;
+      const f = M[r][i];
+      if (f) for (let j = i; j <= n; j++) M[r][j] -= f * M[i][j];
+    }
+  }
+  return M.map((row) => row[n]);
+}
+
+const mean = (a) => (a.length ? a.reduce((s, v) => s + v, 0) / a.length : 0);
+
+/** t-statistic of the mean of a sample (null when too few points). */
+function tStat(a) {
+  if (a.length < 3) return null;
+  const m = mean(a);
+  const sd = Math.sqrt(a.reduce((s, v) => s + (v - m) ** 2, 0) / (a.length - 1));
+  return sd > 0 ? m / (sd / Math.sqrt(a.length)) : null;
+}
+
+/** Closest non-decreasing fit to a sequence (pool-adjacent-violators). */
+function isotonic(values) {
+  const blocks = [];
+  for (const v of values) {
+    blocks.push({ sum: v, n: 1 });
+    while (blocks.length > 1) {
+      const b = blocks[blocks.length - 1];
+      const a = blocks[blocks.length - 2];
+      if (a.sum / a.n <= b.sum / b.n) break;
+      a.sum += b.sum;
+      a.n += b.n;
+      blocks.pop();
+    }
+  }
+  return blocks.flatMap((b) => new Array(b.n).fill(b.sum / b.n));
+}
+
+/**
+ * Read a 10-point decile curve (values at percentiles 5, 15 … 95) at any
+ * percentile 0-100, interpolating linearly and holding flat beyond the ends.
+ */
+function interpDeciles(curve, pct) {
+  if (!curve || curve.length !== 10) return null;
+  const pos = Math.min(9, Math.max(0, (pct - 5) / 10));
+  const lo = Math.floor(pos);
+  const hi = Math.ceil(pos);
+  return curve[lo] + (curve[hi] - curve[lo]) * (pos - lo);
+}
+
+function quantile(sorted, p) {
+  if (!sorted.length) return null;
+  const pos = p * (sorted.length - 1);
+  const lo = Math.floor(pos);
+  const hi = Math.ceil(pos);
+  return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
+}
+
+// ---------- market context ----------
+
+function prepMarket(spy) {
+  return {
+    dates: spy.dates,
+    adj: spy.adj,
+    ret: logReturns(spy.adj),
+    idxByDate: new Map(spy.dates.map((d, i) => [d, i])),
+    sma200: smaSeries(spy.adj, 200),
+    mom20: pctSeries(spy.adj, 20),
+  };
+}
+
+// ---------- per-stock technical features ----------
+
+/**
+ * Technical feature rows per bar for one stock (ok[i] = 0 until every window
+ * is filled, ~273 bars). Returns are computed on dividend-adjusted closes.
+ *
+ * liveBar: the last bar is a still-trading session. Its price is real and
+ * used as-is, but its volume is only part of a day, so the volume features
+ * for that bar are taken from the previous (complete) bar instead.
+ */
+function featureSeries(stock, market, { liveBar = false } = {}) {
+  const c = stock.adj;
+  const n = c.length;
+  const r = logReturns(c);
+  const k = stock.dates.map((d) => market.idxByDate.get(d));
+  const mr = k.map((x) => (x != null ? market.ret[x] : 0));
+
+  const s20 = smaSeries(c, 20);
+  const s50 = smaSeries(c, 50);
+  const s200 = smaSeries(c, 200);
+  const st20 = stdSeries(c, 20);
+  const r14 = rsiSeries(c, 14);
+  const r2 = rsiSeries(c, 2);
+  const mh = macdHistSeries(c);
+  const m5 = pctSeries(c, 5);
+  const m20 = pctSeries(c, 20);
+  const m60 = pctSeries(c, 60);
+  const m120 = pctSeries(c, 120);
+  const m126 = pctSeries(c, 126, 21);
+  const m252 = pctSeries(c, 252, 21);
+  const v5 = smaSeries(stock.volumes, 5);
+  const v20 = smaSeries(stock.volumes, 20);
+  const v60 = smaSeries(stock.volumes, 60);
+  const vol20 = stdSeries(r, 20);
+  const vol60 = stdSeries(r, 60);
+  const hi = maxSeries(c, 252);
+  const mx = maxSeries(r, 20);
+
+  // rolling 60-day regression on the market: beta, residual vol, residual drift
+  const W = 60;
+  const beta = new Array(n).fill(null);
+  const idio = new Array(n).fill(null);
+  const resMom = new Array(n).fill(null);
+  let sx = 0, sy = 0, sxx = 0, sxy = 0, syy = 0;
+  for (let i = 1; i < n; i++) {
+    sx += mr[i]; sy += r[i]; sxx += mr[i] * mr[i]; sxy += mr[i] * r[i]; syy += r[i] * r[i];
+    if (i > W) {
+      const j = i - W;
+      sx -= mr[j]; sy -= r[j]; sxx -= mr[j] * mr[j]; sxy -= mr[j] * r[j]; syy -= r[j] * r[j];
+    }
+    if (i >= W) {
+      const cov = sxy / W - (sx / W) * (sy / W);
+      const vx = sxx / W - (sx / W) ** 2;
+      const vy = syy / W - (sy / W) ** 2;
+      const b = vx > 0 ? cov / vx : 1;
+      beta[i] = b;
+      idio[i] = Math.sqrt(Math.max(0, vy - b * b * vx));
+      resMom[i] = idio[i] > 0 ? (sy - b * sx) / W / idio[i] : 0;
+    }
+  }
+
+  // flat storage: feat[i * TECH_D + j], with ok[i] = 1 where the row is complete
+  const feat = new Float32Array(n * TECH_D);
+  const ok = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    if (
+      k[i] == null || m252[i] == null || s200[i] == null || beta[i] == null ||
+      hi[i] == null || v60[i] == null || mh[i] == null || vol60[i] == null
+    ) {
+      continue;
+    }
+    const iv = liveBar && i === n - 1 && i > 0 && v60[i - 1] != null ? i - 1 : i;
+    const pB = st20[i] > 0 ? (c[i] - (s20[i] - 2 * st20[i])) / (4 * st20[i]) : 0.5;
+    const x = feat.subarray(i * TECH_D, (i + 1) * TECH_D);
+    x[F.mom5] = m5[i];
+    x[F.mom20] = m20[i];
+    x[F.mom60] = m60[i];
+    x[F.mom120] = m120[i];
+    x[F.mom6_1] = m126[i];
+    x[F.mom12_1] = m252[i];
+    x[F.rsi14] = r14[i];
+    x[F.rsi2] = r2[i];
+    x[F.macd] = (mh[i] / c[i]) * 100;
+    x[F.distSMA20] = (c[i] / s20[i] - 1) * 100;
+    x[F.distSMA50] = (c[i] / s50[i] - 1) * 100;
+    x[F.distSMA200] = (c[i] / s200[i] - 1) * 100;
+    x[F.bollB] = pB;
+    x[F.hi52] = (c[i] / hi[i] - 1) * 100;
+    x[F.disp20] = (st20[i] / c[i]) * 100;
+    x[F.vol20] = vol20[i] * 100;
+    x[F.vol60] = vol60[i] * 100;
+    x[F.beta] = beta[i];
+    x[F.idioVol] = idio[i] * 100;
+    x[F.maxRet20] = mx[i] * 100;
+    x[F.volRatio] = v20[iv] > 0 ? v5[iv] / v20[iv] - 1 : 0;
+    x[F.volTrend] = v60[iv] > 0 ? v20[iv] / v60[iv] - 1 : 0;
+    // secMom20 / secMom120 are filled per cross-section (need the sector mean)
+    x[F.resMom] = resMom[i];
+    ok[i] = 1;
+  }
+  const f32 = (a) => Float32Array.from(a, (v) => (v == null ? NaN : v));
+  return { feat, ok, vol20: f32(vol20), vol60: f32(vol60), k, rsi14: f32(r14), mom5: f32(m5), mom20: f32(m20) };
+}
+
+// ---------- point-in-time analyst features ----------
+
+const GRADE_SCORE = (() => {
+  const m = {};
+  const set = (v, list) => list.forEach((g) => (m[g] = v));
+  set(1, [
+    "buy", "overweight", "outperform", "positive", "strong buy", "market outperform",
+    "sector outperform", "accumulate", "top pick", "outperformer", "long-term buy",
+    "conviction buy", "action list buy", "add",
+  ]);
+  set(0, [
+    "neutral", "equal-weight", "hold", "market perform", "sector perform", "in-line",
+    "peer perform", "perform", "sector weight", "mixed", "fair value", "market weight",
+    "average", "hold neutral", "equal weight",
+  ]);
+  set(-1, [
+    "underweight", "underperform", "sell", "reduce", "negative", "sector underperform",
+    "market underperform", "cautious", "trim", "strong sell",
+  ]);
+  return m;
+})();
+
+/** Broker grade text -> +1 (buy-ish) / 0 (hold-ish) / -1 (sell-ish) / null. */
+function gradeScore(grade) {
+  if (!grade) return null;
+  const v = GRADE_SCORE[String(grade).trim().toLowerCase()];
+  return v == null ? null : v;
+}
+
+/**
+ * Normalise a stock's dated analyst actions for the feature builder: sort by
+ * time and restate each price target on today's share basis (targets issued
+ * before a later split are divided by the split ratio, matching the
+ * split-adjusted closes they are compared with).
+ *
+ * events: [{ ts (ms), firm, grade, action, pt, prior }]
+ */
+function prepEvents(events, splits = []) {
+  if (!events || !events.length) return [];
+  return events
+    .map((e) => {
+      let f = 1;
+      if (e.pt > 0 && splits.length) {
+        const d = new Date(e.ts).toISOString().slice(0, 10);
+        for (const s of splits) if (s.date > d) f *= s.ratio;
+      }
+      return {
+        ts: e.ts,
+        firm: e.firm,
+        g: gradeScore(e.grade),
+        act: e.action,
+        ptAdj: e.pt > 0 ? e.pt / f : null,
+        chg: e.pt > 0 && e.prior > 0 ? Math.log(e.pt / e.prior) : null,
+      };
+    })
+    .sort((a, b) => a.ts - b.ts);
+}
+
+/**
+ * Analyst features as they stood just before `cutoffMs`, using only events
+ * dated earlier. Returns [aCons, aUpside, aRev30, aRev90, aPT30, aPT90, aDisp]
+ * with NaN where there is not enough coverage.
+ *
+ *  aCons   mean of each firm's latest rating (+1/0/-1) in the past year
+ *  aUpside median of each firm's latest target (past 180d) vs price, clamped
+ *  aRev    (upgrades - downgrades) / covering firms, past 30 / 90 days
+ *  aPT     mean log change of revised targets, past 30 / 90 days
+ *  aDisp   spread of the per-firm implied upsides
+ */
+function analystSnapshot(evs, cutoffMs, price) {
+  const out = [NaN, NaN, NaN, NaN, NaN, NaN, NaN];
+  if (!evs.length) return out;
+  // binary search: last event strictly before the cutoff
+  let lo = 0;
+  let hi = evs.length - 1;
+  let last = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (evs[mid].ts < cutoffMs) {
+      last = mid;
+      lo = mid + 1;
+    } else hi = mid - 1;
+  }
+  if (last < 0) return out;
+
+  const firms = new Map(); // firm -> { g, pt } (latest non-null of each)
+  let u30 = 0, d30 = 0, u90 = 0, d90 = 0;
+  let pt30s = 0, pt30n = 0, pt90s = 0, pt90n = 0;
+  for (let i = last; i >= 0; i--) {
+    const e = evs[i];
+    const age = cutoffMs - e.ts;
+    if (age > 365 * DAY_MS) break;
+    let f = firms.get(e.firm);
+    if (!f) firms.set(e.firm, (f = { g: null, pt: null }));
+    if (f.g == null && e.g != null) f.g = e.g;
+    if (f.pt == null && e.ptAdj != null && age <= 180 * DAY_MS) f.pt = e.ptAdj;
+    if (age <= 90 * DAY_MS) {
+      const up = e.act === "up";
+      const dn = e.act === "down";
+      const chg = e.chg != null && Math.abs(e.chg) < 1 ? e.chg : null;
+      if (up) u90++;
+      if (dn) d90++;
+      if (chg != null) { pt90s += chg; pt90n++; }
+      if (age <= 30 * DAY_MS) {
+        if (up) u30++;
+        if (dn) d30++;
+        if (chg != null) { pt30s += chg; pt30n++; }
+      }
+    }
+  }
+  let gs = 0;
+  let gn = 0;
+  const ups = [];
+  for (const f of firms.values()) {
+    if (f.g != null) { gs += f.g; gn++; }
+    if (f.pt != null && price > 0) ups.push(f.pt / price - 1);
+  }
+  if (gn >= 3) {
+    out[0] = gs / gn;
+    out[2] = (u30 - d30) / gn;
+    out[3] = (u90 - d90) / gn;
+  }
+  if (ups.length >= 3) {
+    ups.sort((a, b) => a - b);
+    out[1] = Math.max(-0.5, Math.min(0.8, ups[ups.length >> 1]));
+    const m = mean(ups);
+    out[6] = Math.sqrt(ups.reduce((s, v) => s + (v - m) ** 2, 0) / ups.length);
+  }
+  if (pt30n >= 2) out[4] = pt30s / pt30n;
+  if (pt90n >= 3) out[5] = pt90s / pt90n;
+  return out;
+}
+
+// ---------- panel preparation ----------
+
+/**
+ * Per-stock feature series aligned to the market calendar.
+ *
+ * stocks: [{symbol, dates, closes, adj, volumes, splits}]
+ * analystBySym: { SYM: [{ts, firm, grade, action, pt, prior}] } (optional).
+ *   When enough stocks carry rating history, each cross-section also gets a
+ *   point-in-time analyst percentile that fit() back-tests as a blend.
+ */
+function prepare(stocks, market, analystBySym, sectorOf, opts = {}) {
+  const T = market.dates.length;
+  const members = stocks.map((s) => {
+    const f = featureSeries(s, market, opts);
+    const barOfT = new Int32Array(T).fill(-1);
+    for (let i = 0; i < f.k.length; i++) if (f.k[i] != null) barOfT[f.k[i]] = i;
+    return {
+      stock: s,
+      sector: sectorOf[s.symbol] || "Other",
+      feat: f.feat,
+      ok: f.ok,
+      vol20: f.vol20,
+      vol60: f.vol60,
+      rsi14: f.rsi14,
+      mom5: f.mom5,
+      mom20: f.mom20,
+      barOfT,
+      evs: prepEvents(analystBySym ? analystBySym[s.symbol] : null, s.splits),
+    };
+  });
+  const covered = members.filter((m) => m.evs.length >= 10).length;
+  const hasAnalyst = members.length > 0 && covered / members.length >= ANALYST_MIN_SHARE;
+  return { members, market, T, features: TECH_FEATURES, hasAnalyst, analystCovered: covered };
+}
+
+/** Start of the US regular session on an ISO date, in ms (13:30 UTC ≈ 9:30 ET). */
+const sessionOpenMs = (isoDate) => Date.parse(isoDate + "T13:30:00Z");
+
+/**
+ * One day's cross-section: which stocks have a full feature row at market bar
+ * t, and their features rank-normalised across that day's names.
+ * Returns null when fewer than MIN_NAMES stocks qualify.
+ */
+function crossSection(ctx, t, nowMs = null) {
+  const { members, features } = ctx;
+  const si = [];
+  const bar = [];
+  for (let s = 0; s < members.length; s++) {
+    const i = members[s].barOfT[t];
+    if (i >= 0 && members[s].ok[i]) {
+      si.push(s);
+      bar.push(i);
+    }
+  }
+  const n = si.length;
+  if (n < MIN_NAMES) return null;
+  const D = features.length;
+
+  // sector means of 1- and 6-month momentum -> sector-relative momentum
+  const sum20 = {}, sum120 = {}, cnt = {};
+  for (let r = 0; r < n; r++) {
+    const m = members[si[r]];
+    const o = bar[r] * TECH_D;
+    sum20[m.sector] = (sum20[m.sector] || 0) + m.feat[o + F.mom20];
+    sum120[m.sector] = (sum120[m.sector] || 0) + m.feat[o + F.mom120];
+    cnt[m.sector] = (cnt[m.sector] || 0) + 1;
+  }
+
+  const Z = si.map(() => new Float32Array(D));
+  const col = new Float64Array(n);
+  for (let j = 0; j < TECH_D; j++) {
+    for (let r = 0; r < n; r++) {
+      const m = members[si[r]];
+      const o = bar[r] * TECH_D;
+      if (j === F.secMom20) col[r] = m.feat[o + F.mom20] - sum20[m.sector] / cnt[m.sector];
+      else if (j === F.secMom120) col[r] = m.feat[o + F.mom120] - sum120[m.sector] / cnt[m.sector];
+      else col[r] = m.feat[o + j];
+    }
+    const rn = rankNorm(col);
+    for (let r = 0; r < n; r++) Z[r][j] = rn[r];
+  }
+
+  // Point-in-time analyst percentile (-0.5..0.5): mostly upside to the median
+  // price target, partly consensus. Names without coverage stay neutral (0).
+  let analystRaw = null;
+  let A = null;
+  if (ctx.hasAnalyst) {
+    // history: only what was published before that day's open; live: up to now
+    const cutoff = Math.max(sessionOpenMs(ctx.market.dates[t]), nowMs || 0);
+    analystRaw = si.map((s, r) =>
+      analystSnapshot(members[s].evs, cutoff, members[s].stock.closes[bar[r]])
+    );
+    A = new Float64Array(n);
+    const part = (a, weight) => {
+      const have = [];
+      for (let r = 0; r < n; r++) if (!Number.isNaN(analystRaw[r][a])) have.push(r);
+      if (have.length < MIN_NAMES) return; // too thin to rank
+      const rn = rankNorm(have.map((r) => analystRaw[r][a]));
+      for (let q = 0; q < have.length; q++) A[have[q]] += weight * rn[q];
+    };
+    part(1, ANALYST_MIX.upside);
+    part(0, ANALYST_MIX.consensus);
+  }
+  return { si, bar, Z, analystRaw, A };
+}
+
+// ---------- ridge accumulator ----------
+
+function ridgeAccumulator(D) {
+  const A = Array.from({ length: D }, () => new Float64Array(D));
+  const b = new Float64Array(D);
+  let n = 0;
+  return {
+    add(z, y) {
+      n++;
+      for (let i = 0; i < D; i++) {
+        const zi = z[i];
+        if (zi === 0) continue;
+        b[i] += zi * y;
+        const Ai = A[i];
+        for (let j = i; j < D; j++) Ai[j] += zi * z[j];
+      }
+    },
+    solve(lambda) {
+      const M = Array.from({ length: D }, (_, i) =>
+        Array.from({ length: D }, (_, j) => (j >= i ? A[i][j] : A[j][i]))
+      );
+      for (let i = 0; i < D; i++) M[i][i] += lambda * Math.max(1, n);
+      return solve(M, Array.from(b));
+    },
+    get rows() {
+      return n;
+    },
+  };
+}
+
+const dot = (w, z) => {
+  let s = 0;
+  for (let i = 0; i < w.length; i++) s += w[i] * z[i];
+  return s;
+};
+
+// ---------- fit + walk-forward validation ----------
+
+function newTally() {
+  return {
+    days: [], // per OOS day: {t, fold, ic, sRaw, sRel, q[5]}
+    dec: Array.from({ length: 10 }, () => ({ n: 0, ret: 0, hit: 0 })),
+    sxx: 0, sxRet: 0, sxHit: 0, n: 0, hits: 0,
+  };
+}
+
+/** Score one out-of-sample day for one ranking: IC, quintiles, calibration. */
+function tallyDay(tally, t, fold, sc, lab) {
+  const pr = rankNorm(sc); // -0.5 .. 0.5 score percentile
+  const order = lab.map((_, q) => q).sort((a, b) => sc[a] - sc[b]);
+  const per = order.length / 5;
+  const qs = [0, 0, 0, 0, 0], qr = [0, 0, 0, 0, 0], qc = [0, 0, 0, 0, 0];
+  order.forEach((q, pos) => {
+    const b = Math.min(4, Math.floor(pos / per));
+    qs[b] += lab[q].fwd;
+    qr[b] += lab[q].rel;
+    qc[b]++;
+  });
+  tally.days.push({
+    t,
+    fold,
+    ic: spearman(sc, lab.map((e) => e.rel)),
+    sRaw: qs[4] / qc[4] - qs[0] / qc[0],
+    sRel: qr[4] / qc[4] - qr[0] / qc[0],
+    q: qs.map((s, b) => s / qc[b]),
+  });
+  for (let q = 0; q < lab.length; q++) {
+    const x = pr[q];
+    const d = tally.dec[Math.min(9, Math.floor((x + 0.5) * 10))];
+    const hit = lab[q].vsMkt > 0 ? 1 : 0;
+    d.n++; d.ret += lab[q].vsMkt; d.hit += hit; tally.hits += hit;
+    tally.sxx += x * x; tally.sxRet += x * lab[q].vsMkt; tally.sxHit += x * (hit - 0.5);
+    tally.n++;
+  }
+}
+
+/**
+ * Train the ranking model and measure it honestly in one forward pass.
+ *
+ * Walking the calendar oldest -> newest, each day is (1) scored out-of-sample
+ * if it falls in a test year, using weights solved from labels that had fully
+ * matured before that test year started, and then (2) added to the training
+ * accumulator. The final weights (all labelled history) drive the live rank.
+ *
+ * When point-in-time analyst history is available the same pass also scores a
+ * BLENDED ranking (model percentile + analyst percentile). The blend is only
+ * adopted for the live rank if it ranked at least as well out-of-sample.
+ */
+function fit(ctx) {
+  const { members, market, T, features } = ctx;
+  const D = features.length;
+
+  let tStart = -1;
+  for (let t = 0; t < T && tStart < 0; t++) {
+    let c = 0;
+    for (const m of members) {
+      const i = m.barOfT[t];
+      if (i >= 0 && m.ok[i]) c++;
+    }
+    if (c >= MIN_NAMES) tStart = t;
+  }
+  if (tStart < 0) throw new Error("not enough history to build features");
+
+  const tLab = T - HORIZON; // days t < tLab have a realised forward return
+  const nFolds = Math.max(
+    0,
+    Math.min(MAX_FOLDS, Math.floor((tLab - tStart - MIN_TRAIN_BARS) / FOLD_BARS))
+  );
+  const foldStart = (f) => tLab - (nFolds - f) * FOLD_BARS; // f = 0..nFolds-1
+  const foldOf = (t) =>
+    nFolds && t >= foldStart(0) && t < tLab ? Math.floor((t - foldStart(0)) / FOLD_BARS) : -1;
+  const solveAt = new Map(); // market bar -> fold whose weights are solved there
+  for (let f = 0; f < nFolds; f++) solveAt.set(foldStart(f) - HORIZON, f);
+
+  const acc = ridgeAccumulator(D);
+  const foldW = [];
+  const tModel = newTally();
+  const tBlend = ctx.hasAnalyst ? newTally() : null;
+  let upCount = 0, upN = 0;
+  const volPairs = { n: 0, sx: 0, sy: 0, sxx: 0, syy: 0, sxy: 0, ratio: 0 };
+  const absZ = []; // |fwd| / predicted horizon sigma, for range calibration
+
+  for (let t = tStart; t < tLab; t++) {
+    // purge: weights for a test year use only labels realised before it starts
+    if (solveAt.has(t)) foldW[solveAt.get(t)] = acc.solve(RIDGE_LAMBDA);
+    const cs = crossSection(ctx, t);
+    if (!cs) continue;
+
+    // forward returns + sector-relative / market-relative labels
+    const lab = []; // rows with a realised forward return
+    for (let r = 0; r < cs.si.length; r++) {
+      const m = members[cs.si[r]];
+      const i = cs.bar[r];
+      const a = m.stock.adj;
+      if (i + HORIZON < a.length) lab.push({ r, m, i, fwd: a[i + HORIZON] / a[i] - 1 });
+    }
+    if (lab.length < MIN_NAMES) continue;
+    const mkt = mean(lab.map((e) => e.fwd));
+    const sSum = {}, sCnt = {};
+    for (const e of lab) {
+      sSum[e.m.sector] = (sSum[e.m.sector] || 0) + e.fwd;
+      sCnt[e.m.sector] = (sCnt[e.m.sector] || 0) + 1;
+    }
+    for (const e of lab) {
+      e.rel =
+        e.fwd - (sCnt[e.m.sector] >= MIN_SECTOR_PEERS ? sSum[e.m.sector] / sCnt[e.m.sector] : mkt);
+      e.vsMkt = e.fwd - mkt;
+    }
+    // Training target: rank of the sector-relative return PER UNIT OF RISK, so
+    // a volatile stock must out-earn a calm one proportionally to rank as high.
+    const yRank = rankNorm(lab.map((e) => e.rel / Math.max(VOL_FLOOR, e.m.vol60[e.i])));
+
+    const fold = foldOf(t);
+    if (fold >= 0 && foldW[fold]) {
+      const w = foldW[fold];
+      const sc = lab.map((e) => dot(w, cs.Z[e.r]));
+      tallyDay(tModel, t, fold, sc, lab);
+      if (tBlend) {
+        const pm = rankNorm(sc);
+        tallyDay(
+          tBlend, t, fold,
+          lab.map((e, q) => (1 - ANALYST_BLEND) * pm[q] + ANALYST_BLEND * cs.A[e.r]),
+          lab
+        );
+      }
+      for (const e of lab) {
+        upN++;
+        if (e.fwd > 0) upCount++;
+        // volatility forecast vs what actually happened next
+        const pred = 0.5 * (e.m.vol20[e.i] + e.m.vol60[e.i]);
+        if (!(pred > 0)) continue;
+        const a = e.m.stock.adj;
+        let s = 0, s2 = 0;
+        for (let j = e.i + 1; j <= e.i + HORIZON; j++) {
+          const lr = Math.log(a[j] / a[j - 1]);
+          s += lr; s2 += lr * lr;
+        }
+        const fut = Math.sqrt(Math.max(0, s2 / HORIZON - (s / HORIZON) ** 2));
+        if (!(fut > 0)) continue;
+        const lx = Math.log(pred), ly = Math.log(fut);
+        volPairs.n++; volPairs.sx += lx; volPairs.sy += ly;
+        volPairs.sxx += lx * lx; volPairs.syy += ly * ly; volPairs.sxy += lx * ly;
+        volPairs.ratio += fut / pred;
+        if (t % 3 === 0) absZ.push(Math.abs(e.fwd) / (pred * Math.sqrt(HORIZON)));
+      }
+    }
+
+    for (let q = 0; q < lab.length; q++) acc.add(cs.Z[lab[q].r], yRank[q]);
+  }
+
+  const w = acc.solve(RIDGE_LAMBDA);
+  const vModel = summarise(tModel, nFolds, market);
+  const vBlend = tBlend ? summarise(tBlend, nFolds, market) : null;
+  // adopt the analyst blend only if it ranked at least as well out-of-sample
+  const adopt = !!vBlend && vBlend.ic != null && vModel.ic != null && vBlend.ic >= vModel.ic;
+  const brief = (v) =>
+    v && {
+      ic: v.ic, icT: v.icT, rankSpread: v.rankSpread, spreadT: v.spreadT,
+      secNeutralSpread: v.secNeutralSpread, yearsPositive: v.yearsPositive, yearsTotal: v.yearsTotal,
+    };
+  return {
+    model: {
+      w,
+      features,
+      analystBlend: adopt ? ANALYST_BLEND : 0,
+      lambda: RIDGE_LAMBDA,
+      trainedRows: acc.rows,
+      trainedFrom: market.dates[tStart],
+      trainedThrough: market.dates[Math.max(tStart, tLab - 1)],
+    },
+    validation: {
+      ...(adopt ? vBlend : vModel),
+      ranking: adopt ? "model+analyst" : "model",
+      compare: { model: brief(vModel), blend: brief(vBlend), blendWeight: ANALYST_BLEND, adopted: adopt },
+      baseRateUp: upN ? +((upCount / upN) * 100).toFixed(1) : null,
+      vol: summariseVol(volPairs, absZ),
+    },
+  };
+}
+
+const pctOf = (v, d = 2) => (v == null || Number.isNaN(v) ? null : +(v * 100).toFixed(d));
+const roundTo = (v, d = 2) => (v == null || Number.isNaN(v) ? null : +v.toFixed(d));
+
+function summarise(tally, nFolds, market) {
+  const { days } = tally;
+  const folds = [];
+  const monthly = { raw: [], ic: [] };
+  for (let f = 0; f < nFolds; f++) {
+    const ds = days.filter((d) => d.fold === f);
+    if (!ds.length) continue;
+    folds.push({
+      from: market.dates[ds[0].t],
+      to: market.dates[ds[ds.length - 1].t],
+      days: ds.length,
+      spread: pctOf(mean(ds.map((d) => d.sRaw))),
+      secSpread: pctOf(mean(ds.map((d) => d.sRel))),
+      ic: +mean(ds.map((d) => d.ic)).toFixed(3),
+    });
+    // non-overlapping ~monthly samples (daily samples overlap 21-fold and would
+    // wildly overstate significance)
+    for (let q = 0; q < ds.length; q += HORIZON) {
+      monthly.raw.push(ds[q].sRaw);
+      monthly.ic.push(ds[q].ic);
+    }
+  }
+  const qMeans = [0, 1, 2, 3, 4].map((b) => pctOf(mean(days.map((d) => d.q[b]))));
+  // calibration: how relative return and beat-odds scale with score percentile
+  const edgeSlope = tally.sxx > 0 ? tally.sxRet / tally.sxx : 0;
+  const hitSlope = tally.sxx > 0 ? tally.sxHit / tally.sxx : 0;
+  // What each score decile actually went on to do out-of-sample, forced
+  // monotone so a higher rank never maps to a lower prediction. The edge is
+  // concentrated at the extremes, which a straight line would smear out.
+  const full = tally.dec.every((d) => d.n > 0);
+  const retCurve = full ? isotonic(tally.dec.map((d) => (d.ret / d.n) * 100)).map((v) => roundTo(v, 3)) : null;
+  const hitCurve = full ? isotonic(tally.dec.map((d) => (d.hit / d.n) * 100)).map((v) => roundTo(v, 2)) : null;
+  return {
+    method: "walk-forward",
+    folds,
+    testFrom: days.length ? market.dates[days[0].t] : null,
+    testTo: days.length ? market.dates[days[days.length - 1].t] : null,
+    holdoutSamples: tally.n,
+    qMeans,
+    rankSpread: days.length ? +(qMeans[4] - qMeans[0]).toFixed(2) : null,
+    secNeutralSpread: days.length ? pctOf(mean(days.map((d) => d.sRel))) : null,
+    ic: days.length ? +mean(days.map((d) => d.ic)).toFixed(3) : null,
+    icT: roundTo(tStat(monthly.ic), 1),
+    spreadT: roundTo(tStat(monthly.raw), 1),
+    monthsPositive: monthly.raw.filter((x) => x > 0).length,
+    monthsTotal: monthly.raw.length,
+    yearsPositive: folds.filter((f) => f.spread > 0).length,
+    yearsTotal: folds.length,
+    calibration: {
+      // expected return vs the average stock (%) = edgeSlope * (percentile - 0.5)
+      edgeSlope: roundTo(edgeSlope * 100, 3) ?? 0,
+      // P(beat the average stock) = hitBase + hitSlope * (percentile - 0.5).
+      // hitBase sits a little under 50%: a few big winners lift the average, so
+      // the typical stock trails it.
+      hitBase: tally.n ? roundTo(tally.hits / tally.n, 4) : 0.5,
+      hitSlope: roundTo(hitSlope, 4) ?? 0,
+      // monotone decile curves the live predictions are read from
+      retCurve,
+      hitCurve,
+      deciles: tally.dec.map((d) => ({
+        ret: d.n ? pctOf(d.ret / d.n) : null,
+        hit: d.n ? pctOf(d.hit / d.n, 1) : null,
+      })),
+    },
+  };
+}
+
+function summariseVol(v, absZ) {
+  let corr = null;
+  if (v.n > 30) {
+    const cov = v.sxy / v.n - (v.sx / v.n) * (v.sy / v.n);
+    const vx = v.sxx / v.n - (v.sx / v.n) ** 2;
+    const vy = v.syy / v.n - (v.sy / v.n) ** 2;
+    corr = vx > 0 && vy > 0 ? cov / Math.sqrt(vx * vy) : null;
+  }
+  const az = absZ.slice().sort((a, b) => a - b);
+  return {
+    corr: roundTo(corr),
+    r2: corr != null ? roundTo(corr * corr) : null,
+    // realised / predicted: >1 means the raw estimate under-forecasts
+    scale: v.n ? roundTo(v.ratio / v.n, 3) : 1,
+    // multiples of the raw horizon sigma that actually captured 68% / 80% of
+    // realised 1-month moves (returns are fat-tailed, so not 1.00 / 1.28)
+    k68: roundTo(quantile(az, 0.68), 3) ?? 1,
+    k80: roundTo(quantile(az, 0.8), 3) ?? 1.2816,
+    rawCover1Sigma: az.length ? pctOf(az.filter((x) => x <= 1).length / az.length, 1) : null,
+  };
+}
+
+// ---------- live scoring ----------
+
+/**
+ * Score the latest cross-section with a fitted model.
+ * Returns one entry per stock that has a complete row on the latest market
+ * bar: the model percentile, the analyst percentile (when covered), and the
+ * final percentile-space score that the walk-forward validated.
+ */
+function scoreLive(ctx, model, nowMs = Date.now()) {
+  const t = ctx.T - 1;
+  const cs = crossSection(ctx, t, nowMs);
+  if (!cs) return [];
+  const scores = cs.si.map((_, r) => dot(model.w, cs.Z[r]));
+  const pm = rankNorm(scores);
+  const b = cs.A ? model.analystBlend || 0 : 0;
+  return cs.si.map((s, r) => {
+    const z = cs.Z[r];
+    const raw = cs.analystRaw ? cs.analystRaw[r] : null;
+    const covered = raw && !(Number.isNaN(raw[0]) && Number.isNaN(raw[1]));
+    return {
+      member: ctx.members[s],
+      bar: cs.bar[r],
+      score: scores[r],
+      modelPctl: pm[r] + 0.5,
+      analystPctl: covered ? cs.A[r] + 0.5 : null,
+      final: (1 - b) * pm[r] + b * (cs.A ? cs.A[r] : 0),
+      contrib: model.features.map((f, j) => ({
+        key: f.key,
+        label: z[j] >= 0 ? f.hi : f.lo,
+        c: model.w[j] * z[j],
+      })),
+      analystRaw: raw,
+    };
+  });
+}
+
+module.exports = {
+  HORIZON,
+  TECH_FEATURES,
+  ANALYST_BLEND,
+  RIDGE_LAMBDA,
+  // indicators
+  smaSeries, stdSeries, emaSeries, rsiSeries, pctSeries, macdHistSeries, maxSeries, logReturns,
+  // numerics
+  rankNorm, spearman, solve, tStat, quantile, isotonic, interpDeciles,
+  // pipeline
+  prepMarket, featureSeries, gradeScore, prepEvents, analystSnapshot,
+  prepare, crossSection, fit, scoreLive, sessionOpenMs,
+};

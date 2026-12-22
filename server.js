@@ -2,617 +2,177 @@
  * US Stock Weekly Picks — zero-dependency Node server.
  *
  * Serves the React app from ./dist and exposes:
- *   GET /api/screen  -> scans the watchlist and returns, per stock, a
- *                       calibrated directional probability, a reliable
- *                       expected-range / risk forecast, and a risk-adjusted
- *                       conviction rank.
+ *   GET /api/screen  -> the ranked universe with, per stock, a validated
+ *                       relative-strength percentile, a calibrated 1-month
+ *                       prediction (expected return vs the average stock,
+ *                       odds of beating it, 80% price range), a risk tier and
+ *                       the real-world facts behind it.
+ *   GET /api/health  -> liveness + data freshness.
  *
- * DECISION ENGINE (v4) — built from an honest out-of-sample study:
+ * HOW A REFRESH WORKS
  *
- *   Predicting the *absolute direction* of a single large-cap ~1 month out is
- *   near-random from technicals (pooled model ~53% vs ~53% market-drift base
- *   rate on a held-out year; Brier ~0.25). Selecting stocks on in-sample hit
- *   rate is actively HARMFUL (holdout 42%, persistence corr -0.28). So this
- *   engine does NOT chase absolute direction.
+ *   Full refresh (first run, then every ~12h): 10 years of daily bars for the
+ *   whole universe + SPY, and the dated analyst rating / price-target history.
  *
- *   What DOES work, robustly and out-of-sample, is CROSS-SECTIONAL RANKING:
- *   a pooled model trained to predict whether a stock will BEAT its peers over
- *   the horizon produces monotonic quintiles on held-out years — worst-ranked
- *   fifth returned ~+0.5-0.9%/mo, best-ranked ~+3-4.3%/mo, a long-short spread
- *   of +2.5% (last year) and +3.4% (year before), positive in both folds.
- *   Relative-strength ranking is exactly the "which stock to buy" question.
+ *   Retrain (whenever a new trading day has completed): engine.fit() builds
+ *   the cross-sectional panel, runs the purged walk-forward validation and
+ *   solves the live model — a couple of seconds of CPU, closed form.
  *
- *   Also reliably predictable: VOLATILITY (past vs next-horizon realized vol,
- *   corr ~0.61 / R^2 ~0.37 out-of-sample), used for a trustworthy expected
- *   range and risk tier.
+ *   Light refresh (every 5 minutes otherwise): only the last five bars per
+ *   symbol are fetched and merged, the latest cross-section is re-scored with
+ *   the already-trained model, and the live info layer (cached ~30 min) is
+ *   re-applied. While the market is open the last bar is the live price.
  *
- *   - Strength score: pooled logistic regression over 14 continuous features,
- *     trained on the RELATIVE target (beat the cross-sectional mean return).
- *     Stocks are ranked by this score; top/bottom quintiles are the leans.
- *   - Reliability: each refresh re-runs a train/holdout split and reports the
- *     true out-of-sample quintile spread, ranking accuracy, absolute-direction
- *     accuracy (for honesty), Brier, and volatility R^2.
- *   - Volatility: expected +/- range (one sigma) + Low/Medium/High risk tier.
+ * THREE LAYERS OF A RANK
  *
- * FRESH-INFO TILT (v5): the price model only sees history. A second, LIVE
- * layer (sources.js) pulls current analyst consensus / price-target upside /
- * rating revisions and a news-headline sentiment read per stock, turns them
- * into a cross-sectional percentile, and tilts the final ranking by a modest
- * BLEND_EXTERNAL weight. This layer cannot be backtested from free endpoints,
- * so it is (a) weighted conservatively, (b) labeled in the UI as live info
- * rather than validated edge, and (c) scored forward by the live track record
- * (which snapshots the blended ranking from the day it ships).
+ *   1. model        ridge on rank-normalised technical features (validated)
+ *   2. + analyst    point-in-time price-target upside / consensus, blended in
+ *                   only if the blend ranked at least as well in the same
+ *                   walk-forward test (so this layer is validated too)
+ *   3. + live tilt  EPS-estimate revisions, latest earnings surprise and news
+ *                   tone — real, current, but with no free history to test
+ *                   against, so it gets a small weight and is scored forward
+ *                   by the live track record.
  *
- * Data source: Yahoo Finance public chart API (no key required).
- * Results cached in memory for 5 minutes.
+ * See engine.js for the model and the evidence behind it.
  */
 
 const http = require("http");
-const https = require("https");
 const fs = require("fs");
 const path = require("path");
+const zlib = require("zlib");
 const { WATCHLIST, SECTOR_BY_SYMBOL, SHARIAH_BY_SYMBOL } = require("./universe.js");
+const E = require("./engine.js");
+const Y = require("./yahoo.js");
 const track = require("./track.js");
 const sources = require("./sources.js");
 
 const PORT = process.env.PORT || 3000;
-const CACHE_TTL_MS = 5 * 60 * 1000;
+const CACHE_TTL_MS = 5 * 60 * 1000; // light refresh cadence
+const STALE_WAIT_MS = 4000; // how long a request waits for a refresh before being served the last good payload
+const FULL_REFRESH_MS = 12 * 60 * 60 * 1000; // re-download full history
+const HISTORY_RANGE = "10y";
+const LIVE_TAIL_BARS = 420; // bars needed to rebuild every feature for "today"
+const TIER_QUANTILE = 0.2; // top/bottom fifth by final score become leans
+const LIVE_TILT = 0.15; // weight of the un-back-testable live layer in the final rank
+const HORIZON = E.HORIZON;
 
-// Engine tuning
-const HORIZON = 21; // trading days a call is judged against (~1 month)
-const HOLDOUT_BARS = 252; // final ~12 months held out to measure honest accuracy
-const WARMUP = 125; // bars before a stock has all features (needs 120d momentum)
-const TIER_QUANTILE = 0.2; // top/bottom fifth by strength score become leans
-const BLEND_EXTERNAL = 0.25; // weight of the live analyst/news tilt in the final rank
-const GD_ITERS = 350;
-const GD_LR = 0.1;
-const GD_L2 = 1e-3;
-
-// Human-readable feature labels (must match FEATURE order below)
-const FEATURES = [
-  { key: "mom5", label: "1-week momentum" },
-  { key: "mom20", label: "1-month momentum" },
-  { key: "mom60", label: "3-month momentum" },
-  { key: "mom120", label: "6-month momentum" },
-  { key: "rsi14", label: "RSI-14 level" },
-  { key: "rsi2", label: "Short-term reversion (RSI-2)" },
-  { key: "macd", label: "MACD histogram" },
-  { key: "distSMA20", label: "Distance from 20-day average" },
-  { key: "distSMA50", label: "Distance from 50-day average" },
-  { key: "bollB", label: "Bollinger-band position" },
-  { key: "relStr", label: "Relative strength vs S&P 500" },
-  { key: "regime", label: "Market regime (S&P vs 200-day)" },
-  { key: "vol20", label: "Volatility level" },
-  { key: "volRatio", label: "Volume vs average" },
-];
-const D = FEATURES.length;
-
-// Universe (~120 liquid US large-caps across all 11 GICS sectors, each tagged
-// with sector for sector-neutral ranking and an approximate Shariah flag) is
-// defined in universe.js and imported above as WATCHLIST / SECTOR_BY_SYMBOL /
-// SHARIAH_BY_SYMBOL.
-
-// Minimum peers in a sector on a given day before the ranking target is
-// demeaned within that sector (else it falls back to the whole-market mean).
-const MIN_SECTOR_PEERS = 3;
-
+let data = null; // { at, series: {SYM: bars}, analyst: {fetchedAt, bySymbol}, failed: [] }
+let trained = null; // { key, model, validation, at, analystCovered }
 let cache = { at: 0, payload: null };
 let inflight = null;
+let lastError = null;
 
-// ---------- Yahoo fetch ----------
+// ---------- data ----------
 
-function fetchJson(url) {
-  return new Promise((resolve, reject) => {
-    const req = https.get(
-      url,
-      {
-        headers: {
-          "User-Agent":
-            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36",
-          Accept: "application/json",
-        },
-        timeout: 15000,
-      },
-      (res) => {
-        let body = "";
-        res.on("data", (c) => (body += c));
-        res.on("end", () => {
-          if (res.statusCode !== 200) {
-            reject(new Error(`HTTP ${res.statusCode} for ${url}`));
-            return;
-          }
-          try {
-            resolve(JSON.parse(body));
-          } catch (e) {
-            reject(e);
-          }
-        });
-      }
-    );
-    req.on("timeout", () => req.destroy(new Error("timeout")));
-    req.on("error", reject);
-  });
-}
-
-async function fetchHistory(symbol) {
-  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(
-    symbol
-  )}?range=5y&interval=1d`;
-  const json = await fetchJson(url);
-  const result = json?.chart?.result?.[0];
-  if (!result) throw new Error(`no data for ${symbol}`);
-  const quote = result.indicators.quote[0];
-  const closes = [];
-  const volumes = [];
-  const dates = [];
-  for (let i = 0; i < result.timestamp.length; i++) {
-    if (quote.close[i] == null) continue;
-    closes.push(quote.close[i]);
-    volumes.push(quote.volume[i] || 0);
-    dates.push(new Date(result.timestamp[i] * 1000).toISOString().slice(0, 10));
+async function fullRefresh() {
+  const symbols = ["SPY", ...WATCHLIST];
+  const [raw, analyst] = await Promise.all([
+    Y.mapWithConcurrency(symbols, 6, (s) => Y.fetchHistory(s, HISTORY_RANGE)),
+    sources.getAnalystHistory(WATCHLIST),
+  ]);
+  const series = {};
+  const failed = [];
+  for (const r of raw) {
+    if (r.error) failed.push(r.symbol);
+    else series[r.symbol] = r;
   }
-  return { symbol, name: result.meta.longName || symbol, closes, volumes, dates };
+  if (!series.SPY) throw new Error("could not load market index (SPY)");
+  data = { at: Date.now(), series, analyst, failed };
+  trained = null; // adjusted prices may have been restated -> always retrain
 }
-
-async function mapWithConcurrency(items, limit, fn) {
-  const results = new Array(items.length);
-  let next = 0;
-  async function worker() {
-    while (next < items.length) {
-      const i = next++;
-      try {
-        results[i] = await fn(items[i]);
-      } catch (e) {
-        results[i] = { error: e.message, symbol: items[i] };
-      }
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-  return results;
-}
-
-// ---------- Indicator series (O(n)) ----------
-
-function smaSeries(v, p) {
-  const out = new Array(v.length).fill(null);
-  let s = 0;
-  for (let i = 0; i < v.length; i++) {
-    s += v[i];
-    if (i >= p) s -= v[i - p];
-    if (i >= p - 1) out[i] = s / p;
-  }
-  return out;
-}
-
-function stdSeries(v, p) {
-  const out = new Array(v.length).fill(null);
-  let s = 0;
-  let sq = 0;
-  for (let i = 0; i < v.length; i++) {
-    s += v[i];
-    sq += v[i] * v[i];
-    if (i >= p) {
-      s -= v[i - p];
-      sq -= v[i - p] * v[i - p];
-    }
-    if (i >= p - 1) {
-      const mean = s / p;
-      out[i] = Math.sqrt(Math.max(0, sq / p - mean * mean));
-    }
-  }
-  return out;
-}
-
-function emaSeries(v, p) {
-  const out = new Array(v.length).fill(null);
-  const k = 2 / (p + 1);
-  let e = null;
-  let seed = 0;
-  for (let i = 0; i < v.length; i++) {
-    if (e == null) {
-      seed += v[i];
-      if (i === p - 1) {
-        e = seed / p;
-        out[i] = e;
-      }
-    } else {
-      e = v[i] * k + e * (1 - k);
-      out[i] = e;
-    }
-  }
-  return out;
-}
-
-function rsiSeries(v, p) {
-  const out = new Array(v.length).fill(null);
-  if (v.length <= p) return out;
-  let g = 0;
-  let l = 0;
-  for (let i = 1; i <= p; i++) {
-    const d = v[i] - v[i - 1];
-    if (d >= 0) g += d;
-    else l -= d;
-  }
-  let ag = g / p;
-  let al = l / p;
-  out[p] = al === 0 ? 100 : 100 - 100 / (1 + ag / al);
-  for (let i = p + 1; i < v.length; i++) {
-    const d = v[i] - v[i - 1];
-    ag = (ag * (p - 1) + Math.max(d, 0)) / p;
-    al = (al * (p - 1) + Math.max(-d, 0)) / p;
-    out[i] = al === 0 ? 100 : 100 - 100 / (1 + ag / al);
-  }
-  return out;
-}
-
-function pctSeries(v, d) {
-  const out = new Array(v.length).fill(null);
-  for (let i = d; i < v.length; i++) {
-    out[i] = ((v[i] - v[i - d]) / v[i - d]) * 100;
-  }
-  return out;
-}
-
-function macdHistSeries(closes) {
-  const e12 = emaSeries(closes, 12);
-  const e26 = emaSeries(closes, 26);
-  const out = new Array(closes.length).fill(null);
-  const k = 2 / 10;
-  let sig = null;
-  let cnt = 0;
-  let seed = 0;
-  for (let i = 0; i < closes.length; i++) {
-    if (e12[i] == null || e26[i] == null) continue;
-    const m = e12[i] - e26[i];
-    if (sig == null) {
-      seed += m;
-      cnt++;
-      if (cnt === 9) {
-        sig = seed / 9;
-        out[i] = m - sig;
-      }
-    } else {
-      sig = m * k + sig * (1 - k);
-      out[i] = m - sig;
-    }
-  }
-  return out;
-}
-
-/** Rolling std of daily log returns (volatility proxy). */
-function volSeries(closes, p) {
-  const r = new Array(closes.length).fill(null);
-  for (let i = 1; i < closes.length; i++) r[i] = Math.log(closes[i] / closes[i - 1]);
-  const out = new Array(closes.length).fill(null);
-  let s = 0;
-  let sq = 0;
-  let cnt = 0;
-  for (let i = 1; i < closes.length; i++) {
-    s += r[i];
-    sq += r[i] * r[i];
-    cnt++;
-    if (cnt > p) {
-      s -= r[i - p];
-      sq -= r[i - p] * r[i - p];
-      cnt--;
-    }
-    if (cnt === p) {
-      const m = s / p;
-      out[i] = Math.sqrt(Math.max(0, sq / p - m * m));
-    }
-  }
-  return out;
-}
-
-// ---------- Market context (SPY) ----------
-
-function prepMarket(spy) {
-  return {
-    dates: spy.dates,
-    closes: spy.closes,
-    idxByDate: new Map(spy.dates.map((d, i) => [d, i])),
-    sma200: smaSeries(spy.closes, 200),
-    mom20: pctSeries(spy.closes, 20),
-  };
-}
-
-// ---------- Feature engineering ----------
 
 /**
- * Continuous feature vectors per bar for one stock (null where not yet defined).
- * Also returns the daily-return volatility series used for range forecasting.
+ * Merge the latest few bars into a cached series. Returns false when the
+ * fresh bars disagree with the cached ones on an already-completed day (a
+ * split or restatement happened) — the caller then re-downloads everything.
  */
-function featureMatrix(stock, market) {
-  const c = stock.closes;
-  const s20 = smaSeries(c, 20);
-  const s50 = smaSeries(c, 50);
-  const st20 = stdSeries(c, 20);
-  const r14 = rsiSeries(c, 14);
-  const r2 = rsiSeries(c, 2);
-  const mh = macdHistSeries(c);
-  const m5 = pctSeries(c, 5);
-  const m20 = pctSeries(c, 20);
-  const m60 = pctSeries(c, 60);
-  const m120 = pctSeries(c, 120);
-  const v5 = smaSeries(stock.volumes, 5);
-  const v20 = smaSeries(stock.volumes, 20);
-  const vol20d = volSeries(c, 20);
-
-  const X = new Array(c.length).fill(null);
-  for (let i = 0; i < c.length; i++) {
-    const k = market ? market.idxByDate.get(stock.dates[i]) : null;
-    if (
-      s50[i] == null || m120[i] == null || r14[i] == null || mh[i] == null ||
-      st20[i] == null || v20[i] == null || vol20d[i] == null ||
-      k == null || market.sma200[k] == null
-    ) {
+function mergeRecent(s, r) {
+  for (let j = 0; j < r.dates.length; j++) {
+    const d = r.dates[j];
+    const n = s.dates.length;
+    if (d > s.dates[n - 1]) {
+      const f = s.adj[n - 1] / s.closes[n - 1]; // carry the dividend factor forward
+      s.dates.push(d);
+      s.closes.push(r.closes[j]);
+      s.adj.push(r.closes[j] * f);
+      s.volumes.push(r.volumes[j]);
       continue;
     }
-    const pB = st20[i] > 0 ? (c[i] - (s20[i] - 2 * st20[i])) / (4 * st20[i]) : 0.5;
-    X[i] = [
-      m5[i],
-      m20[i],
-      m60[i],
-      m120[i],
-      r14[i] - 50,
-      r2[i] - 50,
-      (mh[i] / c[i]) * 100,
-      ((c[i] - s20[i]) / s20[i]) * 100,
-      ((c[i] - s50[i]) / s50[i]) * 100,
-      (pB - 0.5) * 100,
-      m20[i] - (market.mom20[k] || 0),
-      ((market.closes[k] - market.sma200[k]) / market.sma200[k]) * 100,
-      st20[i] / c[i] * 100,
-      v20[i] > 0 ? (v5[i] / v20[i] - 1) * 100 : 0,
-    ];
+    let i = -1;
+    for (let q = n - 1; q >= Math.max(0, n - 8); q--) {
+      if (s.dates[q] === d) { i = q; break; }
+    }
+    if (i < 0) continue;
+    if (i < n - 1 && Math.abs(r.closes[j] / s.closes[i] - 1) > 0.2) return false;
+    const f = s.adj[i] / s.closes[i];
+    s.closes[i] = r.closes[j];
+    s.adj[i] = r.closes[j] * f;
+    s.volumes[i] = r.volumes[j];
   }
-  return { X, vol20d };
+  s.quote = r.quote;
+  if (r.name) s.name = r.name;
+  return true;
 }
 
-// ---------- Logistic regression (batch GD, L2, standardized) ----------
-
-function sigmoid(z) {
-  return 1 / (1 + Math.exp(-z));
+async function lightRefresh() {
+  const symbols = Object.keys(data.series);
+  const raw = await Y.mapWithConcurrency(symbols, 8, (s) => Y.fetchHistory(s, "5d"));
+  let consistent = true;
+  const stale = [];
+  for (const r of raw) {
+    if (r.error) stale.push(r.symbol);
+    else if (!mergeRecent(data.series[r.symbol], r)) consistent = false;
+  }
+  if (stale.includes("SPY")) throw new Error("could not refresh market index (SPY)");
+  return consistent;
 }
 
-function standardizer(rows) {
-  const mean = new Array(D).fill(0);
-  const sd = new Array(D).fill(0);
-  for (const x of rows) for (let j = 0; j < D; j++) mean[j] += x[j];
-  for (let j = 0; j < D; j++) mean[j] /= rows.length || 1;
-  for (const x of rows) for (let j = 0; j < D; j++) sd[j] += (x[j] - mean[j]) ** 2;
-  for (let j = 0; j < D; j++) sd[j] = Math.sqrt(sd[j] / (rows.length || 1)) || 1;
+/** Regular-session state from the index quote. */
+function sessionInfo(spy, nowSec = Date.now() / 1000) {
+  const q = spy.quote || {};
+  const n = spy.dates.length;
+  const last = spy.dates[n - 1];
+  const open = q.sessionStart != null && nowSec >= q.sessionStart && nowSec < q.sessionEnd;
+  // the last bar is still trading only if it belongs to the session that is open now
+  const liveBar = open && last === Y.isoDay(q.sessionStart);
+  const pre = q.sessionStart != null && nowSec < q.sessionStart && q.sessionStart - nowSec < 6 * 3600;
   return {
-    mean,
-    sd,
-    norm: (x) => x.map((v, j) => (v - mean[j]) / sd[j]),
+    state: open ? "open" : pre ? "pre" : "closed",
+    liveBar,
+    asOf: last,
+    completedThrough: liveBar && n > 1 ? spy.dates[n - 2] : last,
+    quoteTime: q.time ? new Date(q.time * 1000).toISOString() : null,
   };
 }
 
-function trainLogistic(X, Y) {
-  const std = standardizer(X);
-  const Xn = X.map(std.norm);
-  const w = new Array(D).fill(0);
-  let b = 0;
-  const n = Xn.length || 1;
-  for (let it = 0; it < GD_ITERS; it++) {
-    const gw = new Array(D).fill(0);
-    let gb = 0;
-    for (let i = 0; i < Xn.length; i++) {
-      let z = b;
-      for (let j = 0; j < D; j++) z += w[j] * Xn[i][j];
-      const diff = sigmoid(z) - Y[i];
-      for (let j = 0; j < D; j++) gw[j] += diff * Xn[i][j];
-      gb += diff;
-    }
-    for (let j = 0; j < D; j++) w[j] -= GD_LR * (gw[j] / n + GD_L2 * w[j]);
-    b -= GD_LR * (gb / n);
-  }
-  const predictStd = (xn) => sigmoid(xn.reduce((s, v, j) => s + v * w[j], 0) + b);
-  return { w, b, std, predict: (x) => predictStd(std.norm(x)), predictStd };
-}
-
-// ---------- Assemble dataset across all stocks ----------
-//
-// Primary target is CROSS-SECTIONAL: label 1 if the stock's forward return
-// beats the average forward return of all stocks that same day (i.e. it is a
-// relative-strength winner). A secondary absolute label (up/down) is kept only
-// to report — honestly — that absolute direction is ~a coin flip.
-
-function buildDataset(stocks, market) {
-  const cutoff = market.dates[market.dates.length - HOLDOUT_BARS];
-
-  // group forward observations by calendar date to compute the peer mean
-  const byDate = new Map(); // date -> [{si, i, x, fwd}]
-  const perStock = [];
-
-  stocks.forEach((stock, si) => {
-    const { X, vol20d } = featureMatrix(stock, market);
-    const c = stock.closes;
-    const n = c.length;
-    const sector = SECTOR_BY_SYMBOL[stock.symbol] || "Other";
-    let lastValid = -1;
-    for (let i = WARMUP; i < n; i++) {
-      if (X[i]) lastValid = i;
-      if (!X[i] || i + HORIZON >= n) continue;
-      const fwd = c[i + HORIZON] / c[i] - 1;
-      const d = stock.dates[i];
-      if (!byDate.has(d)) byDate.set(d, []);
-      byDate.get(d).push({ si, i, x: X[i], fwd, sector });
-    }
-    perStock.push({ stock, X, vol20d, lastValid, sector });
-  });
-
-  const trainRel = { X: [], Y: [] };
-  const trainAbs = { X: [], Y: [] };
-  const allRel = { X: [], Y: [] };
-  const holdout = []; // {x, relY, absY, fwd, date}
-  const holdoutVol = [];
-
-  for (const [date, arr] of byDate) {
-    if (arr.length < 5) continue;
-    const mean = arr.reduce((s, e) => s + e.fwd, 0) / arr.length;
-    // per-sector mean forward return for sector-neutral labelling
-    const secSum = {};
-    const secCnt = {};
-    for (const e of arr) {
-      secSum[e.sector] = (secSum[e.sector] || 0) + e.fwd;
-      secCnt[e.sector] = (secCnt[e.sector] || 0) + 1;
-    }
-    for (const e of arr) {
-      // Sector-neutral target: beat your sector's peers (fall back to the
-      // whole-market mean when the sector has too few names that day).
-      const secMean =
-        secCnt[e.sector] >= MIN_SECTOR_PEERS ? secSum[e.sector] / secCnt[e.sector] : mean;
-      const relY = e.fwd > secMean ? 1 : 0;
-      const absY = e.fwd > 0 ? 1 : 0;
-      allRel.X.push(e.x);
-      allRel.Y.push(relY);
-      if (date < cutoff) {
-        trainRel.X.push(e.x);
-        trainRel.Y.push(relY);
-        trainAbs.X.push(e.x);
-        trainAbs.Y.push(absY);
-      } else {
-        holdout.push({ x: e.x, relY, absY, fwd: e.fwd, date });
-        const entry = perStock[e.si];
-        const c = entry.stock.closes;
-        if (entry.vol20d[e.i] != null && e.i + HORIZON + 1 < c.length) {
-          const fut = volSeries(c.slice(e.i, e.i + HORIZON + 1), HORIZON)[HORIZON];
-          if (fut != null) holdoutVol.push({ past: entry.vol20d[e.i], future: fut });
-        }
-      }
-    }
-  }
-  return { trainRel, trainAbs, allRel, holdout, holdoutVol, perStock };
-}
-
-function linR2(pairs) {
-  if (pairs.length < 30) return { r2: null, corr: null };
-  const xs = pairs.map((d) => d.past);
-  const ys = pairs.map((d) => d.future);
-  const mx = xs.reduce((a, b) => a + b, 0) / xs.length;
-  const my = ys.reduce((a, b) => a + b, 0) / ys.length;
-  let cov = 0, sx = 0, sy = 0;
-  for (let i = 0; i < xs.length; i++) {
-    cov += (xs[i] - mx) * (ys[i] - my);
-    sx += (xs[i] - mx) ** 2;
-    sy += (ys[i] - my) ** 2;
-  }
-  const corr = cov / Math.sqrt(sx * sy);
-  const beta = cov / sx;
-  const alpha = my - beta * mx;
-  let ssRes = 0;
-  for (let i = 0; i < xs.length; i++) ssRes += (ys[i] - (alpha + beta * xs[i])) ** 2;
-  return { r2: 1 - ssRes / sy, corr };
-}
-
-/**
- * Out-of-sample reliability:
- *  - ranking: sort each holdout day by the relative model's score, bucket into
- *    quintiles, measure each quintile's mean forward return and the Q5-Q1 spread
- *    (the honest validation of a ranking model), plus relative-direction accuracy.
- *  - direction (absolute): accuracy vs base rate + Brier, to show it is ~a coin flip.
- *  - volatility: forecast R^2 at the displayed horizon.
- */
-function evaluate(relModel, absModel, holdout, holdoutVol) {
-  // absolute direction
-  let n = 0, hitAbs = 0, brier = 0, up = 0;
-  for (const e of holdout) {
-    const p = absModel.predict(e.x);
-    n++;
-    if ((p > 0.5) === (e.absY === 1)) hitAbs++;
-    brier += (p - e.absY) ** 2;
-    up += e.absY;
-  }
-
-  // ranking quintiles per day
-  const byDate = new Map();
-  for (const e of holdout) {
-    if (!byDate.has(e.date)) byDate.set(e.date, []);
-    byDate.get(e.date).push(e);
-  }
-  const q = [[], [], [], [], []];
-  let relN = 0, relHit = 0;
-  for (const [, arr] of byDate) {
-    const scored = arr.map((e) => ({ ...e, sc: relModel.predict(e.x) }));
-    if (scored.length < 10) continue;
-    scored.sort((a, b) => a.sc - b.sc);
-    const per = scored.length / 5;
-    scored.forEach((e, idx) => {
-      q[Math.min(4, Math.floor(idx / per))].push(e.fwd);
-      relN++;
-      if ((e.sc > 0.5) === (e.relY === 1)) relHit++;
-    });
-  }
-  const mean = (a) => (a.length ? a.reduce((s, v) => s + v, 0) / a.length : 0);
-  const qMeans = q.map((a) => +(mean(a) * 100).toFixed(2));
-  const spread = +(qMeans[4] - qMeans[0]).toFixed(2);
-
-  const vol = linR2(holdoutVol);
-  return {
-    holdoutSamples: n,
-    rankSpread: spread,
-    qMeans,
-    rankAccuracy: relN ? +((relHit / relN) * 100).toFixed(1) : null,
-    dirAccuracy: n ? +((hitAbs / n) * 100).toFixed(1) : null,
-    baseRate: n ? +((up / n) * 100).toFixed(1) : null,
-    brier: n ? +(brier / n).toFixed(4) : null,
-    volCorr: vol.corr != null ? +vol.corr.toFixed(2) : null,
-    volR2: vol.r2 != null ? +vol.r2.toFixed(2) : null,
+function train(key) {
+  const stocks = WATCHLIST.map((s) => data.series[s]).filter(Boolean);
+  const market = E.prepMarket(data.series.SPY);
+  const ctx = E.prepare(stocks, market, data.analyst.bySymbol, SECTOR_BY_SYMBOL);
+  const { model, validation } = E.fit(ctx);
+  trained = {
+    key,
+    model,
+    validation,
+    at: Date.now(),
+    hasAnalyst: ctx.hasAnalyst,
+    analystCovered: ctx.analystCovered,
   };
 }
 
-// ---------- Live per-stock read ----------
+// ---------- live read ----------
 
-function analyzeStock(entry, relModel, riskBands) {
-  const { stock, X, vol20d, lastValid } = entry;
-  if (lastValid < 0) return null;
-  const c = stock.closes;
-  const i = lastValid;
+const tail = (s) => ({
+  ...s,
+  dates: s.dates.slice(-LIVE_TAIL_BARS),
+  closes: s.closes.slice(-LIVE_TAIL_BARS),
+  adj: s.adj.slice(-LIVE_TAIL_BARS),
+  volumes: s.volumes.slice(-LIVE_TAIL_BARS),
+});
 
-  const score = relModel.predict(X[i]); // P(beat peers this horizon)
-
-  const dailyVol = vol20d[i];
-  const horizonSigma = dailyVol * Math.sqrt(HORIZON);
-  const expectedRangePct = +(horizonSigma * 100).toFixed(1);
-  const riskTier =
-    horizonSigma <= riskBands.low ? "Low" : horizonSigma >= riskBands.high ? "High" : "Medium";
-
-  // feature contributions (standardized weight x value) toward the score
-  const xn = relModel.std.norm(X[i]);
-  const contrib = relModel.w.map((wj, j) => ({ j, c: wj * xn[j] }));
-  const side = score >= 0.5 ? "buy" : "sell";
-  const signals = contrib
-    .filter((x) => (side === "buy" ? x.c > 0 : x.c < 0))
-    .sort((a, b) => Math.abs(b.c) - Math.abs(a.c))
-    .slice(0, 4)
-    .map((x) => ({ side, text: FEATURES[x.j].label }));
-
-  const rsi14 = rsiSeries(c, 14);
-  const m5 = pctSeries(c, 5);
-  const m20 = pctSeries(c, 20);
-
-  return {
-    symbol: stock.symbol,
-    name: stock.name,
-    sector: entry.sector,
-    shariah: !!SHARIAH_BY_SYMBOL[stock.symbol],
-    price: +c[i].toFixed(2),
-    chg1d: i >= 1 ? +(((c[i] - c[i - 1]) / c[i - 1]) * 100).toFixed(2) : null,
-    chg5d: m5[i] != null ? +m5[i].toFixed(2) : null,
-    chg20d: m20[i] != null ? +m20[i].toFixed(2) : null,
-    rsi: rsi14[i] != null ? +rsi14[i].toFixed(1) : null,
-    strengthScore: +(score * 100).toFixed(1), // 0-100, P(beat peers)
-    expectedRangePct,
-    riskTier,
-    signals,
-    spark: c.slice(-30).map((x) => +x.toFixed(2)),
-    // rank / rankPct / verdict assigned after all stocks are scored
-  };
-}
-
-// ---------- Fresh-info tilt (live analyst + news layer) ----------
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+const fin = (v, d = 2) => (v == null || !Number.isFinite(v) ? null : +v.toFixed(d));
 
 /** Tie-aware percentile rank (0-100) for [{sym, v}] pairs. */
 function pctileBySym(pairs) {
@@ -623,7 +183,7 @@ function pctileBySym(pairs) {
   while (i < n) {
     let j = i;
     while (j + 1 < n && sorted[j + 1].v === sorted[i].v) j++;
-    const pct = n > 1 ? (((i + j) / 2) / (n - 1)) * 100 : 50;
+    const pct = n > 1 ? ((i + j) / 2 / (n - 1)) * 100 : 50;
     for (let k = i; k <= j; k++) out.set(sorted[k].sym, pct);
     i = j + 1;
   }
@@ -631,59 +191,51 @@ function pctileBySym(pairs) {
 }
 
 /**
- * Attach live analyst/news facts to each stock and compute externalScore:
- * a 0-100 cross-sectional percentile combining price-target upside, consensus
- * strength, one-month rating revisions, and news-headline sentiment. Stocks
- * with fewer than two available components get null (no tilt applied).
+ * Attach the live snapshot to each stock and compute externalScore: a 0-100
+ * cross-sectional percentile from the signals that have NO back-test —
+ * EPS-estimate revisions (breadth + size), the latest earnings surprise and
+ * news tone. When the validated ranking could not use analyst history (e.g. a
+ * host blocked from it), live target upside and consensus join the tilt
+ * instead. Stocks with fewer than two components get null (no tilt).
  */
-function attachFreshInfo(analyzed, fresh) {
+function attachFreshInfo(analyzed, fresh, analystValidated) {
   const info = (fresh && fresh.bySymbol) || {};
+  const now = Date.now();
   for (const s of analyzed) {
-    const f = info[s.symbol];
-    s.analyst = f?.analyst || null;
-    s.news = f?.news || null;
-    s.earningsDate = f?.earningsDate || null;
-    s.earningsInDays = f?.earningsInDays ?? null;
-    // insights fallback ships only a raw target price; compute upside here
+    const f = info[s.symbol] || {};
+    s.analyst = f.analyst ? { ...f.analyst } : null;
+    s.estimates = f.estimates || null;
+    s.surprise = f.surprise || null;
+    s.stats = f.stats || null;
+    s.news = f.news || null;
+    s.earningsDate = f.earningsDate || null;
+    const d = f.earningsDate ? Math.round((new Date(f.earningsDate) - now) / 86400000) : null;
+    s.earningsInDays = d == null || d < 0 ? null : d + 0; // null when stale; -0 -> 0
+    // the fallback provider ships only a raw target price; compute upside here
     if (s.analyst && s.analyst.targetUpsidePct == null && s.analyst.targetMeanPrice != null && s.price > 0) {
-      s.analyst.targetUpsidePct = +(((s.analyst.targetMeanPrice - s.price) / s.price) * 100).toFixed(1);
+      s.analyst.targetUpsidePct = fin((s.analyst.targetMeanPrice / s.price - 1) * 100, 1);
     }
   }
-  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+  const comp = (w, pick) => ({
+    w,
+    map: pctileBySym(
+      analyzed.map((s) => ({ sym: s.symbol, v: pick(s) })).filter((p) => p.v != null)
+    ),
+  });
   const comps = [
-    {
-      w: 0.3, // mean price-target upside (winsorized: extreme targets are stale/noisy)
-      map: pctileBySym(
-        analyzed
-          .filter((s) => s.analyst?.targetUpsidePct != null)
-          .map((s) => ({ sym: s.symbol, v: clamp(s.analyst.targetUpsidePct, -50, 50) }))
-      ),
-    },
-    {
-      w: 0.25, // consensus strength (1 = strong buy … 5 = sell, so negate)
-      map: pctileBySym(
-        analyzed
-          .filter((s) => s.analyst?.recMean != null)
-          .map((s) => ({ sym: s.symbol, v: -s.analyst.recMean }))
-      ),
-    },
-    {
-      w: 0.25, // rating revisions: buy-share change vs one month ago
-      map: pctileBySym(
-        analyzed
-          .filter((s) => s.analyst?.revisionDelta != null)
-          .map((s) => ({ sym: s.symbol, v: s.analyst.revisionDelta }))
-      ),
-    },
-    {
-      w: 0.2, // news sentiment over the last week
-      map: pctileBySym(
-        analyzed
-          .filter((s) => s.news?.sentiment != null)
-          .map((s) => ({ sym: s.symbol, v: s.news.sentiment }))
-      ),
-    },
+    comp(0.3, (s) => s.estimates?.breadth), // share of EPS revisions that were upward
+    comp(0.25, (s) => s.estimates?.chg30Pct), // size of the 30-day EPS estimate change
+    comp(0.15, (s) => (s.surprise?.lastPct != null ? clamp(s.surprise.lastPct, -30, 30) : null)),
+    comp(0.3, (s) => s.news?.sentiment),
   ];
+  if (!analystValidated) {
+    comps.push(
+      comp(0.3, (s) =>
+        s.analyst?.targetUpsidePct != null ? clamp(s.analyst.targetUpsidePct, -50, 50) : null
+      ),
+      comp(0.2, (s) => (s.analyst?.recMean != null ? -s.analyst.recMean : null))
+    );
+  }
   for (const s of analyzed) {
     let acc = 0;
     let wsum = 0;
@@ -699,121 +251,219 @@ function attachFreshInfo(analyzed, fresh) {
   }
 }
 
-// ---------- Screen ----------
+function recentActions(symbol, max = 4) {
+  const evs = data.analyst?.bySymbol?.[symbol];
+  if (!evs || !evs.length) return [];
+  const since = Date.now() - 120 * 86400000;
+  const out = [];
+  for (let i = evs.length - 1; i >= 0 && out.length < max; i--) {
+    const e = evs[i];
+    if (e.ts < since) break;
+    out.push({
+      date: new Date(e.ts).toISOString().slice(0, 10),
+      firm: e.firm,
+      action: e.action,
+      grade: e.grade,
+      pt: e.pt,
+      prior: e.prior,
+    });
+  }
+  return out;
+}
 
 function buildSummary(stocks) {
   const buys = stocks.filter((s) => s.verdict === "BUY").length;
   const sells = stocks.filter((s) => s.verdict === "SELL").length;
-  const avgRange = stocks.length
-    ? +(stocks.reduce((a, s) => a + s.expectedRangePct, 0) / stocks.length).toFixed(1)
-    : null;
-  const avgWeekMove = stocks.length
-    ? +(stocks.reduce((a, s) => a + (s.chg5d || 0), 0) / stocks.length).toFixed(1)
-    : 0;
+  const avg = (pick) =>
+    stocks.length ? +(stocks.reduce((a, s) => a + (pick(s) || 0), 0) / stocks.length).toFixed(1) : null;
   return {
     topRanked: buys,
     bottomRanked: sells,
     neutrals: stocks.length - buys - sells,
-    avgExpectedRange: avgRange,
-    avgWeekMove,
+    avgExpectedRange: avg((s) => s.expectedRangePct),
+    avgWeekMove: avg((s) => s.chg5d) ?? 0,
   };
 }
 
+/** Realised horizon return of a symbol from a past date's close (null until matured). */
+function forwardReturnFn(liveBar) {
+  return (sym, date) => {
+    const s = data.series[sym];
+    if (!s) return null;
+    const n = liveBar ? s.dates.length - 1 : s.dates.length; // completed bars only
+    for (let i = n - 1 - HORIZON; i >= 0; i--) {
+      if (s.dates[i] === date) return s.adj[i + HORIZON] / s.adj[i] - 1;
+      if (s.dates[i] < date) return null;
+    }
+    return null;
+  };
+}
+
+// ---------- screen ----------
+
 async function runScreen() {
-  const symbols = ["SPY", ...WATCHLIST];
-  // Price history and the live analyst/news layer fetch concurrently; the
-  // fresh layer never throws (degrades to an empty map on failure).
-  const [raw, freshInfo] = await Promise.all([
-    mapWithConcurrency(symbols, 6, fetchHistory),
-    sources.getFreshInfo(WATCHLIST),
-  ]);
-  const bySym = {};
-  const failed = [];
-  for (const r of raw) {
-    if (r.error) failed.push(r.symbol);
-    else bySym[r.symbol] = r;
+  // 1) data: full download when cold/old, otherwise merge the latest bars
+  let didFull = false;
+  if (!data || Date.now() - data.at > FULL_REFRESH_MS) {
+    await fullRefresh();
+    didFull = true;
+  } else if (!(await lightRefresh())) {
+    await fullRefresh(); // a split/restatement was detected
+    didFull = true;
   }
-  if (!bySym.SPY) throw new Error("could not load market index (SPY)");
+  const spy = data.series.SPY;
+  const sess = sessionInfo(spy);
 
-  const market = prepMarket(bySym.SPY);
-  const stocks = WATCHLIST.map((s) => bySym[s]).filter(Boolean);
+  // 2) model: retrain when a new trading day has completed
+  if (!trained || trained.key !== sess.completedThrough) train(sess.completedThrough);
+  const { model, validation } = trained;
 
-  const ds = buildDataset(stocks, market);
+  // 3) live cross-section from the tail of every series
+  const stocks = WATCHLIST.map((s) => data.series[s]).filter(Boolean);
+  const names = Object.fromEntries(stocks.map((s) => [s.symbol, s.name]));
+  const freshPromise = sources.getFreshInfo(WATCHLIST, names);
+  const market = E.prepMarket(tail(spy));
+  const ctx = E.prepare(stocks.map(tail), market, data.analyst.bySymbol, SECTOR_BY_SYMBOL, {
+    liveBar: sess.liveBar,
+  });
+  const live = E.scoreLive(ctx, model, Date.now());
+  if (!live.length) throw new Error("no stocks could be scored on the latest bar");
 
-  // 1) train on the past only -> honest out-of-sample reliability metrics
-  const relEval = trainLogistic(ds.trainRel.X, ds.trainRel.Y);
-  const absEval = trainLogistic(ds.trainAbs.X, ds.trainAbs.Y);
-  const metrics = evaluate(relEval, absEval, ds.holdout, ds.holdoutVol);
+  const cal = validation.calibration;
+  const vol = validation.vol;
+  const sqrtH = Math.sqrt(HORIZON);
+  const sigmaOf = (e) => 0.5 * (e.member.vol20[e.bar] + e.member.vol60[e.bar]) * sqrtH;
+  const sigmas = live.map(sigmaOf).sort((a, b) => a - b);
+  const q = (p) => sigmas[Math.floor(p * (sigmas.length - 1))];
+  const riskBands = { low: q(1 / 3), high: q(2 / 3) };
 
-  // 2) train on all history (relative target) -> live ranking
-  const relLive = trainLogistic(ds.allRel.X, ds.allRel.Y);
-
-  // Cross-sectional risk bands from today's horizon volatility (terciles)
-  const sigmas = ds.perStock
-    .filter((e) => e.lastValid >= 0 && e.vol20d[e.lastValid] != null)
-    .map((e) => e.vol20d[e.lastValid] * Math.sqrt(HORIZON))
-    .sort((a, b) => a - b);
-  const q = (arr, p) => (arr.length ? arr[Math.floor(p * (arr.length - 1))] : 0);
-  const riskBands = { low: q(sigmas, 1 / 3), high: q(sigmas, 2 / 3) };
-
-  let analyzed = [];
-  for (const entry of ds.perStock) {
-    const a = analyzeStock(entry, relLive, riskBands);
-    if (a) analyzed.push(a);
-  }
-  // Live tilt: attach analyst/news facts and the external percentile.
-  attachFreshInfo(analyzed, freshInfo);
-
-  // Model percentile (from the validated relative-strength score) blended
-  // with the live external percentile -> composite that drives the ranking.
-  analyzed.sort((a, b) => b.strengthScore - a.strengthScore);
-  const N = analyzed.length;
-  analyzed.forEach((s, idx) => {
-    s.modelPct = N > 1 ? Math.round(((N - 1 - idx) / (N - 1)) * 100) : 50;
-    s.compositeScore =
-      s.externalScore == null
-        ? s.modelPct
-        : +((1 - BLEND_EXTERNAL) * s.modelPct + BLEND_EXTERNAL * s.externalScore).toFixed(1);
+  live.sort((a, b) => b.final - a.final);
+  const N = live.length;
+  const analyzed = live.map((e, idx) => {
+    const { member: m, bar: i } = e;
+    const s = m.stock;
+    const c = s.closes;
+    const price = c[i];
+    const sigma = sigmaOf(e); // raw 1-month sigma (log-return units)
+    const validatedPct = N > 1 ? +(((N - 1 - idx) / (N - 1)) * 100).toFixed(1) : 50;
+    const edge = E.interpDeciles(cal.retCurve, validatedPct);
+    const pBeat = E.interpDeciles(cal.hitCurve, validatedPct);
+    const contrib = [...e.contrib].sort((a, b) => b.c - a.c);
+    const scale = contrib.reduce((a, f) => a + Math.abs(f.c), 0) || 1;
+    const pick = (arr, effect) =>
+      arr.filter((f) => (effect > 0 ? f.c > 0 : f.c < 0)).slice(0, 3).map((f) => ({
+        text: f.label,
+        effect,
+        share: +((Math.abs(f.c) / scale) * 100).toFixed(0),
+      }));
+    const raw = e.analystRaw;
+    return {
+      symbol: s.symbol,
+      name: s.name,
+      sector: m.sector,
+      shariah: !!SHARIAH_BY_SYMBOL[s.symbol],
+      price: +price.toFixed(2),
+      chg1d: i >= 1 ? fin((c[i] / c[i - 1] - 1) * 100) : null,
+      chg5d: fin(m.mom5[i]),
+      chg20d: fin(m.mom20[i]),
+      rsi: fin(m.rsi14[i], 1),
+      fiftyTwoWeekHigh: s.quote?.fiftyTwoWeekHigh ?? null,
+      fiftyTwoWeekLow: s.quote?.fiftyTwoWeekLow ?? null,
+      // --- ranking layers (percentiles, 0-100) ---
+      modelPct: Math.round(e.modelPctl * 100),
+      analystPct: e.analystPctl != null ? Math.round(e.analystPctl * 100) : null,
+      validatedPct,
+      // --- the prediction, calibrated on walk-forward results ---
+      prediction: {
+        // expected 1-month return relative to the average stock in the universe
+        // (what stocks at this rank went on to do in the walk-forward test)
+        edgePct: fin(edge),
+        // chance of beating the average stock over the month
+        pBeat: fin(pBeat, 1),
+        // price band that held ~80% of the time in the walk-forward test
+        low80: +(price * Math.exp(-vol.k80 * sigma)).toFixed(2),
+        high80: +(price * Math.exp(vol.k80 * sigma)).toFixed(2),
+      },
+      expectedRangePct: +(vol.k68 * sigma * 100).toFixed(1), // typical (68%) 1-month move
+      riskTier: sigma <= riskBands.low ? "Low" : sigma >= riskBands.high ? "High" : "Medium",
+      factors: [...pick(contrib, 1), ...pick([...contrib].reverse(), -1)],
+      analystPit:
+        raw && !(Number.isNaN(raw[0]) && Number.isNaN(raw[1]))
+          ? {
+              consensus: fin(raw[0]), // -1 (sell) … +1 (buy), mean of each firm's latest rating
+              upsidePct: Number.isNaN(raw[1]) ? null : fin(raw[1] * 100, 1),
+              netUpgrades90: Number.isNaN(raw[3]) ? null : fin(raw[3]),
+              targetChg90Pct: Number.isNaN(raw[5]) ? null : fin((Math.exp(raw[5]) - 1) * 100, 1),
+            }
+          : null,
+      analystActions: recentActions(s.symbol),
+      spark: c.slice(-60).map((v) => +v.toFixed(2)),
+    };
   });
 
-  // Rank by the composite; assign rank, percentile, and lean tiers.
+  // 4) live tilt -> final composite, rank and leans
+  const analystValidated = model.analystBlend > 0;
+  const freshInfo = await freshPromise;
+  attachFreshInfo(analyzed, freshInfo, analystValidated);
+  for (const s of analyzed) {
+    s.compositeScore =
+      s.externalScore == null
+        ? s.validatedPct
+        : +((1 - LIVE_TILT) * s.validatedPct + LIVE_TILT * s.externalScore).toFixed(1);
+  }
   analyzed.sort((a, b) => b.compositeScore - a.compositeScore);
   const topCut = Math.max(1, Math.round(N * TIER_QUANTILE));
   analyzed.forEach((s, idx) => {
     s.rank = idx + 1;
     s.rankTotal = N;
-    s.rankPct = N > 1 ? +(((N - 1 - idx) / (N - 1)) * 100).toFixed(0) : 50;
+    s.rankPct = N > 1 ? Math.round(((N - 1 - idx) / (N - 1)) * 100) : 50;
     s.verdict = idx < topCut ? "BUY" : idx >= N - topCut ? "SELL" : "HOLD";
   });
 
-  const k = market.closes.length - 1;
-  const spyAbove200 = market.sma200[k] != null && market.closes[k] > market.sma200[k];
+  // 5) forward track record: snapshot today's ranking, score matured ones
+  track.record(sess.asOf, analyzed);
+  const trackRecord = track.summary(forwardReturnFn(sess.liveBar));
 
-  // Record today's ranking (idempotent per data-date) and read back the
-  // forward-only, realized track record accrued so far.
-  const asOf = market.dates[k];
-  track.record(asOf, analyzed);
-  const trackRecord = track.summary();
+  const scored = new Set(analyzed.map((s) => s.symbol));
+  const k = market.adj.length - 1;
+  const spyAbove200 = market.sma200[k] != null && market.adj[k] > market.sma200[k];
 
   return {
     generatedAt: new Date().toISOString(),
-    asOf,
+    asOf: sess.asOf,
+    quoteTime: sess.quoteTime,
+    marketState: sess.state,
+    liveBar: sess.liveBar,
     scanned: N,
     universe: WATCHLIST.length,
-    failed,
+    failed: WATCHLIST.filter((s) => !scored.has(s)),
+    refresh: didFull ? "full" : "light",
     horizonDays: HORIZON,
     horizonLabel: "~1 month (21 trading days)",
-    model: metrics,
+    model: {
+      ...validation,
+      features: model.features.length,
+      trainedRows: model.trainedRows,
+      trainedFrom: model.trainedFrom,
+      trainedThrough: model.trainedThrough,
+      trainedAt: new Date(trained.at).toISOString(),
+      analystHistory: {
+        available: trained.hasAnalyst,
+        covered: trained.analystCovered,
+        fetchedAt: data.analyst.fetchedAt ? new Date(data.analyst.fetchedAt).toISOString() : null,
+      },
+    },
     freshInfo: {
       fetchedAt: freshInfo.fetchedAt,
-      analystCoverage: freshInfo.analystCoverage,
-      newsCoverage: freshInfo.newsCoverage,
-      blendWeight: BLEND_EXTERNAL,
+      mode: freshInfo.mode,
+      coverage: freshInfo.coverage,
+      blendWeight: LIVE_TILT,
+      usesLiveAnalyst: !analystValidated,
     },
     market: {
       regime: spyAbove200 ? "risk-on" : "risk-off",
       spyAbove200,
-      spyChg20d: market.mom20[k] != null ? +market.mom20[k].toFixed(1) : null,
+      spyChg20d: fin(market.mom20[k], 1),
     },
     summary: buildSummary(analyzed),
     trackRecord,
@@ -821,19 +471,37 @@ async function runScreen() {
   };
 }
 
-async function getScreen() {
-  if (cache.payload && Date.now() - cache.at < CACHE_TTL_MS) return cache.payload;
+function refresh() {
   if (!inflight) {
     inflight = runScreen()
       .then((payload) => {
         cache = { at: Date.now(), payload };
+        lastError = null;
         return payload;
+      })
+      .catch((e) => {
+        lastError = e;
+        throw e;
       })
       .finally(() => {
         inflight = null;
       });
   }
   return inflight;
+}
+
+/**
+ * Stale-while-revalidate: a fresh payload is returned as-is; an old one
+ * triggers a refresh, and the request waits briefly for it. If the refresh is
+ * slow (retraining, full re-download) or fails, the last good payload is
+ * served, flagged stale, instead of an error or a long hang.
+ */
+async function getScreen() {
+  if (cache.payload && Date.now() - cache.at < CACHE_TTL_MS) return cache.payload;
+  const p = refresh();
+  if (!cache.payload) return p;
+  const quick = await Promise.race([p.catch(() => null), Y.sleep(STALE_WAIT_MS).then(() => null)]);
+  return quick || { ...cache.payload, stale: true, staleReason: lastError ? lastError.message : "refreshing" };
 }
 
 // ---------- HTTP server ----------
@@ -850,21 +518,50 @@ const MIME = {
 
 const STATIC_DIR = path.join(__dirname, "dist");
 
+function sendJson(req, res, status, obj) {
+  const body = Buffer.from(JSON.stringify(obj));
+  const headers = {
+    "Content-Type": "application/json",
+    "Access-Control-Allow-Origin": "*",
+    "Cache-Control": "no-store",
+  };
+  if (body.length > 1024 && /\bgzip\b/.test(req.headers["accept-encoding"] || "")) {
+    zlib.gzip(body, (err, zipped) => {
+      if (err) {
+        res.writeHead(status, headers);
+        res.end(body);
+        return;
+      }
+      res.writeHead(status, { ...headers, "Content-Encoding": "gzip", Vary: "Accept-Encoding" });
+      res.end(zipped);
+    });
+    return;
+  }
+  res.writeHead(status, headers);
+  res.end(body);
+}
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
 
   if (url.pathname === "/api/screen") {
     try {
-      const payload = await getScreen();
-      res.writeHead(200, {
-        "Content-Type": "application/json",
-        "Access-Control-Allow-Origin": "*",
-      });
-      res.end(JSON.stringify(payload));
+      sendJson(req, res, 200, await getScreen());
     } catch (e) {
-      res.writeHead(502, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: e.message }));
+      sendJson(req, res, 502, { error: e.message });
     }
+    return;
+  }
+
+  if (url.pathname === "/api/health") {
+    sendJson(req, res, 200, {
+      ok: true,
+      hasData: !!cache.payload,
+      asOf: cache.payload?.asOf || null,
+      generatedAt: cache.payload?.generatedAt || null,
+      refreshing: !!inflight,
+      lastError: lastError ? lastError.message : null,
+    });
     return;
   }
 
@@ -876,7 +573,7 @@ const server = http.createServer(async (req, res) => {
     res.end("Forbidden");
     return;
   }
-  fs.readFile(full, (err, data) => {
+  fs.readFile(full, (err, body) => {
     if (err) {
       fs.readFile(path.join(STATIC_DIR, "index.html"), (err2, html) => {
         if (err2) {
@@ -884,22 +581,26 @@ const server = http.createServer(async (req, res) => {
           res.end("Not found — run `npm run build` first");
           return;
         }
-        res.writeHead(200, { "Content-Type": MIME[".html"] });
+        res.writeHead(200, { "Content-Type": MIME[".html"], "Cache-Control": "no-cache" });
         res.end(html);
       });
       return;
     }
     res.writeHead(200, {
       "Content-Type": MIME[path.extname(full)] || "application/octet-stream",
+      // Vite fingerprints everything under /assets, so it can be cached forever
+      "Cache-Control": filePath.startsWith("/assets/") ? "public, max-age=31536000, immutable" : "no-cache",
     });
-    res.end(data);
+    res.end(body);
   });
 });
 
 if (require.main === module) {
   server.listen(PORT, () => {
     console.log(`US Stock Weekly Picks running at http://localhost:${PORT}`);
+    // warm the cache so the first visitor doesn't wait for the full download
+    refresh().catch((e) => console.error("initial scan failed:", e.message));
   });
 }
 
-module.exports = { runScreen, fetchHistory, WATCHLIST };
+module.exports = { runScreen, getScreen, mergeRecent, sessionInfo, pctileBySym, WATCHLIST };

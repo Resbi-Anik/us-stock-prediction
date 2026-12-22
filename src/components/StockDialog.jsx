@@ -1,0 +1,290 @@
+import Dialog from "@mui/material/Dialog";
+import DialogContent from "@mui/material/DialogContent";
+import IconButton from "@mui/material/IconButton";
+import Typography from "@mui/material/Typography";
+import Box from "@mui/material/Box";
+import Chip from "@mui/material/Chip";
+import Stack from "@mui/material/Stack";
+import Link from "@mui/material/Link";
+import useMediaQuery from "@mui/material/useMediaQuery";
+import CloseIcon from "@mui/icons-material/Close";
+import { useTheme } from "@mui/material/styles";
+import Sparkline from "./Sparkline.jsx";
+import { Prediction, toneColor } from "./StockCard.jsx";
+import {
+  fmtPct, fmtPrice, fmtCap, verdictMeta, riskMeta, analystMeta, estimatesMeta, newsMeta, actionLabel, summarize,
+} from "../format.js";
+import { deltaColor } from "../theme.js";
+
+function Section({ title, note, children }) {
+  return (
+    <Box sx={{ mt: 2.2 }}>
+      <Typography sx={{ fontSize: "0.78rem", fontWeight: 700, letterSpacing: "0.03em", textTransform: "uppercase", color: "text.secondary" }}>
+        {title}
+      </Typography>
+      {note && <Typography sx={{ fontSize: "0.68rem", color: "text.secondary", mb: 0.6 }}>{note}</Typography>}
+      <Box sx={{ mt: 0.7 }}>{children}</Box>
+    </Box>
+  );
+}
+
+function Fact({ label, value, color }) {
+  return (
+    <Box sx={{ minWidth: 0 }}>
+      <Typography sx={{ fontSize: "0.62rem", color: "text.secondary" }}>{label}</Typography>
+      <Typography sx={{ fontSize: "0.85rem", fontWeight: 600, color, fontVariantNumeric: "tabular-nums" }}>{value}</Typography>
+    </Box>
+  );
+}
+
+const grid = { display: "grid", gridTemplateColumns: { xs: "repeat(2, 1fr)", sm: "repeat(4, 1fr)" }, gap: 1.2 };
+
+/** A 0-100 percentile shown as a labelled bar. */
+function Layer({ label, value, note, color }) {
+  return (
+    <Box sx={{ display: "grid", gridTemplateColumns: "minmax(0, 150px) 1fr 34px", alignItems: "center", gap: 1, py: 0.35 }}>
+      <Box sx={{ minWidth: 0 }}>
+        <Typography sx={{ fontSize: "0.76rem", fontWeight: 600 }}>{label}</Typography>
+        {note && <Typography sx={{ fontSize: "0.62rem", color: "text.secondary" }}>{note}</Typography>}
+      </Box>
+      <Box sx={{ height: 6, borderRadius: 999, bgcolor: "action.hover", overflow: "hidden" }}>
+        {value != null && <Box sx={{ width: `${value}%`, height: "100%", borderRadius: 999, bgcolor: color || "primary.main" }} />}
+      </Box>
+      <Typography sx={{ fontSize: "0.78rem", fontWeight: 700, textAlign: "right", fontVariantNumeric: "tabular-nums" }}>
+        {value != null ? Math.round(value) : "–"}
+      </Typography>
+    </Box>
+  );
+}
+
+export default function StockDialog({ stock, model, fresh, onClose }) {
+  const theme = useTheme();
+  const fullScreen = useMediaQuery(theme.breakpoints.down("sm"));
+  if (!stock) return null;
+  const v = verdictMeta(stock.verdict);
+  const risk = riskMeta(stock.riskTier);
+  const a = analystMeta(stock.analyst);
+  const e = estimatesMeta(stock.estimates);
+  const n = newsMeta(stock.news);
+  const st = stock.stats;
+  const pit = stock.analystPit;
+  const good = deltaColor(theme, 1);
+  const bad = theme.palette.error.main;
+  const tilt = Math.round((fresh?.blendWeight ?? 0) * 100);
+
+  return (
+    <Dialog open onClose={onClose} fullScreen={fullScreen} maxWidth="sm" fullWidth scroll="paper" aria-labelledby="stock-dialog-title">
+      <DialogContent sx={{ p: { xs: 2, sm: 3 } }}>
+        <Box sx={{ display: "flex", justifyContent: "space-between", gap: 1, alignItems: "flex-start" }}>
+          <Box sx={{ minWidth: 0 }}>
+            <Typography id="stock-dialog-title" sx={{ fontSize: "1.4rem", fontWeight: 800, lineHeight: 1.1 }}>
+              {stock.symbol}
+            </Typography>
+            <Typography sx={{ fontSize: "0.8rem", color: "text.secondary" }}>{stock.name}</Typography>
+          </Box>
+          <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1 }}>
+            <Box sx={{ textAlign: "right" }}>
+              <Typography sx={{ fontSize: "1.25rem", fontWeight: 700, fontVariantNumeric: "tabular-nums" }}>${fmtPrice(stock.price)}</Typography>
+              <Typography sx={{ fontSize: "0.78rem", fontWeight: 600, color: deltaColor(theme, stock.chg1d) }}>{fmtPct(stock.chg1d)} day</Typography>
+            </Box>
+            <IconButton onClick={onClose} aria-label="Close" size="small" sx={{ mt: -0.5, mr: -1 }}>
+              <CloseIcon fontSize="small" />
+            </IconButton>
+          </Box>
+        </Box>
+
+        <Stack direction="row" spacing={0.6} useFlexGap sx={{ mt: 1.2, flexWrap: "wrap" }}>
+          <Chip size="small" label={`#${stock.rank} of ${stock.rankTotal}`} variant="outlined" sx={{ fontSize: "0.66rem", height: 22 }} />
+          <Chip size="small" label={v.label} color={v.color} variant={stock.verdict === "HOLD" ? "outlined" : "filled"} sx={{ fontSize: "0.66rem", height: 22 }} />
+          <Chip size="small" label={risk.label} color={risk.color} variant="outlined" sx={{ fontSize: "0.66rem", height: 22 }} />
+          {stock.sector && <Chip size="small" label={stock.sector} variant="outlined" sx={{ fontSize: "0.62rem", height: 22, color: "text.secondary" }} />}
+          {stock.shariah && <Chip size="small" label="☪ approx. Shariah" color="success" variant="outlined" sx={{ fontSize: "0.62rem", height: 22 }} />}
+          {stock.earningsDate && stock.earningsInDays != null && (
+            <Chip size="small" label={`Earnings ${stock.earningsDate}`} color={stock.earningsInDays <= 14 ? "warning" : "default"} variant="outlined" sx={{ fontSize: "0.62rem", height: 22 }} />
+          )}
+        </Stack>
+
+        <Box sx={{ mt: 1.5 }}>
+          <Sparkline values={stock.spark} width={520} height={70} fluid />
+          <Box sx={{ display: "flex", justifyContent: "space-between", fontSize: "0.66rem", color: "text.secondary", mt: 0.3 }}>
+            <span>{stock.spark?.length} trading days</span>
+            <span>
+              1wk <Box component="b" sx={{ color: deltaColor(theme, stock.chg5d) }}>{fmtPct(stock.chg5d)}</Box> · 1mo{" "}
+              <Box component="b" sx={{ color: deltaColor(theme, stock.chg20d) }}>{fmtPct(stock.chg20d)}</Box> · RSI {stock.rsi ?? "–"}
+            </span>
+          </Box>
+        </Box>
+
+        <Section title="1-month prediction">
+          <Prediction stock={stock} />
+          <Typography sx={{ fontSize: "0.74rem", color: "text.secondary", mt: 0.9 }}>{summarize(stock, model)}</Typography>
+        </Section>
+
+        <Section title="How the rank is built" note="Each layer is a percentile within the universe (100 = strongest).">
+          <Layer label="Price model" note="validated walk-forward" value={stock.modelPct} />
+          {stock.analystPct != null && (
+            <Layer
+              label="Analyst targets + ratings"
+              note={model?.compare?.adopted ? "validated walk-forward" : "shown for reference — did not improve the test"}
+              value={stock.analystPct}
+            />
+          )}
+          <Layer label="Validated rank" note="what the predictions are read from" value={stock.validatedPct} />
+          <Layer
+            label="Live tilt"
+            note={`EPS revisions, earnings, news — ${tilt}% weight, not back-testable`}
+            value={stock.externalScore}
+            color="text.disabled"
+          />
+          <Layer
+            label="Final rank"
+            value={stock.rankPct}
+            color={stock.verdict === "BUY" ? good : stock.verdict === "SELL" ? bad : "text.secondary"}
+          />
+        </Section>
+
+        {stock.factors?.length > 0 && (
+          <Section title="What drives the price-model rank" note="Each factor compares this stock with its peers today; the bar is its share of the model score.">
+            {stock.factors.map((f, i) => (
+              <Box key={i} sx={{ display: "grid", gridTemplateColumns: "14px minmax(0, 1fr) 90px", alignItems: "center", gap: 0.8, py: 0.25 }}>
+                <Typography sx={{ fontSize: "0.7rem", color: f.effect > 0 ? good : bad }} aria-hidden>
+                  {f.effect > 0 ? "▲" : "▼"}
+                </Typography>
+                <Typography sx={{ fontSize: "0.76rem" }}>
+                  {f.text}
+                  <Box component="span" sx={{ color: "text.secondary", fontSize: "0.66rem" }}> — {f.effect > 0 ? "lifts" : "lowers"} rank</Box>
+                </Typography>
+                <Box sx={{ height: 5, borderRadius: 999, bgcolor: "action.hover" }}>
+                  <Box sx={{ width: `${Math.min(100, f.share * 3)}%`, height: "100%", borderRadius: 999, bgcolor: f.effect > 0 ? good : bad }} />
+                </Box>
+              </Box>
+            ))}
+          </Section>
+        )}
+
+        {(a || pit || stock.analystActions?.length > 0) && (
+          <Section title="Analysts">
+            <Box sx={grid}>
+              {a && (
+                <Fact
+                  label={stock.analyst.provider ? `${stock.analyst.provider} rating` : `Consensus (${stock.analyst.count} analysts)`}
+                  value={a.label}
+                  color={toneColor(theme, a.tone)}
+                />
+              )}
+              {stock.analyst?.targetMeanPrice != null && (
+                <Fact
+                  label="Mean price target"
+                  value={`$${fmtPrice(stock.analyst.targetMeanPrice)} (${fmtPct(stock.analyst.targetUpsidePct)})`}
+                  color={deltaColor(theme, stock.analyst.targetUpsidePct)}
+                />
+              )}
+              {stock.analyst?.targetLowPrice != null && stock.analyst?.targetHighPrice != null && (
+                <Fact label="Target range" value={`$${fmtPrice(stock.analyst.targetLowPrice)} – $${fmtPrice(stock.analyst.targetHighPrice)}`} />
+              )}
+              {pit?.upsidePct != null && (
+                <Fact label="Median recent target" value={fmtPct(pit.upsidePct)} color={deltaColor(theme, pit.upsidePct)} />
+              )}
+              {pit?.targetChg90Pct != null && (
+                <Fact label="Target changes, 3 mo" value={fmtPct(pit.targetChg90Pct)} color={deltaColor(theme, pit.targetChg90Pct)} />
+              )}
+            </Box>
+            {stock.analystActions?.length > 0 && (
+              <Box sx={{ mt: 1.1 }}>
+                {stock.analystActions.map((x, i) => (
+                  <Typography key={i} sx={{ fontSize: "0.73rem", py: 0.2 }}>
+                    <Box component="span" sx={{ color: "text.secondary", fontVariantNumeric: "tabular-nums" }}>{x.date}</Box>{" "}
+                    <b>{x.firm}</b>{" "}
+                    <Box component="span" sx={{ color: x.action === "up" ? good : x.action === "down" ? bad : "text.secondary" }}>
+                      {actionLabel(x.action)}
+                    </Box>
+                    {x.grade ? ` · ${x.grade}` : ""}
+                    {x.pt ? (
+                      <>
+                        {" · target "}
+                        {x.prior && x.prior !== x.pt ? `$${x.prior} → ` : ""}
+                        <Box component="b" sx={{ color: x.prior && x.prior !== x.pt ? deltaColor(theme, x.pt - x.prior) : undefined }}>${x.pt}</Box>
+                      </>
+                    ) : null}
+                  </Typography>
+                ))}
+              </Box>
+            )}
+          </Section>
+        )}
+
+        {(stock.estimates || stock.surprise) && (
+          <Section title="Earnings & estimates">
+            <Box sx={grid}>
+              {e && stock.estimates.up30 + stock.estimates.down30 > 0 && (
+                <Fact label="EPS revisions, 30 days" value={e.label} color={toneColor(theme, e.tone)} />
+              )}
+              {stock.estimates?.chg30Pct != null && (
+                <Fact label="EPS estimate change, 30d" value={fmtPct(stock.estimates.chg30Pct)} color={deltaColor(theme, stock.estimates.chg30Pct)} />
+              )}
+              {stock.estimates?.growthNextYearPct != null && (
+                <Fact label="Est. EPS growth next FY" value={fmtPct(stock.estimates.growthNextYearPct)} color={deltaColor(theme, stock.estimates.growthNextYearPct)} />
+              )}
+              {stock.surprise && (
+                <Fact
+                  label={`Last EPS surprise (${stock.surprise.beats}/${stock.surprise.quarters} beats)`}
+                  value={fmtPct(stock.surprise.lastPct)}
+                  color={deltaColor(theme, stock.surprise.lastPct)}
+                />
+              )}
+            </Box>
+          </Section>
+        )}
+
+        {st && (
+          <Section title="Key facts">
+            <Box sx={grid}>
+              {st.marketCap != null && <Fact label="Market cap" value={fmtCap(st.marketCap)} />}
+              {st.forwardPE != null && <Fact label="Forward P/E" value={st.forwardPE} />}
+              {st.trailingPE != null && <Fact label="Trailing P/E" value={st.trailingPE} />}
+              {st.revenueGrowthPct != null && <Fact label="Revenue growth (yoy)" value={fmtPct(st.revenueGrowthPct)} color={deltaColor(theme, st.revenueGrowthPct)} />}
+              {st.profitMarginPct != null && <Fact label="Profit margin" value={fmtPct(st.profitMarginPct).replace("+", "")} />}
+              {st.dividendYieldPct != null && <Fact label="Dividend yield" value={st.dividendYieldPct.toFixed(1) + "%"} />}
+              {st.shortPctFloat != null && <Fact label="Short interest (float)" value={st.shortPctFloat.toFixed(1) + "%"} />}
+              {st.beta != null && <Fact label="Beta" value={st.beta} />}
+              {stock.fiftyTwoWeekLow != null && stock.fiftyTwoWeekHigh != null && (
+                <Fact label="52-week range" value={`$${fmtPrice(stock.fiftyTwoWeekLow)} – $${fmtPrice(stock.fiftyTwoWeekHigh)}`} />
+              )}
+            </Box>
+          </Section>
+        )}
+
+        {stock.news?.headlines?.length > 0 && (
+          <Section
+            title="Recent headlines"
+            note={n ? `Tone over the last week: ${n.label} (${stock.news.pos} positive, ${stock.news.neg} negative of ${stock.news.total}).` : undefined}
+          >
+            {stock.news.headlines.map((h, i) => (
+              <Box key={i} sx={{ display: "flex", gap: 0.8, alignItems: "baseline", py: 0.3 }}>
+                <Box
+                  aria-label={h.tone > 0 ? "positive" : h.tone < 0 ? "negative" : "neutral"}
+                  sx={{ flexShrink: 0, width: 7, height: 7, borderRadius: "50%", bgcolor: h.tone > 0 ? good : h.tone < 0 ? bad : "text.disabled", transform: "translateY(-1px)" }}
+                />
+                <Typography sx={{ fontSize: "0.76rem" }}>
+                  {h.link ? (
+                    <Link href={h.link} target="_blank" rel="noopener noreferrer" underline="hover" color="inherit">
+                      {h.title}
+                    </Link>
+                  ) : (
+                    h.title
+                  )}
+                  {h.published && <Box component="span" sx={{ color: "text.secondary", fontSize: "0.66rem" }}> · {h.published}</Box>}
+                </Typography>
+              </Box>
+            ))}
+          </Section>
+        )}
+
+        <Typography sx={{ fontSize: "0.66rem", color: "text.secondary", mt: 2.2 }}>
+          Educational, not financial advice. The prediction is a statistical tendency measured across many stocks and
+          months — any single stock can and will land far from it.
+        </Typography>
+      </DialogContent>
+    </Dialog>
+  );
+}

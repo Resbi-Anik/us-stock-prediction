@@ -22,7 +22,7 @@ export default function SummaryCard({ summary, scanned, market }) {
     <Card>
       <CardContent>
         <Typography variant="h2" gutterBottom>
-          This week at a glance
+          Right now
         </Typography>
         {market && (
           <Typography sx={{ fontSize: "0.78rem", mb: 1 }}>
@@ -44,7 +44,7 @@ export default function SummaryCard({ summary, scanned, market }) {
           <Tile value={summary.avgExpectedRange != null ? "±" + summary.avgExpectedRange + "%" : "–"} label="avg 1-mo range" />
         </Box>
         <Typography sx={{ fontSize: "0.72rem", color: "text.secondary" }}>
-          {scanned} stocks ranked by relative strength. Avg move this week:{" "}
+          {scanned} stocks ranked against each other. Avg move this week:{" "}
           <Box component="b" sx={{ color: deltaColor(theme, summary.avgWeekMove) }}>
             {fmtPct(summary.avgWeekMove)}
           </Box>

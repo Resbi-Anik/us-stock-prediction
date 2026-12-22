@@ -1,20 +1,30 @@
-export function fmtPct(v) {
+export function fmtPct(v, digits = 1) {
   if (v == null) return "–";
-  return (v > 0 ? "+" : "") + v.toFixed(1) + "%";
+  return (v > 0 ? "+" : "") + v.toFixed(digits) + "%";
 }
 
 export function fmtPrice(v) {
+  if (v == null) return "–";
   return v.toLocaleString("en-US", {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   });
 }
 
-export function deltaClass(v) {
-  return v == null ? "" : v >= 0 ? "up" : "down";
+/** Compact dollar price for ranges: $1,234 above 1000, $12.3 below. */
+export function fmtPriceShort(v) {
+  if (v == null) return "–";
+  return "$" + (v >= 1000 ? Math.round(v).toLocaleString("en-US") : v >= 100 ? v.toFixed(0) : v.toFixed(1));
 }
 
-/** Verdict -> label + MUI color. Verdicts come from relative-strength rank tiers. */
+export function fmtCap(v) {
+  if (v == null) return "–";
+  if (v >= 1e12) return "$" + (v / 1e12).toFixed(2) + "T";
+  if (v >= 1e9) return "$" + (v / 1e9).toFixed(1) + "B";
+  return "$" + (v / 1e6).toFixed(0) + "M";
+}
+
+/** Verdict -> label + MUI color. Verdicts come from final-rank tiers. */
 export function verdictMeta(verdict) {
   switch (verdict) {
     case "BUY":
@@ -55,23 +65,59 @@ export function newsMeta(n) {
   return { label, tone: s > 0.15 ? 1 : s < -0.15 ? -1 : 0 };
 }
 
-/** One-line, honest read for a stock card, grounded in the ranking backtest. */
+/** 30-day EPS-estimate revisions -> "12↑ 3↓" + tone. */
+export function estimatesMeta(e) {
+  if (!e) return null;
+  const hasCounts = e.up30 + e.down30 > 0;
+  const lean = e.breadth ?? (e.chg30Pct != null ? Math.sign(e.chg30Pct) * 0.5 : 0);
+  return {
+    label: hasCounts ? `${e.up30}↑ ${e.down30}↓` : fmtPct(e.chg30Pct),
+    tone: lean > 0.2 ? 1 : lean < -0.2 ? -1 : 0,
+  };
+}
+
+/** Best available price-target upside: live consensus, else point-in-time median. */
+export function targetUpside(s) {
+  return s.analyst?.targetUpsidePct ?? s.analystPit?.upsidePct ?? null;
+}
+
+export function marketStateLabel(state, liveBar) {
+  if (state === "open") return liveBar ? "Market open — live prices" : "Market open";
+  if (state === "pre") return "Pre-market — last close";
+  return "Market closed — last close";
+}
+
+/** "Upgrade", "Downgrade", "Initiated" … for a broker action code. */
+export function actionLabel(a) {
+  switch (a) {
+    case "up":
+      return "Upgrade";
+    case "down":
+      return "Downgrade";
+    case "init":
+      return "Initiated";
+    case "reit":
+      return "Reiterated";
+    default:
+      return "Maintained";
+  }
+}
+
+/** One-line, honest read for a stock, grounded in the walk-forward results. */
 export function summarize(s, model) {
-  const q5 = model?.qMeans?.[4];
-  const q1 = model?.qMeans?.[0];
-  const spreadLine =
-    q5 != null && q1 != null
-      ? ` In backtests the top-ranked fifth returned about ${q5 > 0 ? "+" : ""}${q5}%/mo vs ${q1 > 0 ? "+" : ""}${q1}%/mo for the bottom fifth.`
-      : "";
-  const pos =
+  const p = s.prediction || {};
+  const years = model?.yearsTotal;
+  const where =
     s.verdict === "BUY"
-      ? `Ranked #${s.rank} of ${s.rankTotal} — top ${100 - s.rankPct === 0 ? "" : ""}${s.rankPct}th percentile.`
+      ? `Ranked #${s.rank} of ${s.rankTotal}, in the top fifth.`
       : s.verdict === "SELL"
-      ? `Ranked #${s.rank} of ${s.rankTotal} — near the bottom.`
-      : `Ranked #${s.rank} of ${s.rankTotal} — mid-pack.`;
-  const tilt =
-    s.externalScore != null && s.modelPct != null
-      ? ` Model ${s.modelPct} + live analyst/news ${s.externalScore} pctile.`
+      ? `Ranked #${s.rank} of ${s.rankTotal}, in the bottom fifth.`
+      : `Ranked #${s.rank} of ${s.rankTotal}, mid-pack.`;
+  const evidence =
+    p.edgePct != null && p.pBeat != null
+      ? ` In the ${years ? years + "-year " : ""}walk-forward test, stocks ranked like this went on to ${
+          p.edgePct >= 0 ? "beat" : "trail"
+        } the average stock by about ${Math.abs(p.edgePct).toFixed(2)}% over the next month, beating it ${p.pBeat.toFixed(0)}% of the time.`
       : "";
-  return `${pos}${tilt}${spreadLine} Expected move: about ±${s.expectedRangePct}% over the next month (one-sigma, ${s.riskTier.toLowerCase()} risk).`;
+  return `${where}${evidence} A typical month moves it about ±${s.expectedRangePct}% (${s.riskTier.toLowerCase()} risk).`;
 }

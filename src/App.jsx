@@ -11,6 +11,8 @@ import Switch from "@mui/material/Switch";
 import CircularProgress from "@mui/material/CircularProgress";
 import LinearProgress from "@mui/material/LinearProgress";
 import Stack from "@mui/material/Stack";
+import TextField from "@mui/material/TextField";
+import MenuItem from "@mui/material/MenuItem";
 import RefreshIcon from "@mui/icons-material/Refresh";
 import DarkModeIcon from "@mui/icons-material/DarkMode";
 import LightModeIcon from "@mui/icons-material/LightMode";
@@ -22,6 +24,8 @@ import ModelReliabilityCard from "./components/ModelReliabilityCard.jsx";
 import TrackRecordCard from "./components/TrackRecordCard.jsx";
 import StockCard from "./components/StockCard.jsx";
 import StockTable from "./components/StockTable.jsx";
+import StockDialog from "./components/StockDialog.jsx";
+import { marketStateLabel } from "./format.js";
 import { rankAndTier, buildSummary } from "./summary.js";
 import { getTheme, BRAND_GRADIENT } from "./theme.js";
 
@@ -77,6 +81,9 @@ export default function App() {
   const [shariahOnly, setShariahOnly] = useState(
     () => localStorage.getItem("shariahOnly") === "1",
   );
+  const [selected, setSelected] = useState(null); // symbol shown in the detail dialog
+  const [query, setQuery] = useState("");
+  const [sector, setSector] = useState("");
   const loadingRef = useRef(false);
 
   const theme = useMemo(() => getTheme(mode), [mode]);
@@ -102,8 +109,9 @@ export default function App() {
     setError(null);
     try {
       const res = await fetch("/api/screen");
-      if (!res.ok) throw new Error("Server error " + res.status);
-      setData(await res.json());
+      const body = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(body?.error || "Server error " + res.status);
+      setData(body);
     } catch (e) {
       if (!background) setError(e.message);
     } finally {
@@ -143,9 +151,21 @@ export default function App() {
 
   const summary = data ? buildSummary(ranked) : null;
   const buys = ranked.filter((s) => s.verdict === "BUY");
-  const sells = ranked
-    .filter((s) => s.verdict === "SELL")
-    .sort((a, b) => a.strengthScore - b.strengthScore);
+  const sells = ranked.filter((s) => s.verdict === "SELL").reverse(); // weakest first
+
+  const sectors = useMemo(
+    () => [...new Set(ranked.map((s) => s.sector).filter(Boolean))].sort(),
+    [ranked],
+  );
+  const tableRows = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return ranked.filter(
+      (s) =>
+        (!sector || s.sector === sector) &&
+        (!q || s.symbol.toLowerCase().includes(q) || (s.name || "").toLowerCase().includes(q)),
+    );
+  }, [ranked, query, sector]);
+  const selectedStock = selected ? ranked.find((s) => s.symbol === selected) : null;
 
   const headerInner = {
     maxWidth: MAXW,
@@ -205,7 +225,7 @@ export default function App() {
               sx={{ fontSize: "0.75rem", color: "text.secondary", mt: 0.2 }}
             >
               {data
-                ? `Updated ${new Date(data.generatedAt).toLocaleTimeString()} · ${ranked.length} stocks ranked${shariahOnly ? " (Shariah)" : ""}`
+                ? `${marketStateLabel(data.marketState, data.liveBar)} (${data.asOf}) · updated ${new Date(data.generatedAt).toLocaleTimeString()} · ${ranked.length} ranked${shariahOnly ? " (Shariah)" : ""}`
                 : loading
                   ? "Scanning US stocks…"
                   : "Update failed"}
@@ -237,8 +257,8 @@ export default function App() {
                   height: 7,
                   borderRadius: "50%",
                   flexShrink: 0,
-                  bgcolor: "#0ca30c",
-                  animation: "pulse 2s ease-in-out infinite",
+                  bgcolor: data?.marketState === "open" ? "#0ca30c" : "text.disabled",
+                  animation: data?.marketState === "open" ? "pulse 2s ease-in-out infinite" : "none",
                   "@keyframes pulse": {
                     "0%, 100%": { opacity: 1 },
                     "50%": { opacity: 0.3 },
@@ -246,7 +266,9 @@ export default function App() {
                 }}
               />
               <Box component="span" sx={{ lineHeight: 1 }}>
-                {refreshing ? "Updating…" : `Live · ${countdown}`}
+                {refreshing
+                  ? "Updating…"
+                  : `${data?.marketState === "open" ? "Live" : "Next update"} · ${countdown}`}
               </Box>
             </Box>
             <IconButton
@@ -275,12 +297,12 @@ export default function App() {
           variant="outlined"
           sx={{ fontSize: "0.76rem", mb: 2 }}
         >
-          Educational tool, <b>not financial advice</b>. This ranks stocks by{" "}
-          <b>relative strength</b> — a signal that held up out-of-sample —
-          plus a modest <b>live tilt</b> from current analyst
-          consensus/targets/revisions and news tone (fresh info, not
-          backtest-validated). It never claims to call absolute up/down (which
-          barely beats a coin flip). Size positions by the risk tier.
+          Educational tool, <b>not financial advice</b>. It ranks stocks
+          against each other for the next month and shows what stocks at each
+          rank actually went on to do in a 7-year walk-forward test. The edge
+          is real but <b>small</b>: a top-ranked stock is only slightly more
+          likely than not to beat the average, and any single stock can land
+          far from its prediction. Size positions by the risk tier.
         </Alert>
 
         {loading && (
@@ -297,6 +319,23 @@ export default function App() {
           <Alert severity="error">
             Could not load market data ({error}). Check your connection and
             retry.
+          </Alert>
+        )}
+
+        {data?.stale && !loading && (
+          <Alert severity="info" variant="outlined" sx={{ fontSize: "0.76rem", mb: 2 }}>
+            Showing the last good scan from{" "}
+            {new Date(data.generatedAt).toLocaleTimeString()} —{" "}
+            {data.staleReason === "refreshing"
+              ? "a fresh one is still being computed."
+              : `the latest refresh failed (${data.staleReason}).`}
+          </Alert>
+        )}
+
+        {data?.failed?.length > 0 && !loading && (
+          <Alert severity="info" variant="outlined" sx={{ fontSize: "0.76rem", mb: 2 }}>
+            No current price data for {data.failed.join(", ")} — left out of
+            this ranking.
           </Alert>
         )}
 
@@ -354,7 +393,10 @@ export default function App() {
                 />
               </Paper>
               <ModelReliabilityCard model={data.model} fresh={data.freshInfo} />
-              <TrackRecordCard track={data.trackRecord} />
+              <TrackRecordCard
+                track={data.trackRecord}
+                horizonDays={data.horizonDays}
+              />
               <SummaryCard
                 summary={summary}
                 scanned={ranked.length}
@@ -371,14 +413,14 @@ export default function App() {
                     sx={{ color: "success.main" }}
                   />
                 }
-                sub={`Strongest relative strength this ${data.horizonLabel.includes("month") ? "month" : "period"} — top ${buys.length} of ${ranked.length}. Ranked by the validated model.`}
+                sub={`Expected to do best over the next month — top ${buys.length} of ${ranked.length}. Tap a card for the full picture.`}
               >
                 Top ranked
               </SectionTitle>
               {buys.length > 0 ? (
                 <Box sx={cardGrid}>
                   {buys.map((s) => (
-                    <StockCard key={s.symbol} stock={s} model={data.model} />
+                    <StockCard key={s.symbol} stock={s} onSelect={setSelected} />
                   ))}
                 </Box>
               ) : (
@@ -398,14 +440,14 @@ export default function App() {
                       sx={{ color: "error.main" }}
                     />
                   }
-                  sub={`Weakest relative strength — bottom ${sells.length}. Historically these lagged the top group.`}
+                  sub={`Expected to lag over the next month — bottom ${sells.length}. In the test these trailed the top group.`}
                 >
                   Bottom ranked (avoid)
                 </SectionTitle>
                 {sells.length > 0 ? (
                   <Box sx={cardGrid}>
                     {sells.map((s) => (
-                      <StockCard key={s.symbol} stock={s} model={data.model} />
+                      <StockCard key={s.symbol} stock={s} onSelect={setSelected} />
                     ))}
                   </Box>
                 ) : (
@@ -419,11 +461,43 @@ export default function App() {
               </Box>
 
               <Box sx={{ mt: 3 }}>
-                <SectionTitle sub="Full ranking, strongest to weakest.">
+                <SectionTitle sub="Full ranking. Click a column to sort, a row for details.">
                   All {ranked.length}
                   {shariahOnly ? " Shariah-compliant" : ""} stocks
                 </SectionTitle>
-                <StockTable stocks={ranked} showShariah={!shariahOnly} />
+                <Box sx={{ display: "flex", gap: 1, mb: 1.2, flexWrap: "wrap" }}>
+                  <TextField
+                    size="small"
+                    placeholder="Search symbol or company"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    sx={{ flex: "1 1 200px", maxWidth: 320 }}
+                    slotProps={{ htmlInput: { "aria-label": "Search stocks" } }}
+                  />
+                  <TextField
+                    select
+                    size="small"
+                    value={sector}
+                    onChange={(e) => setSector(e.target.value)}
+                    sx={{ flex: "0 1 220px", minWidth: 160 }}
+                    slotProps={{
+                      select: { displayEmpty: true },
+                      htmlInput: { "aria-label": "Filter by sector" },
+                    }}
+                  >
+                    <MenuItem value="">All sectors</MenuItem>
+                    {sectors.map((x) => (
+                      <MenuItem key={x} value={x}>
+                        {x}
+                      </MenuItem>
+                    ))}
+                  </TextField>
+                </Box>
+                <StockTable
+                  stocks={tableRows}
+                  showShariah={!shariahOnly}
+                  onSelect={setSelected}
+                />
               </Box>
             </Box>
           </Box>
@@ -437,11 +511,20 @@ export default function App() {
             py: 3,
           }}
         >
-          Data: Yahoo Finance (prices, analyst consensus &amp; news) · Model
-          retrained &amp; validated every refresh · Live analyst/news tilt
-          refreshed every 30 minutes · Auto-updates every 5 minutes ·
+          Data: Yahoo Finance (prices, analyst actions, estimates &amp;
+          news){data?.model?.trainedThrough ? ` · Model retrained each trading day on ${data.model.trainedRows?.toLocaleString()} stock-days through ${data.model.trainedThrough}` : ""}{" "}
+          · Live info refreshed every 30 minutes · Prices every 5 minutes
         </Typography>
       </Box>
+
+      {selectedStock && (
+        <StockDialog
+          stock={selectedStock}
+          model={data.model}
+          fresh={data.freshInfo}
+          onClose={() => setSelected(null)}
+        />
+      )}
     </ThemeProvider>
   );
 }

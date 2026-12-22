@@ -1,46 +1,74 @@
 # 📈 Weekly Picks — US Stocks
 
-A React + Material UI web app (responsive — a full-page two-column dashboard on
-desktop, a single stacked column on mobile, installable as a home-screen PWA)
-that scans **~120 liquid US large-caps across all 11 GICS sectors** and
-**ranks them by sector-neutral relative strength** with a pooled,
-walk-forward-validated model, **tilted by a live fresh-info layer** (current
-analyst consensus, price-target upside, one-month rating revisions, and
-news-headline sentiment). Each stock shows its **rank / strength percentile**,
-a **reliable expected-range and risk tier**, sector, live analyst/news
-readings, an earnings-soon flag, and the model factors behind it. A **live
-track record** records the app's own picks forward and scores them ~1 month
-later. The app **auto-updates every 5 minutes** and has a light/dark theme
-toggle.
+A React + Material UI web app (responsive, installable as a home-screen PWA)
+that ranks **~126 liquid US large-caps across all 11 GICS sectors** for the
+next month and turns each rank into a **calibrated prediction built from real
+data**:
 
-> ⚠️ **Not financial advice, and deliberately honest about its limits.**
-> Predicting a single stock's *absolute* up/down one month out barely beats
-> assuming the market drifts up (~53% vs ~53% out-of-sample). What *does* work
-> is **cross-sectional ranking** — predicting which stocks beat the others.
-> Past performance never guarantees future results.
+- **expected 1-month return vs the average stock**, and the **odds of beating
+  it** — read from what stocks at that rank *actually went on to do* in a
+  7-year walk-forward test;
+- an **80% price range** sized so it really did hold 80% of the time;
+- a **risk tier**, and the **real-world facts** behind the rank: analyst
+  consensus and price targets, recent broker upgrades/downgrades, EPS-estimate
+  revisions, the latest earnings surprise, short interest, valuation, and
+  headlines.
 
-## Why it works this way (the honest part)
+It auto-updates every 5 minutes (live prices while the market is open),
+retrains once per trading day, has a light/dark theme, a Shariah-compliant
+filter, and keeps a forward-only **live track record** of its own picks.
 
-The path here was driven by out-of-sample tests, not vibes:
+> ⚠️ **Not financial advice, and deliberately honest about its limits.** The
+> edge is real but small: the top-ranked fifth beat the bottom fifth by roughly
+> 1% a month in testing, and a top-ranked stock is only slightly more likely
+> than not to beat the average. Any single stock can land far from its
+> prediction. Past performance never guarantees future results.
 
-1. An early version reported a per-stock "prediction rate" of ~55%. That was a
-   **selection artifact** — gating stocks on their in-sample hit rate, then
-   reporting that number. A real holdout exposed it: selected stocks scored
-   **42%** (worse than a coin flip) on the held-out year, persistence
-   correlation **−0.28**.
-2. A proper pooled model still couldn't predict **absolute direction**: 53% vs
-   a 53% market-drift base rate. No classifier manufactures edge that isn't
-   there at this horizon.
-3. But **cross-sectional ranking works and is robust.** Training the model to
-   predict whether a stock will *beat its peers* produces monotonic quintiles
-   on held-out years — worst-ranked fifth ~+0.5%/mo, best-ranked ~+3%/mo, a
-   long-short spread of **+2.5%** (last year) and **+3.4%** (year before),
-   positive in both independent folds. Relative-strength ranking is exactly the
-   "which stock to buy" question, so that is what the app now does.
+## What the evidence says (the honest part)
 
-The app displays its own true out-of-sample numbers (ranking spread, volatility
-R², and the honest "absolute direction ≈ coin flip") in a reliability card, so
-you can see how much to trust each output.
+Every design choice was decided by an out-of-sample test, not by taste. The
+study used 10 years of daily data and a **purged, expanding walk-forward**:
+each of 7 test years is ranked by a model trained only on labels that had
+fully matured before that year began.
+
+| Ranking | Rank IC | Top − bottom fifth | Years positive |
+| --- | --- | --- | --- |
+| Previous engine (pooled logistic, 14 raw features) | 0.005 | −0.03 %/mo | — |
+| **Price model** (this version) | 0.026 (t 2.4) | +0.81 %/mo (t 2.2) | 6 of 7 |
+| **Price model + analyst targets/ratings** (live rank) | 0.028 (t 2.6) | +0.94 %/mo (t 2.3) | 6 of 7 |
+
+(Figures as measured when this version shipped; the app recomputes and
+displays the current ones on every retrain.)
+
+What that taught us:
+
+1. **The old model's edge did not survive a proper test.** It looked fine on
+   its single 12-month holdout but was ~zero across seven walk-forward years.
+   Two causes: features were standardised across the whole pool (so
+   market-wide moves leaked into a stock-vs-stock target), and the
+   train/holdout split let 21-day labels overlap the boundary.
+2. **Comparing each stock with its peers on the same day works better.** Every
+   feature is now rank-normalised within the day's cross-section.
+3. **Analyst data can be back-tested after all.** Yahoo exposes every *dated*
+   broker rating and price-target change (≈60,000 events for this universe
+   since 2012), so the app rebuilds what analysts thought on any past day.
+   Upside to the median price target carries a small signal; rating-change
+   counts and target-revision momentum carried none. As a blended layer it
+   improved the ranking slightly, so it is used — and the app re-checks that on
+   every retrain and drops it if it stops helping.
+4. **Size/liquidity features were removed on purpose.** They showed the
+   strongest "signal" of all (t > 3), but it is pure survivorship bias: the
+   universe is today's large caps, so "was smaller in the past" trivially
+   predicts "grew a lot".
+5. **Absolute up/down is not predicted.** ~57% of these stocks rose in an
+   average month regardless of rank; the app predicts which stocks do *better
+   than others*.
+
+**Known limitation — survivorship.** Because the universe is today's large
+companies, past losers that shrank or were delisted are missing from the
+history. That flatters any backtest (especially of volatile names), so treat
+the numbers above as an upper bound. The live track record exists precisely
+to measure the real thing going forward.
 
 ## Run it
 
@@ -50,144 +78,148 @@ npm run build      # build the React app into dist/
 node server.js     # serve app + API
 ```
 
-Then open **http://localhost:3000**.
+Then open **http://localhost:3000**. The first scan takes ~15–30 s (10 years of
+prices and the analyst history are downloaded once, then cached); later
+refreshes take a couple of seconds.
 
 **On your phone:** same Wi-Fi network, find this computer's IP
 (`ipconfig getifaddr en0` on macOS) and open `http://<that-ip>:3000`. Use
-"Add to Home Screen" for an app-like experience (icon + manifest included).
+"Add to Home Screen" for an app-like experience.
 
 **Development** (hot reload): run `node server.js` in one terminal and
 `npm run dev` in another, then open the Vite URL (proxies `/api` to :3000).
 
+**Tests:** `npm test` (Node's built-in runner, no dependencies). They cover the
+numerics, the no-look-ahead guarantee of the analyst features, live-bar
+merging, and two end-to-end checks on synthetic markets: the model recovers a
+planted signal out-of-sample, and reports *no* edge on pure noise.
+
 ## What's on screen
 
-- **Shariah-compliant only toggle** — filters the whole app (and re-ranks
-  within the filtered set) to the universe stocks that pass common Islamic
-  index screenings (business-activity + financial-ratio screens in the style of
-  Dow Jones Islamic Market / S&P Shariah). The classification lives in
-  `universe.js` and is **approximate and informational — not a religious
-  ruling**; verify individual stocks with a screening service such as Zoya or
-  Musaffa. Your choice is remembered on the device.
-- **Live track record** — the app snapshots its own ranking each trading day
-  and, ~1 month later, scores how the day's top-ranked picks did versus the
-  bottom-ranked. This is **forward, not backtested** — it starts empty and fills
-  in as real time passes (`track.js`, stored under git-ignored `data/`).
-- **Responsive layout** — on desktop, a sticky left rail (reliability card +
-  summary + Shariah toggle) beside a wide main column of ranked cards and the
-  full table; on mobile everything stacks into one column. No horizontal scroll
-  at any width.
-- **How much to trust this** — a reliability card whose headline is the
-  **ranking edge**: a mini quintile bar chart of held-out-year returns by ranked
-  fifth and the long-short spread. It also shows the volatility R² (reliable)
-  and, for honesty, the absolute up/down accuracy vs base rate (≈ coin flip).
-- **This week at a glance** — S&P 500 regime, counts of top/bottom/mid-pack, and
-  average expected 1-month range.
-- **Top ranked / Bottom ranked cards** — rank badge, price, sparkline, RSI, a
-  **strength + live tilt percentile** bar, the **expected ±range** and **risk
-  tier**, the **live analyst consensus / target upside / news tone** (hover the
-  news reading for the actual headlines), an **earnings-soon chip**, an honest
-  one-line read, and the top model factors.
-- **Full ranked table** of all stocks: strength percentile, expected range,
-  risk tier, and lean, strongest to weakest.
+- **Header** — market state (open with live prices / pre-market / closed), the
+  data date, and a countdown to the next update.
+- **How much to trust this** — the walk-forward results: average next-month
+  return by ranked fifth, the top-minus-bottom spread **in each test year**
+  (including the losing one), the t-stat, and a plain verdict (modest / weak /
+  no edge). Then how each layer is treated: volatility forecast (reliable),
+  analyst layer (tested), live tilt (untested), absolute direction (not
+  predicted), and the survivorship caveat.
+- **Live track record** — the app's own daily rankings scored 21 trading days
+  later from real prices, with the same days re-scored *without* the live tilt
+  so you can see whether the tilt earns its place.
+- **Top ranked / Bottom ranked cards** — price and day change, sparkline, the
+  three prediction numbers, the final-rank percentile, the real-world facts
+  (analysts, target upside, EPS revisions, last earnings surprise, news tone),
+  an earnings-soon chip, and the factors lifting (▲) or lowering (▼) the rank.
+- **Stock detail** (tap any card or row) — the prediction in words, how the
+  rank is built layer by layer, every model factor with its share, analyst
+  consensus / target range / the latest broker actions, estimate revisions,
+  key facts (market cap, P/E, growth, margins, short interest, 52-week range)
+  and linked headlines with their tone.
+- **Full table** — all stocks, sortable by any column, with search and a
+  sector filter.
+- **Shariah-compliant only toggle** — filters the whole app and re-ranks within
+  the filtered set. Classification lives in `universe.js` and is **approximate
+  and informational — not a religious ruling**; verify with a screening service
+  such as Zoya or Musaffa.
 
-## How the decision engine works
+## How a rank is built
 
-The server pulls **~5 years of daily bars** for every stock (~120 names) plus
-the S&P 500 (SPY) and builds **14 continuous technical features** per day:
-1-week / 1-month / 3-month / 6-month momentum, RSI-14, RSI-2, MACD histogram,
-distance from the 20- and 50-day averages, Bollinger-band position, relative
-strength vs SPY, market regime (SPY vs its 200-day average), volatility, and
-volume-vs-average.
+**1. Price model (validated).** 25 technical features per stock per day, all
+computed on dividend-adjusted prices: 1-week to 12-month returns (including
+6-1 and 12-1 "skip-month" momentum), RSI-14/RSI-2, MACD, distance from the
+20/50/200-day averages, Bollinger position, distance from the 52-week high,
+1-month price dispersion, 1- and 3-month volatility, market beta,
+stock-specific volatility, largest recent up-day, volume surge and trend,
+sector-relative momentum, and market-adjusted momentum. Each is
+rank-normalised across that day's stocks. A **ridge regression** (closed form)
+predicts the cross-sectional rank of the stock's **sector-relative forward
+return per unit of risk**, so a volatile stock must out-earn a calm one
+proportionally to rank as high.
 
-**Ranking — pooled logistic regression on a sector-neutral cross-sectional
-target.** A single model is trained across *all* stocks (standardized features,
-L2) to predict whether a stock will **beat its own sector's peers** over the
-next ~month. Its output is a **relative-strength score**; stocks are ranked by
-it and the top / bottom fifth become the leans. There is no in-sample selection
-gate. A wider, sector-neutral universe was adopted because a bake-off showed it
-keeps the validated spread positive across two independent folds while
-spreading the top picks across ~8 sectors instead of clustering in high-vol
-tech.
+**2. Analyst layer (validated, conditional).** From the dated broker history:
+each firm's latest price target (past 180 days) vs price → median upside, and
+each firm's latest rating (past year) → consensus. Old targets are restated
+for later splits, and a day only ever sees events published before its open.
+The model percentile and this analyst percentile are blended 80/20 **only if
+the blend ranked at least as well in the same walk-forward test**.
 
-**Reliability — a real train/holdout split, every refresh.** The final ~12
-months are held out; the model trains only on earlier data. The app reports the
-true out-of-sample **quintile spread** (best-ranked minus worst-ranked fifth),
-ranking accuracy, the absolute-direction accuracy vs base rate (shown as ≈ a
-coin flip, on purpose), Brier score, and volatility R². Nothing shown is an
-in-sample number.
+**3. Live tilt (not back-testable, 15%).** EPS-estimate revisions over the
+last 30 days (breadth and size), the latest earnings surprise, and
+recency-weighted news tone from headlines that actually name the company.
+These are real and current, but there is no free history to test them
+against, so they get a small weight and the live track record scores the
+ranking with and without them.
 
-**Risk / expected range — the reliable output.** Expected ±move (one sigma) over
-the horizon comes from recent realized daily-return volatility scaled by
-√horizon; each stock gets a cross-sectional **Low / Medium / High** risk tier.
-Volatility is genuinely predictable (out-of-sample R² ≈ 0.37, corr ≈ 0.61 at the
-displayed 21-day horizon).
+**The prediction.** In the walk-forward test, every out-of-sample stock-day is
+bucketed by rank decile; the app records what each decile went on to do
+relative to the average stock, forces the curve monotone, and reads each
+live stock's expected edge and odds from it. Most of the edge sits at the
+extremes, which is why mid-ranked stocks show close to zero.
 
-**Explanations.** Each card's "top factors" are the standardized logistic
-**feature contributions** (weight × value) for that stock today — a faithful
-readout of what actually drove its score.
+**Risk and range.** Predicted volatility is the average of 1- and 3-month
+realised volatility (out-of-sample R² ≈ 0.38). Because returns are fat-tailed,
+the "typical move" and the 80% price range use multipliers measured in the
+test so they cover the stated share of outcomes, rather than assuming a
+normal distribution.
 
-## The fresh-info tilt (live analyst + news layer)
+## Data and refresh
 
-The price model only sees history, so `sources.js` adds a **live layer** from
-free, keyless Yahoo endpoints (quoteSummary via the cookie+crumb handshake, and
-the per-symbol news RSS feed):
+All data comes from free, keyless Yahoo Finance endpoints.
 
-- **Analyst consensus** — recommendation mean (1 = Strong Buy … 5 = Sell) and
-  the number of covering analysts (ignored below 3 analysts).
-- **Price-target upside** — mean analyst target vs the current price,
-  winsorized at ±50% so stale/extreme targets can't dominate.
-- **Rating revisions** — the change in the buy-share of ratings vs one month
-  ago (revisions carry cross-sectional signal in the literature).
-- **News sentiment** — headlines from the last 7 days scored with a small
-  finance-tuned lexicon (beats/upgrades/records vs misses/downgrades/probes),
-  dampened when few headlines carry signal.
-- **Earnings proximity** — shown as an event-risk chip ("Earnings 7d"), never
-  as a direction.
+| Data | Refresh | Used for |
+| --- | --- | --- |
+| 10 years of daily bars + splits | every ~12 h | training, validation |
+| Last 5 bars (live price when open) | every 5 min | re-scoring today's cross-section |
+| Dated analyst rating / target history | ~daily, cached on disk | validated analyst layer |
+| Consensus, estimates, earnings, key stats, news RSS | every 30 min | live tilt + displayed facts |
 
-The four signals become cross-sectional percentiles and combine into an
-**external score** (weights 30/25/25/20); the final ranking blends
-`75% model percentile + 25% external percentile`. **Honesty note:** this layer
-has no free historical feed, so it *cannot* be backtest-validated like the
-model — which is why it gets a modest weight, is labeled "live" in the
-reliability card, and is scored forward by the live track record (which
-snapshots the blended ranking). It refreshes every ~30 minutes and degrades
-gracefully: if the endpoints fail, the app ranks on the validated model alone.
+The model retrains whenever a new trading day has completed (a couple of
+seconds). While the market is open the last bar is the live price; its
+partial-day volume is ignored. If a refresh is slow or fails, the last good
+scan is served and flagged rather than an error.
 
 **Datacenter-IP fallback.** Some hosts (e.g. Render/AWS) get 429 from Yahoo's
-crumb endpoint itself, which blocks the full consensus data. On such hosts the
-layer falls back per-symbol to Yahoo's crumb-free *insights* endpoint, which
-carries a single research provider's rating + price target (typically Argus) —
-coarser (no analyst count, revisions, or earnings date), and the UI labels it
-by provider (e.g. "Argus Buy") instead of implying a consensus.
+crumb endpoint, which blocks consensus, estimates and the analyst history. On
+such hosts the engine ranks on the price model alone (still validated), and
+the live tilt falls back to Yahoo's crumb-free *insights* endpoint (one
+research provider's rating + target, labelled by provider, e.g. "Argus Buy")
+plus news tone.
+
+**Persistence.** The track record and analyst-history cache live in `data/`
+(git-ignored), or in `DATA_DIR` if set. On hosts with an ephemeral filesystem
+(Render's free plan) that directory is wiped on every restart, so the live
+track record will not accumulate there — attach a persistent disk and point
+`DATA_DIR` at it, or run the app somewhere with a real disk.
 
 ## Architecture
 
-- `server.js` — zero-dependency Node server: fetches Yahoo Finance data (no API
-  key), builds features, trains the pooled ranking model (past-only for honest
-  metrics, all-data for the live ranking) + volatility forecast, serves
-  `/api/screen` and the built React app from `dist/`. Results cached 5 min.
-- `universe.js` — the ~120-name universe with sector and approximate Shariah
-  tags.
-- `sources.js` — the live fresh-info layer: analyst consensus / targets /
-  revisions / earnings dates (Yahoo quoteSummary, cookie+crumb) and news-RSS
-  sentiment. Cached ~30 min, zero dependencies, never throws.
-- `track.js` — the forward-only live track record (persists to `data/`).
+- `server.js` — zero-dependency Node server: orchestrates refreshes, builds the
+  per-stock payload, serves `/api/screen`, `/api/health` and the built app.
+- `engine.js` — the model, pure functions with no I/O: indicators, feature
+  panel, point-in-time analyst features, ridge fit, walk-forward validation,
+  calibration, live scoring.
+- `yahoo.js` — shared Yahoo client: retries with host failover, the
+  cookie+crumb session, daily-bar history.
+- `sources.js` — real-world info: dated analyst history (back-testable) and the
+  live snapshot (consensus, estimates, earnings, key stats, news sentiment).
+- `track.js` — the forward-only live track record.
+- `store.js` — tiny JSON file store for `data/`.
+- `universe.js` — the universe with sector and approximate Shariah tags.
 - `src/` — React app (Vite + Material UI): `App.jsx`, `components/`
-  (ModelReliabilityCard, TrackRecordCard, SummaryCard, StockCard, Sparkline,
-  StockTable), `theme.js` (MUI light/dark themes — the header moon/sun button
-  toggles them, defaulting to the system preference and remembered per device),
-  `format.js`, `summary.js`.
-- `public/` — PWA manifest and icons (copied into `dist/` at build).
-- `data/` — git-ignored; holds the accruing track-record snapshots.
+  (ModelReliabilityCard, TrackRecordCard, SummaryCard, StockCard, StockDialog,
+  StockTable, Sparkline), `theme.js`, `format.js`, `summary.js`.
+- `test/` — unit and end-to-end tests (`npm test`).
+- `public/` — PWA manifest and icons.
 
 ## Customize
 
 - **Universe / sectors / Shariah tags:** edit `universe.js`.
-- **Refresh interval:** `CACHE_TTL_MS` in `server.js` (server cache) and
-  `AUTO_REFRESH_SECONDS` in `src/App.jsx` (client polling) — both 5 minutes.
-- **Port:** `PORT=8080 node server.js`.
-- **Horizon & tier size:** `HORIZON` (default 21 trading days) and
-  `TIER_QUANTILE` (default 0.2 → top/bottom fifth become leans) in `server.js`.
-- **Fresh-info tilt:** `BLEND_EXTERNAL` in `server.js` (default 0.25; set 0 to
-  rank on the validated model alone) and the component weights / news window in
-  `sources.js`.
+- **Horizon, walk-forward folds, ridge strength, analyst blend weight:**
+  constants at the top of `engine.js` (`HORIZON`, `FOLD_BARS`, `MAX_FOLDS`,
+  `RIDGE_LAMBDA`, `ANALYST_BLEND`).
+- **Live-tilt weight and lean size:** `LIVE_TILT` (default 0.15; set 0 to rank
+  on validated layers only) and `TIER_QUANTILE` in `server.js`.
+- **Refresh cadence:** `CACHE_TTL_MS` / `FULL_REFRESH_MS` in `server.js`,
+  `AUTO_REFRESH_SECONDS` in `src/App.jsx`, and the TTLs in `sources.js`.
+- **Port / data directory:** `PORT=8080 DATA_DIR=/var/data node server.js`.

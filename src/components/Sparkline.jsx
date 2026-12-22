@@ -1,7 +1,8 @@
 import { useTheme } from "@mui/material/styles";
 
-export default function Sparkline({ values, width = 132, height = 40 }) {
+export default function Sparkline({ values, width = 132, height = 40, fluid = false }) {
   const theme = useTheme();
+  if (!values || values.length < 2) return null;
   const min = Math.min(...values);
   const max = Math.max(...values);
   const range = max - min || 1;
@@ -15,12 +16,13 @@ export default function Sparkline({ values, width = 132, height = 40 }) {
     .join(" ");
   return (
     <svg
-      width={width}
+      width={fluid ? "100%" : width}
       height={height}
       viewBox={`0 0 ${width} ${height}`}
+      preserveAspectRatio="none"
       role="img"
-      aria-label="30-day price trend"
-      style={{ flex: `0 0 ${width}px` }}
+      aria-label={`${values.length}-day price trend`}
+      style={fluid ? { display: "block" } : { flex: `0 0 ${width}px` }}
     >
       <polyline
         points={points}
@@ -29,6 +31,7 @@ export default function Sparkline({ values, width = 132, height = 40 }) {
         strokeWidth="2"
         strokeLinecap="round"
         strokeLinejoin="round"
+        vectorEffect="non-scaling-stroke"
       />
     </svg>
   );
