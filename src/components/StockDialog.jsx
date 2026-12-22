@@ -10,7 +10,7 @@ import useMediaQuery from "@mui/material/useMediaQuery";
 import CloseIcon from "@mui/icons-material/Close";
 import { useTheme } from "@mui/material/styles";
 import Sparkline from "./Sparkline.jsx";
-import { Prediction, toneColor } from "./StockCard.jsx";
+import { Prediction, DipNote, toneColor } from "./StockCard.jsx";
 import {
   fmtPct, fmtPrice, fmtCap, verdictMeta, riskMeta, analystMeta, estimatesMeta, newsMeta, actionLabel, summarize,
 } from "../format.js";
@@ -119,6 +119,27 @@ export default function StockDialog({ stock, model, fresh, onClose }) {
           <Prediction stock={stock} />
           <Typography sx={{ fontSize: "0.74rem", color: "text.secondary", mt: 0.9 }}>{summarize(stock, model)}</Typography>
         </Section>
+
+        {stock.prediction?.dipTypicalPct != null && (
+          <Section title="After you buy: expect a dip">
+            <DipNote stock={stock} sx={{ fontSize: "0.8rem" }} />
+            <Typography sx={{ fontSize: "0.74rem", color: "text.secondary", mt: 0.7 }}>
+              A stock trading below your purchase price soon after you buy is common, so plan for it.
+              {model?.dip?.dippedPct != null && (
+                <>
+                  {" "}In the test, <b>{model.dip.dippedPct}%</b> of all stock-months traded at least{" "}
+                  {model.dip.thresholdPct}% below the entry price at some point — and <b>{model.dip.recoveredPct}%</b> of
+                  those still finished the month above it.
+                </>
+              )}{" "}
+              For {stock.symbol}, a fall to about{" "}
+              <b>${fmtPrice(stock.price * (1 + stock.prediction.dipTypicalPct / 100))}</b> would be ordinary; below{" "}
+              <b>${fmtPrice(stock.price * (1 + stock.prediction.dipBadPct / 100))}</b> is unusual. Buying in two or
+              three parts over a few weeks, and sizing by the risk tier, makes these dips easier to sit through. Stocks
+              that had already run up did <i>not</i> do worse afterwards in the test, so the app does not penalise them.
+            </Typography>
+          </Section>
+        )}
 
         <Section title="How the rank is built" note="Each layer is a percentile within the universe (100 = strongest).">
           <Layer label="Price model" note="validated walk-forward" value={stock.modelPct} />

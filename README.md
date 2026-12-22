@@ -157,6 +157,15 @@ relative to the average stock, forces the curve monotone, and reads each
 live stock's expected edge and odds from it. Most of the edge sits at the
 extremes, which is why mid-ranked stocks show close to zero.
 
+**Expect a dip after buying.** A stock trading below the purchase price soon
+after you buy is common: in the test about 54% of all stock-months traded 3%
+or more below the entry price at some point, and about 30% of those still
+finished the month above it (the app shows the current figures). Each stock shows its own typical dip and the 1-in-5 bad
+case, scaled to its volatility. Whether a stock had *already run up* (high
+RSI, far above its 20-day average, big 1-month gain) was tested as a warning
+signal and did **not** predict worse returns here, so no such penalty is
+applied.
+
 **Risk and range.** Predicted volatility is the average of 1- and 3-month
 realised volatility (out-of-sample R² ≈ 0.38). Because returns are fat-tailed,
 the "typical move" and the 80% price range use multipliers measured in the

@@ -127,6 +127,10 @@ test("fit recovers a planted cross-sectional signal out-of-sample", () => {
   assert.ok(v.rankSpread > 0, `positive OOS spread, got ${v.rankSpread}`);
   const j = model.features.findIndex((f) => f.key === "mom60");
   assert.ok(model.w[j] < 0, "learned the 3-month reversal");
+  // post-purchase dip calibration is present and ordered
+  assert.ok(v.dip.kTypical > 0 && v.dip.kBad > v.dip.kTypical);
+  assert.ok(v.dip.dippedPct > 0 && v.dip.dippedPct < 100);
+  assert.ok(v.dip.recoveredPct >= 0 && v.dip.recoveredPct <= 100);
   // live scoring returns one entry per stock, percentiles spanning 0..1
   const live = E.scoreLive(ctx, model, Date.parse(spy.dates.at(-1) + "T20:00:00Z"));
   assert.equal(live.length, stocks.length);

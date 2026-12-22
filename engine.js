@@ -46,6 +46,7 @@ const RIDGE_LAMBDA = 1e-3;
 const ANALYST_MIN_SHARE = 0.6; // share of stocks needing rating history to use it
 const ANALYST_BLEND = 0.2; // weight of the analyst percentile in the blended rank
 const ANALYST_MIX = { upside: 0.7, consensus: 0.3 }; // inside the analyst percentile
+const DIP_THRESHOLD = 0.03; // a "dip after buying" = 3% below the entry price
 const VOL_FLOOR = 0.004; // daily-vol floor when risk-scaling the training target
 const DAY_MS = 86400000;
 
@@ -779,6 +780,9 @@ function fit(ctx) {
   let upCount = 0, upN = 0;
   const volPairs = { n: 0, sx: 0, sy: 0, sxx: 0, syy: 0, sxy: 0, ratio: 0 };
   const absZ = []; // |fwd| / predicted horizon sigma, for range calibration
+  // "I bought and it fell": the worst dip below the entry price during the
+  // horizon, in units of predicted sigma, plus how often a dip still ended up
+  const dips = { z: [], n: 0, dipped: 0, dippedUp: 0 };
 
   for (let t = tStart; t < tLab; t++) {
     // purge: weights for a test year use only labels realised before it starts
@@ -830,10 +834,17 @@ function fit(ctx) {
         const pred = 0.5 * (e.m.vol20[e.i] + e.m.vol60[e.i]);
         if (!(pred > 0)) continue;
         const a = e.m.stock.adj;
-        let s = 0, s2 = 0;
+        let s = 0, s2 = 0, worst = 0;
         for (let j = e.i + 1; j <= e.i + HORIZON; j++) {
           const lr = Math.log(a[j] / a[j - 1]);
           s += lr; s2 += lr * lr;
+          const below = a[j] / a[e.i] - 1;
+          if (below < worst) worst = below;
+        }
+        dips.n++;
+        if (worst <= -DIP_THRESHOLD) {
+          dips.dipped++;
+          if (e.fwd > 0) dips.dippedUp++;
         }
         const fut = Math.sqrt(Math.max(0, s2 / HORIZON - (s / HORIZON) ** 2));
         if (!(fut > 0)) continue;
@@ -841,7 +852,10 @@ function fit(ctx) {
         volPairs.n++; volPairs.sx += lx; volPairs.sy += ly;
         volPairs.sxx += lx * lx; volPairs.syy += ly * ly; volPairs.sxy += lx * ly;
         volPairs.ratio += fut / pred;
-        if (t % 3 === 0) absZ.push(Math.abs(e.fwd) / (pred * Math.sqrt(HORIZON)));
+        if (t % 3 === 0) {
+          absZ.push(Math.abs(e.fwd) / (pred * Math.sqrt(HORIZON)));
+          dips.z.push(-worst / (pred * Math.sqrt(HORIZON)));
+        }
       }
     }
 
@@ -874,6 +888,7 @@ function fit(ctx) {
       compare: { model: brief(vModel), blend: brief(vBlend), blendWeight: ANALYST_BLEND, adopted: adopt },
       baseRateUp: upN ? +((upCount / upN) * 100).toFixed(1) : null,
       vol: summariseVol(volPairs, absZ),
+      dip: summariseDips(dips),
     },
   };
 }
@@ -967,6 +982,24 @@ function summariseVol(v, absZ) {
     k68: roundTo(quantile(az, 0.68), 3) ?? 1,
     k80: roundTo(quantile(az, 0.8), 3) ?? 1.2816,
     rawCover1Sigma: az.length ? pctOf(az.filter((x) => x <= 1).length / az.length, 1) : null,
+  };
+}
+
+/**
+ * How far a stock typically fell below its entry price at some point in the
+ * following month — the experience of "I bought and it started falling".
+ * Scales with predicted volatility, so it is stored as multiples of sigma.
+ */
+function summariseDips(d) {
+  const z = d.z.slice().sort((a, b) => a - b);
+  return {
+    thresholdPct: DIP_THRESHOLD * 100,
+    kTypical: roundTo(quantile(z, 0.5), 3), // the median worst dip
+    kBad: roundTo(quantile(z, 0.8), 3), // one month in five is worse than this
+    // share of stock-months that dipped at least thresholdPct below entry …
+    dippedPct: d.n ? pctOf(d.dipped / d.n, 0) : null,
+    // … and of those, the share that still finished the month above entry
+    recoveredPct: d.dipped ? pctOf(d.dippedUp / d.dipped, 0) : null,
   };
 }
 

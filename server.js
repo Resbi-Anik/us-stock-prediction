@@ -331,6 +331,7 @@ async function runScreen() {
 
   const cal = validation.calibration;
   const vol = validation.vol;
+  const dip = validation.dip || {};
   const sqrtH = Math.sqrt(HORIZON);
   const sigmaOf = (e) => 0.5 * (e.member.vol20[e.bar] + e.member.vol60[e.bar]) * sqrtH;
   const sigmas = live.map(sigmaOf).sort((a, b) => a - b);
@@ -383,6 +384,10 @@ async function runScreen() {
         // price band that held ~80% of the time in the walk-forward test
         low80: +(price * Math.exp(-vol.k80 * sigma)).toFixed(2),
         high80: +(price * Math.exp(vol.k80 * sigma)).toFixed(2),
+        // how far below the purchase price it typically trades at some point
+        // in the month (median), and the 1-in-5 bad case
+        dipTypicalPct: dip.kTypical != null ? -+(dip.kTypical * sigma * 100).toFixed(1) : null,
+        dipBadPct: dip.kBad != null ? -+(dip.kBad * sigma * 100).toFixed(1) : null,
       },
       expectedRangePct: +(vol.k68 * sigma * 100).toFixed(1), // typical (68%) 1-month move
       riskTier: sigma <= riskBands.low ? "Low" : sigma >= riskBands.high ? "High" : "Medium",

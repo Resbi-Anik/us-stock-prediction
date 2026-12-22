@@ -112,6 +112,32 @@ export function Prediction({ stock }) {
   );
 }
 
+/** Sets the expectation that a dip after buying is normal, sized for this stock. */
+export function DipNote({ stock, sx }) {
+  const p = stock.prediction;
+  if (!p || p.dipTypicalPct == null) return null;
+  return (
+    <Typography
+      sx={{ fontSize: "0.7rem", color: "text.secondary", ...sx }}
+      title="How far below the purchase price the stock traded at some point in the following month, in the walk-forward test"
+    >
+      Normal dip after buying{" "}
+      <Box component="b" sx={{ color: "text.primary", fontVariantNumeric: "tabular-nums" }}>
+        {p.dipTypicalPct.toFixed(1)}%
+      </Box>
+      {p.dipBadPct != null && (
+        <>
+          {" "}· 1 month in 5:{" "}
+          <Box component="b" sx={{ color: "text.primary", fontVariantNumeric: "tabular-nums" }}>
+            {p.dipBadPct.toFixed(1)}%
+          </Box>{" "}
+          or worse
+        </>
+      )}
+    </Typography>
+  );
+}
+
 export function FactorChips({ factors, max = 3 }) {
   const theme = useTheme();
   if (!factors?.length) return null;
@@ -252,6 +278,7 @@ export default function StockCard({ stock, onSelect }) {
         <Divider sx={{ my: 1.1 }} />
 
         <Prediction stock={stock} />
+        <DipNote stock={stock} sx={{ mt: 0.8, textAlign: "center" }} />
 
         <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", mt: 1.1 }}>
           <Typography sx={{ fontSize: "0.74rem", color: "text.secondary" }}>
