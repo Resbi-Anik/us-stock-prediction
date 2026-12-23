@@ -1,4 +1,4 @@
-# 📈 Weekly Picks — US Stocks
+# 📈 Stock Radar
 
 A React + Material UI web app (responsive, installable as a home-screen PWA)
 that ranks **~126 liquid US large-caps across all 11 GICS sectors** for the

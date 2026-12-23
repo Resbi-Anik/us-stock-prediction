@@ -1,6 +1,6 @@
 {
-  "name": "Weekly Picks — US Stocks",
-  "short_name": "Weekly Picks",
+  "name": "Stock Radar",
+  "short_name": "Stock Radar",
   "description": "Large US stocks ranked for the next month, with how such rankings did in a 7-year test",
   "start_url": "/",
   "display": "standalone",

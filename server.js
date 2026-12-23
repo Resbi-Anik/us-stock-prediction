@@ -1,5 +1,5 @@
 /**
- * US Stock Weekly Picks — zero-dependency Node server.
+ * Stock Radar — zero-dependency Node server.
  *
  * Serves the React app from ./dist and exposes:
  *   GET /api/screen  -> the ranked universe with, per stock, a validated
@@ -848,7 +848,7 @@ async function handle(req, res) {
 
 if (require.main === module) {
   server.listen(PORT, () => {
-    console.log(`US Stock Weekly Picks running at http://localhost:${PORT}`);
+    console.log(`Stock Radar running at http://localhost:${PORT}`);
     // warm the cache so the first visitor doesn't wait for the full download
     refresh().catch((e) => console.error("initial scan failed:", e.message));
   });

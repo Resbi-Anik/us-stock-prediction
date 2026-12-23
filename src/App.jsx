@@ -511,7 +511,7 @@ export default function App() {
             <Box sx={{ minWidth: 0 }}>
               <Typography variant="h1" sx={{ display: "flex", alignItems: "center", gap: 0.7, whiteSpace: "nowrap" }}>
                 <ShowChartIcon color="primary" sx={{ fontSize: 20 }} />
-                Weekly Picks
+                Stock Radar
               </Typography>
               <Typography sx={{ fontSize: "0.75rem", color: "text.secondary", lineHeight: 1.35 }}>
                 {live && <Box component="span" sx={{ display: "inline-block", width: 7, height: 7, borderRadius: "50%", bgcolor: "success.main", mr: 0.6 }} />}

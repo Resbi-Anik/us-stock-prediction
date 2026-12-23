@@ -668,7 +668,7 @@ function httpGet(url) {
       url,
       {
         headers: {
-          "User-Agent": `us-stock-weekly-picks ${contact()}`,
+          "User-Agent": `stock-radar ${contact()}`,
           "Accept-Encoding": "gzip",
         },
         timeout: 30000,
