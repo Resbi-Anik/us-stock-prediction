@@ -3,8 +3,7 @@ import Box from "@mui/material/Box";
 import Chip from "@mui/material/Chip";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
-import { RunUpMark } from "./BasketCard.jsx";
-import { runUp } from "../format.js";
+import { MoveMarks } from "./BasketCard.jsx";
 import { searchStocks } from "../summary.js";
 
 const MAX = 8;
@@ -50,7 +49,7 @@ export default function StockSearch({ stocks, all, failed = [], onSelect }) {
       </Box>
       <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.6, mt: hits.length ? 0.8 : 0 }}>
         {hits.map((s) => (
-          <Chip key={s.symbol} size="small" variant="outlined" onClick={() => onSelect(s.symbol)} label={<>{s.symbol} · #{s.rank} · {s.name}{runUp(s) && <RunUpMark up={runUp(s)} />}</>} />
+          <Chip key={s.symbol} size="small" variant="outlined" onClick={() => onSelect(s.symbol)} label={<>{s.symbol}<MoveMarks stock={s} /> · #{s.rank} · {s.name}</>} />
         ))}
       </Box>
     </Box>

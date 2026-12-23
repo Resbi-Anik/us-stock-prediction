@@ -178,14 +178,74 @@ const isoDay = (tsSec) => new Date(tsSec * 1000).toISOString().slice(0, 10);
  *  quote   — live price + regular-session window, for market-state / partial-bar
  *            detection
  */
-async function fetchHistory(symbol, range = "10y") {
-  const url =
-    `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}` +
-    `?range=${range}&interval=1d&events=splits`;
-  const json = await getJson(url);
-  const result = json?.chart?.result?.[0];
-  if (!result || !result.timestamp) throw new Error(`no data for ${symbol}`);
-  return readHistory(symbol, result);
+async function fetchHistory(symbol, range = "10y", get = getJson) {
+  const load = async (r) => {
+    const json = await get(
+      `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}` +
+        `?range=${r}&interval=1d&events=splits`
+    );
+    const result = json?.chart?.result?.[0];
+    if (!result || !result.timestamp) throw new Error(`no data for ${symbol}`);
+    return result;
+  };
+  const h = readHistory(symbol, await load(range));
+  // still a day without a price just before the latest one: the one-day answer knows the close before
+  if (h.hole && range !== "5d") {
+    const m = (await load("1d").catch(() => null))?.meta;
+    if (m?.regularMarketTime && isoDay(m.regularMarketTime) === h.dates.at(-1)) fillYesterday(h, m.chartPreviousClose);
+  }
+  return h;
+}
+
+/** Regular New York Stock Exchange holidays ("YYYY-MM-DD" of a weekday). */
+function isHoliday(iso) {
+  const t = new Date(iso + "T12:00:00Z");
+  const [y, m, d, wd] = [t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate(), t.getUTCDay()];
+  const nth = Math.ceil(d / 7); // the how-manieth of its weekday in the month
+  // a fixed date on a Sunday is kept on Monday, on a Saturday on the Friday before
+  const fixed = (mm, dd) => m === mm && (d === dd || (d === dd + 1 && wd === 1) || (d === dd - 1 && wd === 5));
+  if (m === 1 && (d === 1 || (d === 2 && wd === 1))) return true; // no Friday before for New Year
+  if (wd === 1 && ((m === 1 && nth === 3) || (m === 2 && nth === 3) || (m === 5 && d > 24) || (m === 9 && nth === 1))) return true;
+  if ((y >= 2022 && fixed(6, 19)) || fixed(7, 4) || fixed(12, 25)) return true;
+  if (m === 11 && wd === 4 && nth === 4) return true;
+  if (wd !== 5 || (m !== 3 && m !== 4)) return false;
+  // Good Friday: two days before Easter
+  const a = y % 19, b = Math.floor(y / 100), c = y % 100;
+  const h = (19 * a + b - Math.floor(b / 4) - Math.floor((b - Math.floor((b + 8) / 25) + 1) / 3) + 15) % 30;
+  const l = (32 + 2 * (b % 4) + 2 * Math.floor(c / 4) - h - (c % 4)) % 7;
+  const k = h + l - 7 * Math.floor((a + 11 * h + 22 * l) / 451) + 114;
+  return t.getTime() + 2 * 864e5 === Date.UTC(y, Math.floor(k / 31) - 1, (k % 31) + 1, 12);
+}
+
+/** The first trading day between two days, or null. */
+function tradingDayBetween(a, b) {
+  for (let t = Date.parse(a) + 864e5; t < Date.parse(b); t += 864e5) {
+    const iso = new Date(t).toISOString().slice(0, 10);
+    if (new Date(t).getUTCDay() % 6 && !isHoliday(iso)) return iso;
+  }
+  return null;
+}
+
+/**
+ * Settles the gap before the latest day, given the close before it. A day is
+ * only added when Yahoo has a row for it: the close it gives is lowered by a
+ * dividend, so a difference alone does not prove that a day is missing.
+ */
+function fillYesterday(h, prev) {
+  if (!h.hole || !(prev > 0)) return;
+  const named = h.empty.filter((e) => e.date > h.dates.at(-2));
+  if (!named.length) {
+    // the same close as the one already there: the exchange was shut that day
+    if (Math.abs(prev / h.closes.at(-2) - 1) <= Math.max(0.0005, 0.006 / prev)) h.hole = null;
+    return;
+  }
+  if (named.length > 1) return; // which day it belongs to is unknown: leave the gap
+  const at = h.dates.length - 1;
+  h.dates.splice(at, 0, named[0].date);
+  for (const k of ["closes", "adj", "lows"]) h[k].splice(at, 0, prev);
+  h.volumes.splice(at, 0, named[0].volume || h.volumes[at - 1]);
+  h.empty = h.empty.filter((e) => e !== named[0]);
+  h.hole = null;
 }
 
 /** One chart answer as daily bars. */
@@ -195,6 +255,7 @@ function readHistory(symbol, result) {
   const q = result.indicators.quote[0];
   const adjArr = result.indicators.adjclose?.[0]?.adjclose;
   const dates = [];
+  const empty = []; // days that have a row but no close
   const closes = [];
   const adj = [];
   const lows = [];
@@ -204,7 +265,10 @@ function readHistory(symbol, result) {
     // for hours after the close Yahoo leaves that day's bar without a close;
     // the quote already has it
     const c = q.close[i] ?? (d === quoteDay ? m.regularMarketPrice : null);
-    if (c == null || !(c > 0)) continue;
+    if (c == null || !(c > 0)) {
+      empty.push({ date: d, volume: q.volume[i] });
+      continue;
+    }
     if (dates.length && dates[dates.length - 1] === d) {
       // duplicate bar for the same session (Yahoo sometimes appends the live
       // quote as an extra row) -> keep the later one
@@ -218,12 +282,21 @@ function readHistory(symbol, result) {
     lows.push(lo > 0 && lo <= c ? lo : c);
     volumes.push(q.volume[i] || 0);
   }
+  // ...or leaves the day out altogether
+  if (dates.length && quoteDay > dates.at(-1)) {
+    const c = m.regularMarketPrice;
+    dates.push(quoteDay);
+    closes.push(c);
+    adj.push(c);
+    lows.push(m.regularMarketDayLow > 0 && m.regularMarketDayLow <= c ? m.regularMarketDayLow : c);
+    volumes.push(m.regularMarketVolume || 0);
+  }
   if (!dates.length) throw new Error(`empty history for ${symbol}`);
   const reg = m.currentTradingPeriod?.regular || null;
   const splits = Object.values(result.events?.splits || {})
     .filter((e) => e.numerator > 0 && e.denominator > 0)
     .map((e) => ({ date: isoDay(e.date), ratio: e.numerator / e.denominator }));
-  return {
+  const h = {
     symbol,
     name: m.longName || m.shortName || symbol,
     dates,
@@ -232,6 +305,8 @@ function readHistory(symbol, result) {
     lows,
     volumes,
     splits,
+    empty: empty.filter((e) => e.date < dates.at(-1) && e.date > (dates.at(-22) || "") && !dates.includes(e.date)),
+    hole: dates.length > 1 ? tradingDayBetween(dates.at(-2), dates.at(-1)) : null,
     quote: {
       price: m.regularMarketPrice ?? closes[closes.length - 1],
       time: m.regularMarketTime ?? null, // epoch seconds of the last trade
@@ -242,6 +317,11 @@ function readHistory(symbol, result) {
       fiftyTwoWeekLow: m.fiftyTwoWeekLow ?? null,
     },
   };
+  // the quote's own change for the day tells the close before it
+  if (quoteDay === dates.at(-1) && m.regularMarketChangePercent != null && m.regularMarketChangePercent > -100) {
+    fillYesterday(h, +(m.regularMarketPrice / (1 + m.regularMarketChangePercent / 100)).toFixed(4));
+  }
+  return h;
 }
 
 module.exports = {
@@ -254,5 +334,6 @@ module.exports = {
   quoteSummary,
   fetchHistory,
   readHistory,
+  isHoliday,
   isoDay,
 };

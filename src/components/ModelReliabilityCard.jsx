@@ -193,13 +193,14 @@ export default function ModelReliabilityCard({ model, fresh, study, filings, tra
             label="Absolute up/down call"
             value="not predicted"
             color="text.secondary"
-            help={`${model.baseRateUp ?? "Most"}% of these stocks rose in an average month regardless of rank. The app predicts which stocks do better than others, not whether the market rises.`}
+            help={`${model.baseRateUp ?? "Most"}% of these stocks rose in an average month regardless of rank. The app predicts which stocks do better than others, not whether the market rises. A low rank does not mean a fall: ${model.qMeans ? `even the bottom fifth averaged ${signed(model.qMeans[0])}% a month` : "it means less than the others"}.`}
           />
         </Box>
 
         <Typography sx={{ fontSize: "0.64rem", color: "text.secondary", mt: 1.3 }}>
           Caveat: the universe is today's large companies, so past losers that shrank or vanished are missing. That flatters
-          any backtest, so treat these figures as an upper bound{track?.temporary ? "" : " and watch the live track record"}.
+          any backtest, so treat these figures as an upper bound. The method was also chosen by looking at these same years, and it was weaker
+          on a wider list of about 450 stocks, so expect less{track?.temporary ? "" : " and watch the live track record"}.
         </Typography>
       </CardContent>
     </Card>

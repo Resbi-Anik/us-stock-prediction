@@ -43,6 +43,19 @@ export function verdictMeta(verdict) {
 }
 
 const RUN_UP_PCT = 10;
+/** A stock that has just fallen a lot, in a day or a week: { text, short }, or null. */
+export function fell(s) {
+  if (s.chg1d <= -RUN_UP_PCT) {
+    const n = Math.round(-s.chg1d);
+    return { text: `${n}% in one day`, short: `▼${n}% day` };
+  }
+  if (s.chg5d <= -RUN_UP_PCT) {
+    const n = Math.round(-s.chg5d);
+    return { text: `${n}% in the past week`, short: `▼${n}% wk` };
+  }
+  return null;
+}
+
 /** A stock that has already risen a lot: { text, short, week: only within the week }, or null. */
 export function runUp(s) {
   if (s.chg20d >= RUN_UP_PCT) {
@@ -71,9 +84,9 @@ export const tiltInputs = (keys) => (keys || []).map((k) => TILT_INPUTS[k]).filt
 export function riskMeta(tier) {
   switch (tier) {
     case "Low":
-      return { label: "Low risk", color: "success" };
+      return { label: "Lower risk", color: "success" };
     case "High":
-      return { label: "High risk", color: "error" };
+      return { label: "Higher risk", color: "error" };
     default:
       return { label: "Medium risk", color: "warning" };
   }
@@ -143,6 +156,10 @@ export function targetUpside(s) {
   return s.analyst?.targetUpsidePct ?? (pit != null && pit < 80 && pit > -50 ? pit : null);
 }
 
+/** "2026-12-22" -> "22 Dec". */
+export const dayLabel = (iso) =>
+  new Date(iso + "T12:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+
 export function marketStateLabel(state, liveBar) {
   if (state === "open") return liveBar ? "Market open — live prices" : "Market open";
   if (state === "pre") return "Pre-market — last close";
@@ -188,5 +205,5 @@ export function summarize(s, model) {
           p.pBeat < 50 ? " (A few big winners pull the average up, so fewer than half of all stocks beat it.)" : ""
         }`
       : "";
-  return `${where}${evidence} A typical month moves it about ±${s.expectedRangePct}% (${s.riskTier.toLowerCase()} risk).`;
+  return `${where}${evidence} In about 2 months out of 3 it moves less than ±${s.expectedRangePct}%. Risk is relative to the other stocks here: even a lower-risk one can lose a lot.`;
 }

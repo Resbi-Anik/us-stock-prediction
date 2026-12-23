@@ -42,13 +42,27 @@ test("mergeRecent appends new bars, updates the live bar, flags restatements", (
 test("sessionInfo: the last bar is live only during its own session", () => {
   const start = Date.parse("2026-01-07T14:30:00Z") / 1000;
   const end = start + 6.5 * 3600;
-  const spy = (last) => ({ dates: ["2026-01-05", "2026-01-06", last], quote: { sessionStart: start, sessionEnd: end, time: start } });
+  const spy = (last) => ({ dates: ["2026-01-05", "2026-01-06", last], quote: { sessionStart: start, sessionEnd: end, time: start + 3600 } });
   const open = sessionInfo(spy("2026-01-07"), start + 3600);
   assert.deepEqual([open.state, open.liveBar, open.completedThrough], ["open", true, "2026-01-06"]);
   const pre = sessionInfo({ dates: ["2026-01-05", "2026-01-06"], quote: { sessionStart: start, sessionEnd: end } }, start - 1800);
   assert.deepEqual([pre.state, pre.liveBar, pre.completedThrough], ["pre", false, "2026-01-06"]);
   const closed = sessionInfo(spy("2026-01-07"), end + 60);
   assert.deepEqual([closed.state, closed.liveBar, closed.completedThrough], ["closed", false, "2026-01-07"]);
+  // no trade for a while although the session should still run: an early close
+  const early = sessionInfo(spy("2026-01-07"), start + 3 * 3600);
+  assert.deepEqual([early.state, early.liveBar, early.completedThrough], ["closed", false, "2026-01-07"]);
+});
+
+test("a mid-session price is not kept as the close of a day the new answer lacks", () => {
+  const start = Date.parse("2026-01-06T14:30:00Z") / 1000;
+  const old = {
+    dates: ["2026-01-05", "2026-01-06"], closes: [100, 103], adj: [100, 103], lows: [99, 102], volumes: [5, 2],
+    quote: { sessionStart: start, sessionEnd: start + 23400, time: start + 3600 },
+  };
+  const next = { dates: ["2026-01-05", "2026-01-07"], closes: [100, 104], adj: [100, 104], lows: [99, 101], volumes: [5, 3], quote: {} };
+  mergeRecent(old, next);
+  assert.deepEqual([old.dates, old.closes], [["2026-01-05", "2026-01-07"], [100, 104]]);
 });
 
 test("pctileBySym is tie-aware", () => {

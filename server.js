@@ -128,6 +128,12 @@ async function fullRefresh() {
 function mergeRecent(s, r) {
   let state = "ok";
   if (r.dates.length && r.dates[0] > s.dates[s.dates.length - 1]) return "gap";
+  // a price from the middle of a day the new answer does not have is not that day's close
+  const end = s.dates[s.dates.length - 1];
+  const cutShort = s.quote?.time < s.quote?.sessionEnd && Y.isoDay(s.quote.sessionStart) === end;
+  if (cutShort && r.dates.at(-1) > end && !r.dates.includes(end)) {
+    for (const k of ["dates", "closes", "adj", "lows", "volumes"]) s[k]?.pop();
+  }
   for (let j = 0; j < r.dates.length; j++) {
     const d = r.dates[j];
     const n = s.dates.length;
@@ -215,6 +221,8 @@ function sessionInfo(spy, nowSec = Date.now() / 1000) {
   let open = q.sessionStart != null && nowSec >= q.sessionStart && nowSec < q.sessionEnd;
   // half an hour in and still no bar for the day: a holiday, not a session
   if (open && last !== Y.isoDay(q.sessionStart) && nowSec - q.sessionStart > 1800) open = false;
+  // the index trades every second: no trade for half an hour means an early close
+  if (open && q.time && nowSec - Math.max(q.time, q.sessionStart) > 1800) open = false;
   // the last bar is still trading only if it belongs to the session that is open now
   const liveBar = open && last === Y.isoDay(q.sessionStart);
   const pre = q.sessionStart != null && nowSec < q.sessionStart && q.sessionStart - nowSec < 6 * 3600;
@@ -462,7 +470,9 @@ async function runScreen() {
     await lightRefresh();
   }
   const spy = data.series.SPY;
-  const sess = sessionInfo(spy);
+  // the newest trade of any stock: one late quote is not an early close
+  const newest = Math.max(...Object.values(data.series).map((s) => s.quote?.time || 0));
+  const sess = sessionInfo({ ...spy, quote: { ...spy.quote, time: newest || null } });
 
   // 2) model: retrain when a new trading day has completed
   if (!trained || trained.key !== sess.completedThrough) await train(sess.completedThrough);
@@ -490,7 +500,10 @@ async function runScreen() {
   const sigmaOf = (e) => 0.5 * (e.member.vol20[e.bar] + e.member.vol60[e.bar]) * sqrtH;
   const tierOf = E.riskTierer(live.map(sigmaOf));
 
-  const spyDay = new Map(spy.dates.map((d, q) => [d, q]));
+  // a day even the index has no price for still counts, so no change is shown across it
+  const unpriced = (spy.empty?.length ? spy.empty.map((e) => e.date) : spy.hole ? [spy.hole] : []).filter((d) => !spy.dates.includes(d));
+  const calendar = unpriced.length ? [...spy.dates, ...unpriced].sort() : spy.dates;
+  const spyDay = new Map(calendar.map((d, q) => [d, q]));
   const spans = (s, i, days) => i >= days && spyDay.get(s.dates[i]) - spyDay.get(s.dates[i - days]) === days;
 
   live.sort((a, b) => b.final - a.final);
@@ -525,7 +538,7 @@ async function runScreen() {
       // blank while a day is missing: it would cover more days than it says
       chg1d: spans(s, i, 1) ? fin((c[i] / c[i - 1] - 1) * 100) : null,
       chg5d: spans(s, i, 5) ? fin((c[i] / c[i - 5] - 1) * 100) : null, // plain prices, like the chart beside it
-      chg20d: i >= 20 ? fin((c[i] / c[i - 20] - 1) * 100) : null,
+      chg20d: spans(s, i, 20) ? fin((c[i] / c[i - 20] - 1) * 100) : null,
       rsi: fin(m.rsi14[i], 1),
       fiftyTwoWeekHigh: s.quote?.fiftyTwoWeekHigh ?? null,
       fiftyTwoWeekLow: s.quote?.fiftyTwoWeekLow ?? null,
@@ -643,7 +656,7 @@ async function runScreen() {
       })(),
       regime: spyAbove200 ? "risk-on" : "risk-off",
       spyAbove200,
-      spyChg20d: fin((spy.closes.at(-1) / spy.closes.at(-21) - 1) * 100, 1),
+      spyChg20d: spans(spy, spy.dates.length - 1, 20) ? fin((spy.closes.at(-1) / spy.closes.at(-21) - 1) * 100, 1) : null,
     },
     news: buildNewsPulse(analyzed, freshInfo),
     filings: {

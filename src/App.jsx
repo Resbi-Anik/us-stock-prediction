@@ -27,7 +27,7 @@ import StockTable from "./components/StockTable.jsx";
 import StockDialog from "./components/StockDialog.jsx";
 import BasketCard from "./components/BasketCard.jsx";
 import NewsCard from "./components/NewsCard.jsx";
-import { marketStateLabel } from "./format.js";
+import { dayLabel, marketStateLabel } from "./format.js";
 import StockSearch from "./components/StockSearch.jsx";
 import { rankAndTier, buildSummary, matchesQuery } from "./summary.js";
 import { getTheme, BRAND_GRADIENT } from "./theme.js";
@@ -653,6 +653,7 @@ export default function App() {
           fresh={data.freshInfo}
           stalePrice={data.stalePrices?.includes(selectedStock.symbol)}
           leftOut={!data.stocks.some((s) => s.symbol === selectedStock.symbol)}
+          priceDay={data.liveBar ? "price during trading" : `close of ${dayLabel(data.asOf)}`}
           onClose={closeDetail}
         />
       )}

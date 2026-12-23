@@ -10,7 +10,7 @@ import LinearProgress from "@mui/material/LinearProgress";
 import { useTheme } from "@mui/material/styles";
 import Sparkline from "./Sparkline.jsx";
 import {
-  fmtPct, fmtGrowth, fmtPrice, fmtPriceShort, verdictMeta, riskMeta, analystMeta, newsMeta, estimatesMeta, targetUpside, eventLabel, mainEvent, runUp,
+  fmtPct, fmtGrowth, fmtPrice, fmtPriceShort, verdictMeta, riskMeta, analystMeta, newsMeta, estimatesMeta, targetUpside, eventLabel, mainEvent, runUp, fell,
 } from "../format.js";
 import { deltaColor } from "../theme.js";
 
@@ -124,7 +124,7 @@ export function Prediction({ stock }) {
       <PredTile
         value={p.pBeat != null ? p.pBeat.toFixed(0) + "%" : "–"}
         label="odds to beat avg stock"
-        title="Share of stocks at this rank that beat the average stock over the next month. The typical stock sits a bit under 50% because a few big winners pull the average up."
+        title="Share of stocks at this rank that beat the average stock over the next month. The typical stock sits a bit under 50% because a few big winners pull the average up. This is not the chance of making money."
       />
       <Divider orientation="vertical" flexItem />
       <PredTile
@@ -200,6 +200,7 @@ export default function StockCard({ stock, onSelect }) {
       : theme.palette.text.secondary;
 
   const up = runUp(stock);
+  const down = fell(stock);
   const offHigh = stock.fiftyTwoWeekHigh > 0 ? Math.min(0, (stock.price / stock.fiftyTwoWeekHigh - 1) * 100) : null;
   const open = () => onSelect?.(stock.symbol);
 
@@ -275,6 +276,16 @@ export default function StockCard({ stock, onSelect }) {
         <Stack direction="row" spacing={0.6} useFlexGap sx={{ mt: 1, flexWrap: "wrap" }}>
           <Chip size="small" label={v.label} color={v.color} variant={stock.verdict === "HOLD" ? "outlined" : "filled"} sx={{ fontSize: "0.66rem", height: 22 }} />
           <Chip size="small" label={risk.label} color={risk.color} variant="outlined" sx={{ fontSize: "0.66rem", height: 22 }} />
+          {down && (
+            <Chip
+              size="small"
+              label={`Fell ${down.text}`}
+              color="error"
+              variant="outlined"
+              sx={{ fontSize: "0.66rem", height: "auto", minHeight: 22, "& .MuiChip-label": { whiteSpace: "normal", py: 0.25 } }}
+              title="Find out why before relying on the rank: a fall can lift the rank by itself"
+            />
+          )}
           {up && (
             <Chip
               size="small"

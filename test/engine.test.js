@@ -135,6 +135,8 @@ test("fit recovers a planted cross-sectional signal out-of-sample", () => {
   assert.equal(v.basket.n, E.BASKET_N);
   assert.ok(v.basket.months >= 12);
   assert.ok(v.basket.excessPct > 0, `basket should beat the average stock, got ${v.basket.excessPct}`);
+  assert.ok(v.basket.worstDrawdownPct <= v.basket.maxDrawdownPct);
+  assert.ok(v.basket.pickLost10Pct <= v.basket.pickLostPct && v.basket.pickLostPct <= 100);
   assert.ok(v.basket.maxDrawdownPct <= 0 && v.basket.worstMonthPct <= v.basket.avgPct);
   assert.ok(v.basket.turnoverPct >= 0 && v.basket.turnoverPct <= 100);
   // market-risk gauge: three states that partition the history

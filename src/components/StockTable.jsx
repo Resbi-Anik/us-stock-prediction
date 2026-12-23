@@ -12,9 +12,9 @@ import Chip from "@mui/material/Chip";
 import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
 import { useTheme } from "@mui/material/styles";
-import { fmtPct, fmtPrice, verdictMeta, riskMeta, analystMeta, newsMeta, estimatesMeta, targetUpside, runUp } from "../format.js";
+import { fmtPct, fmtPrice, verdictMeta, riskMeta, analystMeta, newsMeta, estimatesMeta, targetUpside, runUp, fell } from "../format.js";
 import { deltaColor } from "../theme.js";
-import { RunUpMark } from "./BasketCard.jsx";
+import { MoveMarks } from "./BasketCard.jsx";
 
 const num = { fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" };
 const wide = { display: { xs: "none", md: "table-cell" } }; // columns dropped on narrow screens
@@ -172,9 +172,9 @@ export default function StockTable({ stocks, showShariah = true, onSelect }) {
                     >
                       {s.symbol}
                     </ButtonBase>
-                    {runUp(s) && (
+                    {(runUp(s) || fell(s)) && (
                       <Box sx={{ fontSize: "0.62rem", ml: -0.6, whiteSpace: "nowrap" }}>
-                        <RunUpMark up={runUp(s)} />
+                        <MoveMarks stock={s} />
                       </Box>
                     )}
                   </TableCell>

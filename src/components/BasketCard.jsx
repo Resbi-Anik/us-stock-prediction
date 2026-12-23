@@ -6,7 +6,7 @@ import Paper from "@mui/material/Paper";
 import Chip from "@mui/material/Chip";
 import WorkspacesIcon from "@mui/icons-material/Workspaces";
 import { useTheme } from "@mui/material/styles";
-import { runUp } from "../format.js";
+import { fell, runUp } from "../format.js";
 import { deltaColor } from "../theme.js";
 
 function Tile({ value, label, color }) {
@@ -20,12 +20,25 @@ function Tile({ value, label, color }) {
   );
 }
 
-/** Marks a stock that would be bought after a big rise. */
-export const RunUpMark = ({ up }) => (
-  <Box component="span" sx={{ color: "warning.main", ml: 0.6 }} aria-label={`already up ${up.text}`} role="img">
-    {up.short}
-  </Box>
-);
+/** Marks a stock that has just fallen, or would be bought after a big rise. */
+export function MoveMarks({ stock }) {
+  const down = fell(stock);
+  const up = runUp(stock);
+  return (
+    <>
+      {down && (
+        <Box component="span" sx={{ color: "error.main", ml: 0.6 }} aria-label={`fell ${down.text}`} role="img">
+          {down.short}
+        </Box>
+      )}
+      {up && (
+        <Box component="span" sx={{ color: "warning.main", ml: 0.6 }} aria-label={`already up ${up.text}`} role="img">
+          {up.short}
+        </Box>
+      )}
+    </>
+  );
+}
 
 const signed = (v, unit = "%") => (v == null ? "–" : (v > 0 ? "+" : "") + v + unit);
 
@@ -58,7 +71,13 @@ export default function BasketCard({ stocks, basket, filtered, adjusted, onSelec
         </Typography>
         <Typography sx={{ fontSize: "0.74rem", color: "text.secondary", mt: 0.3, mb: 1.2 }}>
           The edge only shows across a <b>group</b> of picks — any single stock is close to a coin flip. Spreading the
-          same money equally over the top {picks.length} is what was actually tested.
+          same money equally over the top {picks.length} and holding for a month is what was actually tested.
+          {basket.pickLostPct != null && (
+            <>
+              {" "}One pick on its own lost money in <b>{basket.pickLostPct}%</b> of months, and more than 10% in{" "}
+              <b>{basket.pickLost10Pct}%</b>.
+            </>
+          )}
           {adjusted && " This list uses the tested rank, without the live adjustment, so it can differ a little from the cards below."}
         </Typography>
 
@@ -75,12 +94,17 @@ export default function BasketCard({ stocks, basket, filtered, adjusted, onSelec
                   <Box component="span" sx={{ color: "text.secondary" }}>
                     {weight}%
                   </Box>
-                  {runUp(s) && <RunUpMark up={runUp(s)} />}
+                  <MoveMarks stock={s} />
                 </>
               }
             />
           ))}
         </Box>
+        {picks.some(fell) && (
+          <Typography sx={{ fontSize: "0.7rem", color: "error.main", mb: 0.6 }}>
+            ▼ = just fell 10% or more in a day or a week. A fall can lift the rank by itself, so find out why it fell first.
+          </Typography>
+        )}
         {picks.some(runUp) && (
           <Typography sx={{ fontSize: "0.7rem", color: "warning.main", mb: 0.6 }}>
             ▲ = already up 10% or more in the past week or month. You would be buying after that rise, and it can fall back.
@@ -114,7 +138,10 @@ export default function BasketCard({ stocks, basket, filtered, adjusted, onSelec
           per trade: the basket averaged <b>{signed(basket.avgPct)}</b> a month against{" "}
           <b>{signed(basket.universeAvgPct)}</b> for the average stock and <b>{signed(basket.marketAvgPct)}</b> for the
           S&amp;P 500. Its months swung more (typically ±{basket.volPct}% vs ±{basket.universeVolPct}%), and its deepest
-          fall from a peak averaged <b>{basket.maxDrawdownPct}%</b> (average stock {basket.universeMaxDrawdownPct}%). About {basket.turnoverPct}% of the names changed each month.{" "}
+          fall from a peak averaged <b>{basket.maxDrawdownPct}%</b> (average stock {basket.universeMaxDrawdownPct}%)
+          {basket.worstDrawdownPct < basket.maxDrawdownPct && <>, and <b>{basket.worstDrawdownPct}%</b> from the unluckiest start day</>}.
+          About {basket.turnoverPct}% of the names changed each month; changing them every week was not tested and costs
+          more. Taxes and currency fees are not counted.{" "}
           {basket.excessT != null && basket.excessT < 2
             ? "The advantage is suggestive, not statistically conclusive, "
             : "The advantage is statistically visible, "}

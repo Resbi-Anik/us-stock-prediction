@@ -8,7 +8,7 @@ const { WATCHLIST } = createRequire(import.meta.url)("../universe.js");
 const src = readFileSync(new URL("../src/summary.js", import.meta.url), "utf8");
 const load = (text) => import("data:text/javascript," + encodeURIComponent(text));
 const { searchStocks } = await load(src);
-const { fmtGrowth, estimatesMeta, runUp } = await load(readFileSync(new URL("../src/format.js", import.meta.url), "utf8"));
+const { fmtGrowth, estimatesMeta, runUp, fell } = await load(readFileSync(new URL("../src/format.js", import.meta.url), "utf8"));
 
 test("typing a symbol always finds that stock first", () => {
   const names = { V: "Visa Inc.", NVDA: "NVIDIA Corporation", F: "Ford Motor Company", GE: "GE Aerospace" };
@@ -43,4 +43,12 @@ test("estimate changes sort by the counts shown; a run-up knows its window", () 
   assert.ok(estimatesMeta({ up30: 2, down30: 0, breadth: null }).order > estimatesMeta({ up30: 0, down30: 2, breadth: null }).order);
   assert.equal(runUp({ chg5d: 12, chg20d: -3 }).week, true);
   assert.ok(!runUp({ chg5d: 0.6, chg20d: 36 }).week);
+});
+
+test("a crash is flagged as clearly as a rise, and both can apply", () => {
+  assert.deepEqual(fell({ chg1d: -13.9, chg5d: -8 }), { text: "14% in one day", short: "▼14% day" });
+  assert.equal(fell({ chg1d: -3, chg5d: -10.4 }).text, "10% in the past week");
+  assert.equal(fell({ chg1d: null, chg5d: -9.9 }), null);
+  const both = { chg1d: -11, chg5d: 2, chg20d: 25 };
+  assert.ok(fell(both) && runUp(both));
 });

@@ -776,6 +776,8 @@ function tallyDay(tally, t, fold, sc, lab, uniPath) {
     fold,
     top: top.map((q) => lab[q].m.stock.symbol),
     topRet: mean(top.map((q) => lab[q].fwd)),
+    topLost: top.filter((q) => lab[q].fwd < 0).length / top.length,
+    topLost10: top.filter((q) => lab[q].fwd <= -0.1).length / top.length,
     // day-by-day value of both while held, for the true depth of a fall
     topPath: heldPath(top.map((q) => lab[q])),
     uniPath,
@@ -1203,6 +1205,10 @@ function summariseBasket(tally, market) {
     worstMonthPct: pctOf(Math.min(...all.b), 0),
     universeWorstMonthPct: pctOf(Math.min(...all.u), 0),
     maxDrawdownPct: pctOf(mean(dd.b), 0),
+    worstDrawdownPct: pctOf(Math.min(...dd.b), 0), // from the unluckiest start day
+    // one pick on its own
+    pickLostPct: pctOf(mean(days.map((d) => d.topLost)), 0),
+    pickLost10Pct: pctOf(mean(days.map((d) => d.topLost10)), 0),
     universeMaxDrawdownPct: pctOf(mean(dd.u), 0),
     marketMaxDrawdownPct: pctOf(mean(dd.s), 0),
     turnoverPct: turn.length ? pctOf(mean(turn), 0) : null,

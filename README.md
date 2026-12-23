@@ -163,7 +163,11 @@ planted signal out-of-sample, and reports *no* edge on pure noise.
 - **Top-10 basket** — the top picks as one equally weighted basket, its sector
   mix (with a warning when most of it is one sector), and what that basket
   did in the walk-forward test: advantage over the average stock, share of
-  winning and losing months, worst month and deepest fall.
+  winning and losing months, worst month and deepest fall, and how often one pick
+  on its own lost money. A stock that just fell 10% or more in a day or a week is
+  marked ▼ here, on its card and in its details (a fall can lift the rank by
+  itself, and the model cannot see the reason); one already up 10% or more is
+  marked ▲.
 - **Live track record** — the app's own daily rankings scored 21 trading days
   later from real prices, with the same days re-scored *without* the live
   adjustment so you can see whether it earns its place. Each day keeps the last
@@ -397,6 +401,14 @@ failed keeps its last good history, is marked, and is retried; one whose history
 was restated by a split or spin-off is downloaded again on its own, and left out
 while its prices contradict each other. No ranking is made with current prices
 for fewer than 80% of the stocks.
+
+**Days Yahoo has not filled in.** For hours after the close Yahoo returns the
+day's bar without a closing price. The close then comes from the quote of the
+same day, and a missing *yesterday* from the quote's change for the day. A day is
+only added when Yahoo has a row for it, never next to a market holiday by
+guesswork (a dividend lowers the previous close too). Where a day cannot be
+recovered, changes that would span it are left blank. No trade in
+any stock for half an hour is read as an early close.
 
 **Datacenter-IP fallback.** Some hosts (e.g. Render/AWS) get 429 from Yahoo's
 crumb endpoint, which blocks consensus, estimates and the analyst history. On

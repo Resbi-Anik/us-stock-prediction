@@ -13,7 +13,7 @@ import { useTheme } from "@mui/material/styles";
 import Sparkline from "./Sparkline.jsx";
 import { Prediction, DipNote, toneColor } from "./StockCard.jsx";
 import {
-  fmtPct, fmtPrice, fmtCap, fmtMoney, verdictMeta, riskMeta, analystMeta, estimatesMeta, newsMeta, actionLabel, summarize, eventLabel, runUp, fmtGrowth, fmtWeight, tiltInputs,
+  fmtPct, fmtPrice, fmtCap, fmtMoney, verdictMeta, riskMeta, analystMeta, estimatesMeta, newsMeta, actionLabel, summarize, eventLabel, runUp, fell, fmtGrowth, fmtWeight, tiltInputs,
 } from "../format.js";
 import { deltaColor } from "../theme.js";
 import ToneMark from "./ToneMark.jsx";
@@ -59,7 +59,7 @@ function Layer({ label, value, note, color }) {
   );
 }
 
-export default function StockDialog({ stock, model, fresh, stalePrice, leftOut, onClose }) {
+export default function StockDialog({ stock, model, fresh, stalePrice, leftOut, priceDay, onClose }) {
   const theme = useTheme();
   const fullScreen = useMediaQuery(theme.breakpoints.down("sm"));
   if (!stock) return null;
@@ -75,8 +75,10 @@ export default function StockDialog({ stock, model, fresh, stalePrice, leftOut, 
   const good = deltaColor(theme, 1);
   const bad = theme.palette.error.main;
   const up = runUp(stock);
-  // company headlines cover one week, so they can only speak for a rise within it
-  const noNews = up?.week && fresh?.coverage?.news > 0 && !fresh.loading && (stock.news || !fresh.newsFailed) && !stock.news?.total && !stock.news?.searchFailed;
+  const down = fell(stock);
+  const newsRead = fresh?.coverage?.news > 0 && !fresh.loading && (stock.news || !fresh.newsFailed) && !stock.news?.searchFailed;
+  // company headlines cover one week, so they can only speak for a move within it
+  const noNews = up?.week && newsRead && !stock.news?.total;
 
   return (
     <Dialog open onClose={onClose} fullScreen={fullScreen} maxWidth="sm" fullWidth scroll="paper" aria-labelledby="stock-dialog-title">
@@ -99,6 +101,7 @@ export default function StockDialog({ stock, model, fresh, stalePrice, leftOut, 
             <Box sx={{ textAlign: "right" }}>
               <Typography sx={{ fontSize: "1.25rem", fontWeight: 700, fontVariantNumeric: "tabular-nums" }}>${fmtPrice(stock.price)}</Typography>
               <Typography sx={{ fontSize: "0.78rem", fontWeight: 600, color: deltaColor(theme, stock.chg1d) }}>{fmtPct(stock.chg1d)} day</Typography>
+              {priceDay && !leftOut && !stalePrice && <Typography sx={{ fontSize: "0.66rem", color: "text.secondary" }}>{priceDay}</Typography>}
             </Box>
             <IconButton onClick={onClose} aria-label="Close" size="small" sx={{ mt: -0.5, mr: -1 }}>
               <CloseIcon fontSize="small" />
@@ -141,6 +144,17 @@ export default function StockDialog({ stock, model, fresh, stalePrice, leftOut, 
           </Alert>
         )}
 
+        {down && (
+          <Alert severity="error" variant="outlined" sx={{ mt: 1.5, fontSize: "0.78rem" }}>
+            <b>
+              {stock.symbol} fell {down.text}.
+            </b>{" "}
+            Find out why before relying on this rank. The model sees only prices{stock.analystPct != null ? " and analyst ratings" : ""}, not the reason,
+            and a fall can lift the rank by itself. Analyst targets may be older than the fall.
+            {newsRead && !stock.news?.total && " No headline from the listed newsrooms explains it."}
+          </Alert>
+        )}
+
         {up && (
           <Alert severity="warning" variant="outlined" sx={{ mt: 1.5, fontSize: "0.78rem" }}>
             <b>
@@ -157,6 +171,10 @@ export default function StockDialog({ stock, model, fresh, stalePrice, leftOut, 
           <Typography sx={{ fontSize: "0.74rem", color: "text.secondary", mt: 0.9 }}>
             {summarize(stock, model)} In the test the price ended inside the 80% range in 8 months out of 10, and outside it in
             the other 2.
+            {stock.earningsInDays != null && stock.earningsInDays <= 31 &&
+              " Quarterly results are due within the month: in such months it held only about 3 times in 4."}
+            {model?.baseRateUp != null &&
+              ` The odds above are for beating the average stock, not for making a profit: ${Math.round(100 - model.baseRateUp)}% of all stock-months in the test lost money.`}
           </Typography>
         </Section>
 
