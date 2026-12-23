@@ -77,31 +77,31 @@ const DAY_MS = 86400000;
 
 // hi = what a high value (vs peers) means, lo = what a low value means
 const TECH_FEATURES = [
-  { key: "mom5", label: "1-week return", hi: "Up this week", lo: "Down this week" },
-  { key: "mom20", label: "1-month return", hi: "1-month gain", lo: "1-month dip" },
-  { key: "mom60", label: "3-month return", hi: "Strong 3-month run", lo: "3-month pullback" },
-  { key: "mom120", label: "6-month return", hi: "Strong 6 months", lo: "Weak 6 months" },
-  { key: "mom6_1", label: "6-month momentum (ex last month)", hi: "Strong 6-mo momentum", lo: "Weak 6-mo momentum" },
-  { key: "mom12_1", label: "12-month momentum (ex last month)", hi: "Strong 12-mo momentum", lo: "Weak 12-mo momentum" },
-  { key: "rsi14", label: "RSI-14", hi: "RSI-14 high", lo: "RSI-14 low" },
-  { key: "rsi2", label: "RSI-2", hi: "Short-term overbought", lo: "Short-term oversold" },
-  { key: "macd", label: "MACD histogram", hi: "MACD rising", lo: "MACD falling" },
-  { key: "distSMA20", label: "Distance from 20-day average", hi: "Above 20-day average", lo: "Below 20-day average" },
-  { key: "distSMA50", label: "Distance from 50-day average", hi: "Above 50-day average", lo: "Below 50-day average" },
-  { key: "distSMA200", label: "Distance from 200-day average", hi: "Above 200-day trend", lo: "Below 200-day trend" },
-  { key: "bollB", label: "Bollinger-band position", hi: "Near upper Bollinger band", lo: "Near lower Bollinger band" },
-  { key: "hi52", label: "Distance from 52-week high", hi: "Near 52-week high", lo: "Far below 52-week high" },
-  { key: "disp20", label: "1-month price dispersion", hi: "Big move this month", lo: "Tight range this month" },
-  { key: "vol20", label: "1-month volatility", hi: "Volatile lately", lo: "Calm lately" },
-  { key: "vol60", label: "3-month volatility", hi: "High 3-month volatility", lo: "Low 3-month volatility" },
-  { key: "beta", label: "Market beta", hi: "High beta", lo: "Low beta" },
-  { key: "idioVol", label: "Stock-specific volatility", hi: "High stock-specific risk", lo: "Low stock-specific risk" },
-  { key: "maxRet20", label: "Largest 1-day gain (month)", hi: "Recent big up-day", lo: "No big up-days" },
-  { key: "volRatio", label: "Volume vs 1-month average", hi: "Volume surge this week", lo: "Quiet volume this week" },
-  { key: "volTrend", label: "Volume trend", hi: "Rising volume trend", lo: "Falling volume trend" },
-  { key: "secMom20", label: "1-month return vs sector", hi: "Beating sector this month", lo: "Lagging sector this month" },
-  { key: "secMom120", label: "6-month return vs sector", hi: "Beating sector over 6 months", lo: "Lagging sector over 6 months" },
-  { key: "resMom", label: "Market-adjusted momentum", hi: "Strong market-adjusted momentum", lo: "Weak market-adjusted momentum" },
+  { key: "mom5", label: "1-week return", hi: "Stronger week than peers", lo: "Weaker week than peers" },
+  { key: "mom20", label: "1-month return", hi: "Stronger month than peers", lo: "Weaker month than peers" },
+  { key: "mom60", label: "3-month return", hi: "Stronger 3 months than peers", lo: "Weaker 3 months than peers" },
+  { key: "mom120", label: "6-month return", hi: "Stronger 6 months than peers", lo: "Weaker 6 months than peers" },
+  { key: "mom6_1", label: "6-month momentum (ex last month)", hi: "Stronger 6 months, before the latest one", lo: "Weaker 6 months, before the latest one" },
+  { key: "mom12_1", label: "12-month momentum (ex last month)", hi: "Stronger 12 months, before the latest one", lo: "Weaker 12 months, before the latest one" },
+  { key: "rsi14", label: "RSI-14", hi: "RSI-14 above peers", lo: "RSI-14 below peers" },
+  { key: "rsi2", label: "RSI-2", hi: "Stronger last few days than peers", lo: "Weaker last few days than peers" },
+  { key: "macd", label: "MACD histogram", hi: "MACD above peers", lo: "MACD below peers" },
+  { key: "distSMA20", label: "Distance from 20-day average", hi: "Higher against 20-day average than peers", lo: "Lower against 20-day average than peers" },
+  { key: "distSMA50", label: "Distance from 50-day average", hi: "Higher against 50-day average than peers", lo: "Lower against 50-day average than peers" },
+  { key: "distSMA200", label: "Distance from 200-day average", hi: "Higher against 200-day average than peers", lo: "Lower against 200-day average than peers" },
+  { key: "bollB", label: "Bollinger-band position", hi: "Higher in its 20-day range than peers", lo: "Lower in its 20-day range than peers" },
+  { key: "hi52", label: "Distance from 52-week high", hi: "Nearer 52-week high than peers", lo: "Further below 52-week high than peers" },
+  { key: "disp20", label: "1-month price dispersion", hi: "Wider price swings this month than peers", lo: "Narrower price swings this month than peers" },
+  { key: "vol20", label: "1-month volatility", hi: "More volatile this month than peers", lo: "Calmer this month than peers" },
+  { key: "vol60", label: "3-month volatility", hi: "More volatile over 3 months than peers", lo: "Calmer over 3 months than peers" },
+  { key: "beta", label: "Market beta", hi: "Moves more with the market than peers", lo: "Moves less with the market than peers" },
+  { key: "idioVol", label: "Stock-specific volatility", hi: "More stock-specific risk than peers", lo: "Less stock-specific risk than peers" },
+  { key: "maxRet20", label: "Largest 1-day gain (month)", hi: "Bigger best day this month than peers", lo: "Smaller best day this month than peers" },
+  { key: "volRatio", label: "Volume vs 1-month average", hi: "Busier trading this week than peers", lo: "Quieter trading this week than peers" },
+  { key: "volTrend", label: "Volume trend", hi: "Trading volume growing more than peers", lo: "Trading volume growing less than peers" },
+  { key: "secMom20", label: "1-month return vs sector", hi: "Stronger against its sector this month", lo: "Weaker against its sector this month" },
+  { key: "secMom120", label: "6-month return vs sector", hi: "Stronger against its sector over 6 months", lo: "Weaker against its sector over 6 months" },
+  { key: "resMom", label: "Market-adjusted momentum", hi: "Stronger than the market explains, against peers", lo: "Weaker than the market explains, against peers" },
 ];
 const TECH_D = TECH_FEATURES.length;
 const F = Object.fromEntries(TECH_FEATURES.map((f, i) => [f.key, i]));
@@ -334,6 +334,8 @@ function prepMarket(spy) {
   return {
     dates: spy.dates,
     adj: spy.adj,
+    closes: spy.closes || spy.adj,
+    lows: spy.lows || null,
     ret: logReturns(spy.adj),
     idxByDate: new Map(spy.dates.map((d, i) => [d, i])),
     sma200: smaSeries(spy.adj, 200),
@@ -730,8 +732,33 @@ function newTally() {
   };
 }
 
+/** Average return since entry, on each of the HORIZON days a group is held. */
+function heldPath(rows) {
+  const out = new Float32Array(HORIZON);
+  for (const { m, i } of rows) {
+    const a = m.stock.adj;
+    for (let k = 0; k < HORIZON; k++) out[k] += (a[i + k + 1] / a[i] - 1) / rows.length;
+  }
+  return out;
+}
+
+const RISK_TIERS = ["Low", "Medium", "High"];
+/** Splits one day's stocks into calm / middle / volatile thirds by predicted move. */
+function riskTierer(sigmas) {
+  const s = [...sigmas].sort((a, b) => a - b);
+  const at = (p) => s[Math.floor(p * (s.length - 1))];
+  const low = at(1 / 3), high = at(2 / 3);
+  return (v) => (v <= low ? "Low" : v >= high ? "High" : "Medium");
+}
+
+/** The day's low on the dividend-adjusted scale (the close when unknown). */
+const lowAdj = (s, j) => {
+  const lo = s.lows && s.lows[j];
+  return lo > 0 && lo <= s.closes[j] ? (lo * s.adj[j]) / s.closes[j] : s.adj[j];
+};
+
 /** Score one out-of-sample day for one ranking: IC, quintiles, calibration. */
-function tallyDay(tally, t, fold, sc, lab) {
+function tallyDay(tally, t, fold, sc, lab, uniPath) {
   const pr = rankNorm(sc); // -0.5 .. 0.5 score percentile
   const order = lab.map((_, q) => q).sort((a, b) => sc[a] - sc[b]);
   const per = order.length / 5;
@@ -749,6 +776,9 @@ function tallyDay(tally, t, fold, sc, lab) {
     fold,
     top: top.map((q) => lab[q].m.stock.symbol),
     topRet: mean(top.map((q) => lab[q].fwd)),
+    // day-by-day value of both while held, for the true depth of a fall
+    topPath: heldPath(top.map((q) => lab[q])),
+    uniPath,
     uni: mean(lab.map((e) => e.fwd)),
     ic: spearman(sc, lab.map((e) => e.rel)),
     sRaw: qs[4] / qc[4] - qs[0] / qc[0],
@@ -765,6 +795,27 @@ function tallyDay(tally, t, fold, sc, lab) {
   }
 }
 
+const FIT_CHUNK_DAYS = 10;
+
+/** Train and measure in one go (see fitSteps). */
+function fit(ctx) {
+  const steps = fitSteps(ctx);
+  for (;;) {
+    const s = steps.next();
+    if (s.done) return s.value;
+  }
+}
+
+/** The same, letting the server answer requests between chunks of days. */
+async function fitAsync(ctx) {
+  const steps = fitSteps(ctx);
+  for (;;) {
+    const s = steps.next();
+    if (s.done) return s.value;
+    await new Promise((r) => setImmediate(r));
+  }
+}
+
 /**
  * Train the ranking model and measure it honestly in one forward pass.
  *
@@ -777,7 +828,7 @@ function tallyDay(tally, t, fold, sc, lab) {
  * BLENDED ranking (model percentile + analyst percentile). The blend is only
  * adopted for the live rank if it ranked at least as well out-of-sample.
  */
-function fit(ctx) {
+function* fitSteps(ctx) {
   const { members, market, T, features } = ctx;
   const D = features.length;
 
@@ -809,12 +860,13 @@ function fit(ctx) {
   const tBlend = ctx.hasAnalyst ? newTally() : null;
   let upCount = 0, upN = 0;
   const volPairs = { n: 0, sx: 0, sy: 0, sxx: 0, syy: 0, sxy: 0, ratio: 0 };
-  const absZ = []; // |fwd| / predicted horizon sigma, for range calibration
+  const absZ = []; // {tier, z: |fwd| / predicted horizon sigma}, for range calibration
   // "I bought and it fell": the worst dip below the entry price during the
   // horizon, in units of predicted sigma, plus how often a dip still ended up
   const dips = { z: [], n: 0, dipped: 0, dippedUp: 0 };
 
   for (let t = tStart; t < tLab; t++) {
+    if (t % FIT_CHUNK_DAYS === 0) yield; // a safe place to pause
     // purge: weights for a test year use only labels realised before it starts
     if (solveAt.has(t)) foldW[solveAt.get(t)] = acc.solve(RIDGE_LAMBDA);
     const cs = crossSection(ctx, t);
@@ -848,27 +900,30 @@ function fit(ctx) {
     if (fold >= 0 && foldW[fold]) {
       const w = foldW[fold];
       const sc = lab.map((e) => dot(w, cs.Z[e.r]));
-      tallyDay(tModel, t, fold, sc, lab);
+      const uniPath = heldPath(lab);
+      const sigmaOf = (e) => 0.5 * (e.m.vol20[e.i] + e.m.vol60[e.i]);
+      const tierOf = riskTierer(lab.map(sigmaOf).filter((v) => v > 0));
+      tallyDay(tModel, t, fold, sc, lab, uniPath);
       if (tBlend) {
         const pm = rankNorm(sc);
         tallyDay(
           tBlend, t, fold,
           lab.map((e, q) => (1 - ANALYST_BLEND) * pm[q] + ANALYST_BLEND * cs.A[e.r]),
-          lab
+          lab, uniPath
         );
       }
       for (const e of lab) {
         upN++;
         if (e.fwd > 0) upCount++;
         // volatility forecast vs what actually happened next
-        const pred = 0.5 * (e.m.vol20[e.i] + e.m.vol60[e.i]);
+        const pred = sigmaOf(e);
         if (!(pred > 0)) continue;
         const a = e.m.stock.adj;
         let s = 0, s2 = 0, worst = 0;
         for (let j = e.i + 1; j <= e.i + HORIZON; j++) {
           const lr = Math.log(a[j] / a[j - 1]);
           s += lr; s2 += lr * lr;
-          const below = a[j] / a[e.i] - 1;
+          const below = lowAdj(e.m.stock, j) / a[e.i] - 1; // the day's low, not its close
           if (below < worst) worst = below;
         }
         dips.n++;
@@ -883,8 +938,9 @@ function fit(ctx) {
         volPairs.sxx += lx * lx; volPairs.syy += ly * ly; volPairs.sxy += lx * ly;
         volPairs.ratio += fut / pred;
         if (t % 3 === 0) {
-          absZ.push(Math.abs(e.fwd) / (pred * Math.sqrt(HORIZON)));
-          dips.z.push(-worst / (pred * Math.sqrt(HORIZON)));
+          const tier = tierOf(pred);
+          absZ.push({ tier, z: Math.abs(e.fwd) / (pred * Math.sqrt(HORIZON)) });
+          dips.z.push({ tier, z: -worst / (pred * Math.sqrt(HORIZON)) });
         }
       }
     }
@@ -928,10 +984,30 @@ function fit(ctx) {
 const pctOf = (v, d = 2) => (v == null || Number.isNaN(v) ? null : +(v * 100).toFixed(d));
 const roundTo = (v, d = 2) => (v == null || Number.isNaN(v) ? null : +v.toFixed(d));
 
+/**
+ * Significance of a daily series of one-month results. Neighbouring days share
+ * 20 of their 21 days, so only every 21st is independent. Which day to start
+ * from is arbitrary, and one start alone can say 0.0 or 2.3 for the same
+ * ranking, so every start day is measured and the answers averaged.
+ */
+function monthlyStats(series) {
+  const ts = [];
+  let positive = 0, total = 0;
+  for (let ph = 0; ph < Math.min(HORIZON, series.length); ph++) {
+    const a = [];
+    for (let q = ph; q < series.length; q += HORIZON) a.push(series[q]);
+    const t = tStat(a);
+    if (t != null) ts.push(t);
+    positive += a.filter((x) => x > 0).length;
+    total += a.length;
+  }
+  const months = Math.round(total / HORIZON);
+  return { t: ts.length ? mean(ts) : null, months, positive: total ? Math.round((positive / total) * months) : 0 };
+}
+
 function summarise(tally, nFolds, market) {
   const { days } = tally;
   const folds = [];
-  const monthly = { raw: [], ic: [] };
   for (let f = 0; f < nFolds; f++) {
     const ds = days.filter((d) => d.fold === f);
     if (!ds.length) continue;
@@ -943,13 +1019,9 @@ function summarise(tally, nFolds, market) {
       secSpread: pctOf(mean(ds.map((d) => d.sRel))),
       ic: +mean(ds.map((d) => d.ic)).toFixed(3),
     });
-    // non-overlapping ~monthly samples (daily samples overlap 21-fold and would
-    // wildly overstate significance)
-    for (let q = 0; q < ds.length; q += HORIZON) {
-      monthly.raw.push(ds[q].sRaw);
-      monthly.ic.push(ds[q].ic);
-    }
   }
+  const spread = monthlyStats(days.map((d) => d.sRaw));
+  const ic = monthlyStats(days.map((d) => d.ic));
   const qMeans = [0, 1, 2, 3, 4].map((b) => pctOf(mean(days.map((d) => d.q[b]))));
   // calibration: how relative return and beat-odds scale with score percentile
   const edgeSlope = tally.sxx > 0 ? tally.sxRet / tally.sxx : 0;
@@ -970,10 +1042,10 @@ function summarise(tally, nFolds, market) {
     rankSpread: days.length ? +(qMeans[4] - qMeans[0]).toFixed(2) : null,
     secNeutralSpread: days.length ? pctOf(mean(days.map((d) => d.sRel))) : null,
     ic: days.length ? +mean(days.map((d) => d.ic)).toFixed(3) : null,
-    icT: roundTo(tStat(monthly.ic), 1),
-    spreadT: roundTo(tStat(monthly.raw), 1),
-    monthsPositive: monthly.raw.filter((x) => x > 0).length,
-    monthsTotal: monthly.raw.length,
+    icT: roundTo(ic.t, 1),
+    spreadT: roundTo(spread.t, 1),
+    monthsPositive: spread.positive,
+    monthsTotal: spread.months,
     yearsPositive: folds.filter((f) => f.spread > 0).length,
     yearsTotal: folds.length,
     calibration: {
@@ -1003,8 +1075,17 @@ function summariseVol(v, absZ) {
     const vy = v.syy / v.n - (v.sy / v.n) ** 2;
     corr = vx > 0 && vy > 0 ? cov / Math.sqrt(vx * vy) : null;
   }
-  const az = absZ.slice().sort((a, b) => a - b);
+  const sorted = (rows) => rows.map((x) => x.z).sort((a, b) => a - b);
+  const az = sorted(absZ);
+  const byTier = {};
+  for (const tier of RISK_TIERS) {
+    const z = sorted(absZ.filter((x) => x.tier === tier));
+    byTier[tier] = z.length >= 100 ? { k68: roundTo(quantile(z, 0.68), 3), k80: roundTo(quantile(z, 0.8), 3) } : null;
+  }
   return {
+    // calm stocks overshoot their recent volatility and wild ones undershoot
+    // it, so one multiplier for all would make the calm ones look too safe
+    byTier,
     corr: roundTo(corr),
     r2: corr != null ? roundTo(corr * corr) : null,
     // realised / predicted: >1 means the raw estimate under-forecasts
@@ -1023,11 +1104,21 @@ function summariseVol(v, absZ) {
  * Scales with predicted volatility, so it is stored as multiples of sigma.
  */
 function summariseDips(d) {
-  const z = d.z.slice().sort((a, b) => a - b);
+  const ks = (rows) => {
+    const z = rows.map((x) => x.z).sort((a, b) => a - b);
+    return { kTypical: roundTo(quantile(z, 0.5), 3), kBad: roundTo(quantile(z, 0.8), 3) };
+  };
+  const all = ks(d.z);
+  const byTier = {};
+  for (const tier of RISK_TIERS) {
+    const rows = d.z.filter((x) => x.tier === tier);
+    byTier[tier] = rows.length >= 100 ? ks(rows) : null;
+  }
   return {
+    byTier,
     thresholdPct: DIP_THRESHOLD * 100,
-    kTypical: roundTo(quantile(z, 0.5), 3), // the median worst dip
-    kBad: roundTo(quantile(z, 0.8), 3), // one month in five is worse than this
+    kTypical: all.kTypical, // the median worst dip, measured on daily lows
+    kBad: all.kBad, // one month in five is worse than this
     // share of stock-months that dipped at least thresholdPct below entry …
     dippedPct: d.n ? pctOf(d.dipped / d.n, 0) : null,
     // … and of those, the share that still finished the month above entry
@@ -1050,17 +1141,22 @@ function summariseBasket(tally, market) {
   const turn = [];
   const ts = [];
   let months = 0;
-  const drawdown = (rets) => {
+  // deepest fall from a peak on daily closes, not just at each month's end
+  const drawdown = (held) => {
     let v = 1, peak = 1, worst = 0;
-    for (const r of rets) {
-      v *= 1 + r;
-      if (v > peak) peak = v;
-      worst = Math.min(worst, v / peak - 1);
+    for (const { path, cost = 0 } of held) {
+      const start = v * (1 - cost);
+      for (const r of path) {
+        v = start * (1 + r);
+        if (v > peak) peak = v;
+        worst = Math.min(worst, v / peak - 1);
+      }
     }
     return worst;
   };
   for (let ph = 0; ph < HORIZON; ph++) {
     const b = [], u = [], s = [];
+    const held = { b: [], u: [], s: [] };
     let prev = null;
     for (let q = ph; q < days.length; q += HORIZON) {
       const d = days[q];
@@ -1073,10 +1169,13 @@ function summariseBasket(tally, market) {
       b.push(d.topRet - replaced * 2 * BASKET_COST);
       u.push(d.uni);
       s.push(market.adj[d.t + HORIZON] / market.adj[d.t] - 1);
+      held.b.push({ path: d.topPath, cost: replaced * 2 * BASKET_COST });
+      held.u.push({ path: d.uniPath });
+      held.s.push({ path: Array.from({ length: HORIZON }, (_, k) => market.adj[d.t + k + 1] / market.adj[d.t] - 1) });
     }
     if (ph === 0) months = b.length;
     all.b.push(...b); all.u.push(...u); all.s.push(...s);
-    dd.b.push(drawdown(b)); dd.u.push(drawdown(u)); dd.s.push(drawdown(s));
+    dd.b.push(drawdown(held.b)); dd.u.push(drawdown(held.u)); dd.s.push(drawdown(held.s));
     const t = tStat(b.map((r, i) => r - u[i]));
     if (t != null) ts.push(t);
   }
@@ -1161,7 +1260,7 @@ function regimeStats(market) {
     const name = regimeName(rank[t]);
     if (!name) continue;
     let worst = 0;
-    for (let j = 1; j <= HORIZON; j++) worst = Math.min(worst, a[t + j] / a[t] - 1);
+    for (let j = 1; j <= HORIZON; j++) worst = Math.min(worst, lowAdj(market, t + j) / a[t] - 1);
     by[name].fwd.push(a[t + HORIZON] / a[t] - 1);
     by[name].dip.push(worst);
     total++;
@@ -1223,6 +1322,7 @@ function scoreLive(ctx, model, nowMs = Date.now()) {
 }
 
 module.exports = {
+  fitAsync,
   HORIZON,
   TECH_FEATURES,
   ANALYST_BLEND,
@@ -1234,6 +1334,6 @@ module.exports = {
   // pipeline
   prepMarket, featureSeries, gradeScore, prepEvents, analystSnapshot,
   prepare, crossSection, fit, scoreLive, sessionOpenMs,
-  marketRegime, regimeStats,
+  marketRegime, regimeStats, riskTierer, monthlyStats,
   BASKET_N,
 };

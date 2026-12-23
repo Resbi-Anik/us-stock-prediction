@@ -186,3 +186,39 @@ test("the walk-forward never trains on labels that overlap the test year", () =>
   assert.ok(v.testTo <= model.trainedThrough);
   for (let i = 1; i < v.folds.length; i++) assert.ok(v.folds[i].from > v.folds[i - 1].to);
 });
+
+test("significance does not depend on which day of the month you start", () => {
+  // strong on one start day only: that day alone would claim a large t
+  const series = Array.from({ length: 21 * 40 }, (_, i) => (i % 21 === 0 ? 1 : 0) + (((i * 7919) % 101) / 101 - 0.5));
+  const oneStart = E.tStat(series.filter((_, i) => i % 21 === 0));
+  const all = E.monthlyStats(series);
+  assert.ok(oneStart > 5);
+  assert.ok(all.t < oneStart / 3, `got ${all.t}`);
+  assert.equal(all.months, 40);
+  // shifting the window by a day barely moves it
+  assert.ok(Math.abs(E.monthlyStats(series.slice(1)).t - all.t) < 0.5);
+});
+
+test("dips are measured on daily lows, and ranges per risk tier", () => {
+  const { spy, stocks, sectors } = synthetic({ planted: false });
+  const run = (lowsOf) => {
+    const withLows = stocks.map((s) => ({ ...s, lows: lowsOf ? s.closes.map(lowsOf) : undefined }));
+    return E.fit(E.prepare(withLows, E.prepMarket(spy), null, sectors)).validation;
+  };
+  const closes = run(null), lows = run((c) => c * 0.98);
+  assert.ok(lows.dip.kTypical > closes.dip.kTypical);
+  assert.ok(lows.dip.dippedPct > closes.dip.dippedPct);
+  assert.equal(lows.ic, closes.ic); // lows never touch the ranking
+  for (const t of ["Low", "Medium", "High"]) {
+    assert.ok(closes.vol.byTier[t].k80 > closes.vol.byTier[t].k68);
+    assert.ok(closes.dip.byTier[t].kBad > closes.dip.byTier[t].kTypical);
+  }
+  const tier = E.riskTierer([1, 2, 3, 4, 5, 6, 7]);
+  assert.deepEqual([1, 4, 7].map(tier), ["Low", "Medium", "High"]);
+});
+
+test("training in pieces gives the same model as training in one go", async () => {
+  const { stocks, spy, sectors } = synthetic();
+  const ctx = () => E.prepare(stocks, E.prepMarket(spy), null, sectors);
+  assert.equal(JSON.stringify(await E.fitAsync(ctx())), JSON.stringify(E.fit(ctx())));
+});

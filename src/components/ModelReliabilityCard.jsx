@@ -5,6 +5,7 @@ import Box from "@mui/material/Box";
 import InsightsIcon from "@mui/icons-material/Insights";
 import { useTheme } from "@mui/material/styles";
 import { deltaColor } from "../theme.js";
+import { fmtWeight, tiltInputs } from "../format.js";
 
 const signed = (v, d = 2) => (v == null ? "–" : (v > 0 ? "+" : "") + v.toFixed(d));
 
@@ -69,7 +70,7 @@ export default function ModelReliabilityCard({ model, fresh, study, filings, tra
   const edgeColor = strength === "modest" ? good : strength === "weak" ? warn : bad;
   const cmp = model.compare;
   const liveCov = fresh?.coverage;
-  const hasLive = liveCov && (liveCov.estimates > 0 || liveCov.tone > 0 || liveCov.analyst > 0);
+  const hasLive = liveCov && fresh.blendWeight > 0;
 
   return (
     <Card>
@@ -98,8 +99,9 @@ export default function ModelReliabilityCard({ model, fresh, study, filings, tra
             </Box>
             <Typography sx={{ fontSize: "0.68rem", color: "text.secondary", mt: 0.4 }}>
               The top-ranked fifth out-returned the bottom fifth by <b>{signed(model.rankSpread)}% a month</b> on average, and did so in{" "}
-              <b>{model.yearsPositive} of {model.yearsTotal} years</b> ({model.monthsPositive} of {model.monthsTotal} months). Real but small:
-              rank correlation {model.ic}, t-stat {model.spreadT ?? "–"}.
+              <b>{model.yearsPositive} of {model.yearsTotal} years</b> ({model.monthsPositive} of {model.monthsTotal} months).{" "}
+              {strength === "modest" ? "Real but small" : strength === "weak" ? "Small, and could partly be luck" : "No edge"}: rank
+              correlation {model.ic}, t-stat {model.spreadT ?? "–"} (2 or more is usually taken as unlikely to be luck).
             </Typography>
 
             <Bars
@@ -110,7 +112,7 @@ export default function ModelReliabilityCard({ model, fresh, study, filings, tra
             />
             <Bars
               values={model.folds.map((f) => f.spread)}
-              labels={model.folds.map((f) => "’" + f.from.slice(2, 4))}
+              labels={model.folds.map((f) => f.from.slice(2, 4) + "/" + f.to.slice(2, 4))}
               caption="Top-minus-bottom spread (%/mo) in each test year"
             />
           </>
@@ -137,26 +139,32 @@ export default function ModelReliabilityCard({ model, fresh, study, filings, tra
               }
             />
           )}
+          {!cmp?.blend && !fresh?.loading && !(liveCov.analyst > 0) && (
+            <Metric
+              label="Analyst ratings"
+              value="not available here"
+              color="text.secondary"
+              help="Analyst ratings and profit estimates cannot be read from this server, so the rank uses prices only."
+            />
+          )}
           {hasLive && (
             <Metric
-              label="Live tilt"
-              value={`up to ${Math.round((fresh.blendWeight ?? 0) * 100)}% of rank`}
+              label="Live adjustment"
+              value={`${fmtWeight(fresh.blendWeight)} of rank · untested`}
               color={theme.palette.primary.main}
-              help={`${
-                liveCov.estimates > 0
-                  ? `EPS-estimate revisions (${liveCov.estimates}, no free history to test) and news tone (${liveCov.tone})`
-                  : `News tone only (${liveCov.tone} companies): analyst estimates are not available on this server`
-              }${
-                fresh.usesLiveAnalyst && liveCov.analyst > 0 ? `, plus live analyst ratings (${liveCov.analyst})` : ""
-              }. Small weight, scaled down when a stock has only part of it${track?.temporary ? "" : ", and scored forward by the live track record"}.`}
+              help={`Uses ${tiltInputs(fresh.tiltInputs)}${
+                liveCov.estimates > 0 ? "" : "; analyst estimates are not available on this server"
+              }. A stock with nothing recent counts as average.${
+                track?.temporary ? "" : " The live track record scores the ranking with and without it."
+              }`}
             />
           )}
           {study && (
             <Metric
               label="News tone"
-              value="tested · weak"
+              value="tested · no edge"
               color="text.secondary"
-              help={`Back-tested on ${study.months} months and about ${Math.round(study.headlines / 1000)},000 headlines from the listed newsrooms. Tone matched what a stock had just done (rank correlation ${study.sameWeekIc}) but barely predicted the next month (${study.nextMonthIc}, not statistically significant): reputable news is in the price within a day. So it explains moves more than it forecasts them, and only nudges the rank.`}
+              help={`Back-tested on ${study.months} months and about ${Math.round(study.headlines / 1000)},000 headlines from the listed newsrooms. Tone matched what a stock had just done (rank correlation ${study.sameWeekIc}) but did not predict the next month (${study.nextMonthIc}, no different from zero): reputable news is in the price within a day. So it is shown to explain moves, and not ranked on.`}
             />
           )}
           {filings?.study && (
@@ -165,13 +173,13 @@ export default function ModelReliabilityCard({ model, fresh, study, filings, tra
               value={filings.enabled ? "tested · no edge" : "tested · off"}
               color="text.secondary"
               help={`Sales, profit, cash flow and valuation come straight from SEC filings${
-                filings.enabled ? ` (${filings.covered} companies)` : ""
+                !filings.enabled ? "" : filings.covered ? ` (${filings.covered} companies)` : " (still loading)"
               }. Rebuilt as they stood on each past day and run through the same ${filings.study.years}-year test: cheap, profitable or fast-growing companies did not go on to beat the others over ${filings.study.horizonsMonths.join(", ")} months, and adding all ${filings.study.ratios} ratios made the ranking worse (${filings.study.rankIc.withFundamentals} vs ${filings.study.rankIc.model}). So they are shown for context, not ranked on.`}
             />
           )}
           <Metric
             label="Earnings surprise"
-            value="shown, not ranked on"
+            value={liveCov.surprise > 0 ? "shown, not ranked on" : "tested, not used"}
             color="text.secondary"
             help="Tested on about 40,000 dated earnings reports: beating or missing estimates did not predict the following month for these stocks, so it no longer moves the rank."
           />
@@ -179,7 +187,7 @@ export default function ModelReliabilityCard({ model, fresh, study, filings, tra
             label="Stronger models"
             value="tested, rejected"
             color="text.secondary"
-            help="Gradient-boosted trees, training on ~450 stocks, multi-horizon ensembles and market-regime terms were each run through the same walk-forward test. None ranked better than the simple model, so none is used."
+            help="Gradient-boosted trees, training on ~450 stocks, multi-horizon ensembles and market-regime terms were each run through the same walk-forward test. None ranked reliably better than the simple model, so none is used."
           />
           <Metric
             label="Absolute up/down call"
@@ -191,7 +199,7 @@ export default function ModelReliabilityCard({ model, fresh, study, filings, tra
 
         <Typography sx={{ fontSize: "0.64rem", color: "text.secondary", mt: 1.3 }}>
           Caveat: the universe is today's large companies, so past losers that shrank or vanished are missing. That flatters
-          any backtest — treat these figures as an upper bound and watch the live track record.
+          any backtest, so treat these figures as an upper bound{track?.temporary ? "" : " and watch the live track record"}.
         </Typography>
       </CardContent>
     </Card>

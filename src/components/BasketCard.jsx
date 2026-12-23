@@ -6,6 +6,7 @@ import Paper from "@mui/material/Paper";
 import Chip from "@mui/material/Chip";
 import WorkspacesIcon from "@mui/icons-material/Workspaces";
 import { useTheme } from "@mui/material/styles";
+import { runUp } from "../format.js";
 import { deltaColor } from "../theme.js";
 
 function Tile({ value, label, color }) {
@@ -19,6 +20,13 @@ function Tile({ value, label, color }) {
   );
 }
 
+/** Marks a stock that would be bought after a big rise. */
+export const RunUpMark = ({ up }) => (
+  <Box component="span" sx={{ color: "warning.main", ml: 0.6 }} aria-label={`already up ${up.text}`} role="img">
+    {up.short}
+  </Box>
+);
+
 const signed = (v, unit = "%") => (v == null ? "–" : (v > 0 ? "+" : "") + v + unit);
 
 /**
@@ -26,10 +34,11 @@ const signed = (v, unit = "%") => (v == null ? "–" : (v > 0 ? "+" : "") + v + 
  * was re-formed every month in the walk-forward test. The edge exists across a
  * group of picks; a single stock is close to a coin flip.
  */
-export default function BasketCard({ stocks, basket, filtered, onSelect }) {
+export default function BasketCard({ stocks, basket, filtered, adjusted, onSelect }) {
   const theme = useTheme();
   if (!basket || !stocks?.length) return null;
-  const picks = stocks.slice(0, basket.n);
+  // the ranking that was tested, i.e. before the live adjustment
+  const picks = [...stocks].sort((a, b) => b.validatedPct - a.validatedPct).slice(0, basket.n);
   if (picks.length < 3) return null;
   const weight = Math.round(100 / picks.length);
 
@@ -49,7 +58,8 @@ export default function BasketCard({ stocks, basket, filtered, onSelect }) {
         </Typography>
         <Typography sx={{ fontSize: "0.74rem", color: "text.secondary", mt: 0.3, mb: 1.2 }}>
           The edge only shows across a <b>group</b> of picks — any single stock is close to a coin flip. Spreading the
-          same money equally over the top {picks.length} is the version of this ranking that was actually tested.
+          same money equally over the top {picks.length} is what was actually tested.
+          {adjusted && " This list uses the tested rank, without the live adjustment, so it can differ a little from the cards below."}
         </Typography>
 
         <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.7, mb: 1 }}>
@@ -65,11 +75,17 @@ export default function BasketCard({ stocks, basket, filtered, onSelect }) {
                   <Box component="span" sx={{ color: "text.secondary" }}>
                     {weight}%
                   </Box>
+                  {runUp(s) && <RunUpMark up={runUp(s)} />}
                 </>
               }
             />
           ))}
         </Box>
+        {picks.some(runUp) && (
+          <Typography sx={{ fontSize: "0.7rem", color: "warning.main", mb: 0.6 }}>
+            ▲ = already up 10% or more in the past week or month. You would be buying after that rise, and it can fall back.
+          </Typography>
+        )}
         <Typography sx={{ fontSize: "0.7rem", color: "text.secondary", mb: 1.4 }}>
           {mix.map(([name, n]) => `${n} ${name}`).join(" · ")}
           {crowded && (
@@ -97,12 +113,12 @@ export default function BasketCard({ stocks, basket, filtered, onSelect }) {
           Walk-forward test over {basket.months} months, re-formed monthly, after {basket.costBps / 100}% trading costs
           per trade: the basket averaged <b>{signed(basket.avgPct)}</b> a month against{" "}
           <b>{signed(basket.universeAvgPct)}</b> for the average stock and <b>{signed(basket.marketAvgPct)}</b> for the
-          S&amp;P 500 — with bigger swings (deepest fall <b>{basket.maxDrawdownPct}%</b> vs{" "}
-          {basket.universeMaxDrawdownPct}%). About {basket.turnoverPct}% of the names changed each month.{" "}
+          S&amp;P 500. Its months swung more (typically ±{basket.volPct}% vs ±{basket.universeVolPct}%), and its deepest
+          fall from a peak averaged <b>{basket.maxDrawdownPct}%</b> (average stock {basket.universeMaxDrawdownPct}%). About {basket.turnoverPct}% of the names changed each month.{" "}
           {basket.excessT != null && basket.excessT < 2
             ? "The advantage is suggestive, not statistically conclusive, "
             : "The advantage is statistically visible, "}
-          and all three returns are flattered by testing on today's surviving large companies.
+          and the basket and average-stock returns are flattered by testing on today&apos;s surviving large companies.
           {filtered && " The test used the full universe, not this filtered list."}
         </Typography>
       </CardContent>

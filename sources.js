@@ -44,6 +44,9 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
 let history = null; // { fetchedAt (ms), bySymbol: {SYM: [{ts, firm, grade, action, pt, prior}]} }
 let historyInflight = null;
+let historyRetryAt = 0; // after a failure: when to ask again
+const HISTORY_RETRY_MS = 30 * 60 * 1000;
+const KEEP_LIVE_MS = 6 * 60 * 60 * 1000; // how long a good copy outlives failed requests
 
 const packEvent = (e) => [Math.round(e.ts / 1000), e.firm, e.grade, e.action, e.pt, e.prior];
 const unpackEvent = (a) => ({
@@ -90,8 +93,10 @@ async function refreshHistory(symbols, previous) {
   const arr = await mapWithConcurrency(symbols, 4, fetchGradeHistory);
   const bySymbol = {};
   let got = 0;
+  let failed = 0;
   symbols.forEach((sym, i) => {
     const ev = Array.isArray(arr[i]) ? arr[i] : null;
+    if (!ev) failed++;
     if (ev && ev.length) {
       bySymbol[sym] = ev;
       got++;
@@ -100,9 +105,18 @@ async function refreshHistory(symbols, previous) {
     }
   });
   if (!got) throw new Error("no analyst history returned");
-  const h = { fetchedAt: Date.now(), bySymbol };
+  // many requests failed: use what came, but ask again in half an hour, not tomorrow
+  const partial = failed > symbols.length * 0.1;
+  if (partial) historyRetryAt = Date.now() + HISTORY_RETRY_MS;
+  const h = { fetchedAt: partial ? previous?.fetchedAt || 0 : Date.now(), bySymbol };
   saveHistoryToDisk(h);
   return h;
+}
+
+/** The rating history already held (memory or disk), if it is no older than maxAge. */
+function historyInHand(maxAge) {
+  if (!history) history = loadHistoryFromDisk();
+  return history && Date.now() - history.fetchedAt < maxAge ? history : null;
 }
 
 /**
@@ -113,13 +127,15 @@ async function refreshHistory(symbols, previous) {
 async function getAnalystHistory(symbols) {
   if (!history) history = loadHistoryFromDisk();
   if (history && Date.now() - history.fetchedAt < HISTORY_TTL_MS) return history;
+  if (history && Date.now() < historyRetryAt) return history;
   if (!historyInflight) {
     historyInflight = refreshHistory(symbols, history)
       .then((h) => (history = h))
       .catch(() => {
-        // retry in ~30 min rather than on every screen refresh
-        if (history) history.fetchedAt = Date.now() - HISTORY_TTL_MS + 30 * 60 * 1000;
-        else history = { fetchedAt: Date.now() - HISTORY_TTL_MS + 30 * 60 * 1000, bySymbol: {} };
+        // retry in ~30 min rather than on every screen refresh; the age of the
+        // copy in hand stays what it is
+        historyRetryAt = Date.now() + HISTORY_RETRY_MS;
+        if (!history) history = { fetchedAt: 0, bySymbol: {} };
         return history;
       })
       .finally(() => {
@@ -213,7 +229,7 @@ function parseSurprise(out) {
   if (!rows.length) return null;
   const last = rows[rows.length - 1];
   return {
-    lastPct: round(clamp(last.s * 100, -200, 200), 1),
+    lastPct: round(last.s * 100, 1),
     quarter: new Date(last.q * 1000).toISOString().slice(0, 10),
     beats: rows.filter((h) => h.s > 0).length,
     quarters: rows.length,
@@ -232,7 +248,8 @@ function parseStats(out) {
     pegRatio: round(num(ks.pegRatio)),
     beta: round(num(ks.beta) ?? num(sd.beta)),
     dividendYieldPct: pct(sd.dividendYield),
-    shortPctFloat: pct(ks.shortPercentOfFloat),
+    // Yahoo reports a few thousand shares short for some giants: not credible
+    shortPctFloat: pct(ks.shortPercentOfFloat) >= 0.1 ? pct(ks.shortPercentOfFloat) : null,
     revenueGrowthPct: pct(fin.revenueGrowth),
     earningsGrowthPct: pct(fin.earningsGrowth),
     profitMarginPct: pct(fin.profitMargins),
@@ -240,17 +257,28 @@ function parseStats(out) {
   return Object.values(stats).some((v) => v != null) ? stats : null;
 }
 
+const nyDay = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" });
+/** Calendar day in New York (a bare UTC midnight already means that day). */
+const marketDay = (ms) => (ms % DAY_MS === 0 ? new Date(ms).toISOString().slice(0, 10) : nyDay.format(ms));
+/** Whole calendar days from now to a YYYY-MM-DD date, counted in New York. */
+const daysUntil = (day, now = Date.now()) => Math.round((Date.parse(day) - Date.parse(nyDay.format(now))) / DAY_MS);
+
+/** The new answer, or the last good one while it is recent enough. */
+const orRecent = (fresh, last, now = Date.now()) => fresh || (last && now - last.at < KEEP_LIVE_MS ? last : null);
+
 async function fetchLive(symbol) {
   const out = await quoteSummary(symbol, LIVE_MODULES);
   if (!out) return null;
-  const eRaw = out.calendarEvents?.earnings?.earningsDate?.[0];
-  const eTs = num(eRaw);
+  const cal = out.calendarEvents?.earnings;
+  const eTs = num(cal?.earningsDate?.[0]);
   return {
     analyst: parseAnalyst(out),
     estimates: parseEstimates(out),
     surprise: parseSurprise(out),
     stats: parseStats(out),
-    earningsDate: eTs ? new Date(eTs * 1000).toISOString().slice(0, 10) : null,
+    earningsDate: eTs ? marketDay(eTs * 1000) : null,
+    earningsEstimated: !!cal?.isEarningsDateEstimate, // Yahoo's guess, not announced
+    at: Date.now(),
   };
 }
 
@@ -262,20 +290,28 @@ let inflight = null;
 async function buildFreshInfo(symbols, names) {
   // Session first, so the per-symbol fetches don't each race the handshake.
   const haveSession = await getSession().then(() => true).catch(() => false);
+  // an early second try is for the consensus data only: the news in hand is still fresh
+  const prev = cache.payload;
+  const reuse = prev?.retrySoon && Date.now() - prev.newsAt < FRESH_TTL_MS ? prev : null;
 
   const [liveArr, newsArr, market] = await Promise.all([
     // no session = this host is blocked from consensus data; news still works
     haveSession ? mapWithConcurrency(symbols, 5, fetchLive) : [],
-    mapWithConcurrency(symbols, 6, (sym) => news.fetchCompanyNews(sym, names[sym])),
-    news.fetchMarketNews().catch(() => null),
+    reuse ? [] : mapWithConcurrency(symbols, 6, (sym) => news.fetchCompanyNews(sym, names[sym])),
+    reuse ? reuse.marketNews : news.fetchMarketNews().catch(() => null),
   ]);
 
   const bySymbol = {};
+  const before = cache.payload?.bySymbol || {};
   // news = has headlines; tone = enough listed-newsroom news to score
   const coverage = { analyst: 0, estimates: 0, surprise: 0, news: 0, tone: 0 };
   symbols.forEach((sym, i) => {
-    const a = liveArr[i] && !liveArr[i].error ? liveArr[i] : null;
-    const n = newsArr[i] && !newsArr[i].error && !newsArr[i].failed ? newsArr[i] : null;
+    // one failed request must not wipe what was known minutes ago
+    const a = orRecent(liveArr[i] && !liveArr[i].error ? liveArr[i] : null, before[sym]?.live);
+    const got = newsArr[i];
+    const down = got && (got.error || got.failed || got.searchFailed);
+    const last = down ? orRecent(null, before[sym]?.newsKept) : null;
+    const n = reuse ? before[sym]?.news : last ? last.news : got && !got.error && !got.failed ? got : null;
     if (!a && !n) return;
     bySymbol[sym] = {
       analyst: a?.analyst || null,
@@ -283,7 +319,10 @@ async function buildFreshInfo(symbols, names) {
       surprise: a?.surprise || null,
       stats: a?.stats || null,
       earningsDate: a?.earningsDate || null,
+      earningsEstimated: !!a?.earningsEstimated,
       news: n || null,
+      live: a,
+      newsKept: reuse ? before[sym]?.newsKept || null : last || (n && !down ? { at: Date.now(), news: n } : null),
     };
     if (a?.analyst) coverage.analyst++;
     if (a?.estimates) coverage.estimates++;
@@ -295,16 +334,18 @@ async function buildFreshInfo(symbols, names) {
 
   return {
     fetchedAt: new Date().toISOString(),
-    mode: haveSession ? "consensus" : "news-only",
+    newsAt: reuse ? reuse.newsAt : Date.now(),
+    mode: haveSession || coverage.analyst > 0 ? "consensus" : "news-only",
+    retrySoon: !haveSession && coverage.analyst > 0, // worked before, so likely a blip
     coverage,
     // how many companies' news came from the listed publishers vs the fallback feed
-    newsVia: newsArr.reduce((acc, n) => {
+    newsVia: reuse ? reuse.newsVia : newsArr.reduce((acc, n) => {
       if (n && !n.error && n.via) acc[n.via] = (acc[n.via] || 0) + 1;
       return acc;
     }, {}),
     // companies whose newsroom search did not answer, even after retries
-    newsFailed: symbols.filter((_, i) => newsArr[i] && (newsArr[i].error || newsArr[i].failed || newsArr[i].searchFailed)).length,
-    marketNews: market,
+    newsFailed: reuse ? reuse.newsFailed : symbols.filter((_, i) => newsArr[i] && (newsArr[i].error || newsArr[i].failed || newsArr[i].searchFailed)).length,
+    marketNews: market || orRecent(null, prev?.marketNews),
     bySymbol,
   };
 }
@@ -319,16 +360,11 @@ async function getFreshInfo(symbols, names = {}) {
   if (!inflight) {
     inflight = buildFreshInfo(symbols, names)
       .then((payload) => {
-        cache = { at: Date.now(), payload };
+        cache = { at: payload.retrySoon ? Date.now() - FRESH_TTL_MS + 2 * 60 * 1000 : payload.newsAt, payload };
         return payload;
       })
       .catch(() => {
-        const fallback = cache.payload || {
-          fetchedAt: null,
-          mode: "none",
-          coverage: { analyst: 0, estimates: 0, surprise: 0, news: 0, tone: 0 },
-          bySymbol: {},
-        };
+        const fallback = emptyLayer(); // nothing recent enough is left to show
         // brief negative cache so a dead network doesn't hammer the endpoints
         cache = { at: Date.now() - FRESH_TTL_MS + 2 * 60 * 1000, payload: fallback };
         return fallback;
@@ -340,9 +376,26 @@ async function getFreshInfo(symbols, names = {}) {
   return inflight;
 }
 
+const emptyLayer = () => ({
+  fetchedAt: null,
+  mode: "none",
+  coverage: { analyst: 0, estimates: 0, surprise: 0, news: 0, tone: 0 },
+  bySymbol: {},
+});
+/** What is known right now, without waiting; loading = a newer answer is on its way. */
+const freshNow = () => ({ ...(cache.payload || emptyLayer()), loading: !!inflight });
+/** Changes whenever a new live layer has landed. */
+const freshStamp = () => cache.payload?.fetchedAt || null;
+
 module.exports = {
+  freshNow,
+  freshStamp,
+  daysUntil,
+  marketDay,
+  orRecent,
   getFreshInfo,
   getAnalystHistory,
+  historyInHand,
   MIN_ANALYSTS,
   // exported for tests
   parseEstimates,

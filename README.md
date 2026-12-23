@@ -19,9 +19,10 @@ retrains once per trading day, has a light/dark theme, a Shariah-compliant
 filter, and keeps a forward-only **live track record** of its own picks.
 
 > ⚠️ **Not financial advice, and deliberately honest about its limits.** The
-> edge is real but small: the top-ranked fifth beat the bottom fifth by roughly
-> 1% a month in testing, and a top-ranked stock is only slightly more likely
-> than not to beat the average. Any single stock can land far from its
+> measured edge is small and may partly be luck: the top-ranked fifth beat the
+> bottom fifth by a little under 1% a month in testing (t about 1.6), and even a
+> top-ranked stock has only about a 50% chance of beating the average stock (a
+> typical one: about 48%). Any single stock can land far from its
 > prediction. Past performance never guarantees future results.
 
 ## What the evidence says (the honest part)
@@ -34,11 +35,14 @@ fully matured before that year began.
 | Ranking | Rank IC | Top − bottom fifth | Years positive |
 | --- | --- | --- | --- |
 | Previous engine (pooled logistic, 14 raw features) | 0.005 | −0.03 %/mo | — |
-| **Price model** (this version) | 0.026 (t 2.4) | +0.81 %/mo (t 2.2) | 6 of 7 |
-| **Price model + analyst targets/ratings** (live rank) | 0.028 (t 2.6) | +0.94 %/mo (t 2.3) | 6 of 7 |
+| **Price model** (this version) | 0.026 (t 1.8) | +0.81 %/mo (t 1.5) | 6 of 7 |
+| **Price model + analyst targets/ratings** (live rank) | 0.028 (t 1.9) | +0.94 %/mo (t 1.7) | 6 of 7 |
 
 (Figures as measured when this version shipped; the app recomputes and
-displays the current ones on every retrain.)
+displays the current ones on every retrain. The t-values average all 21
+possible start days of a monthly test; an earlier version used a single start
+day, which happened to look better, at 2.2 to 2.6. A value of 2 or more is
+usually taken as unlikely to be luck.)
 
 What that taught us:
 
@@ -74,7 +78,7 @@ same walk-forward test. None beat the simple model, so none is used:
 | Gradient-boosted trees (depth 3–4, 100–150 trees) | IC 0.000–0.009 |
 | Training on ~450 S&P 500 stocks instead of 126 | IC 0.020 |
 | Ensemble of models trained on 5/10/21/63-day horizons | IC 0.025 |
-| Market-regime interaction terms | IC 0.028, but t-stat fell from 2.4 to 0.9 |
+| Market-regime interaction terms | IC 0.028, but t-stat fell to 0.9 (from 2.4, on the start day used then) |
 | Post-earnings drift (≈40,000 dated EPS surprises + price reaction) | IC ≈ 0.00; no gain when blended |
 | Penalising "already ran up" stocks (high RSI, far above 20-day average) | they did not do worse afterwards |
 
@@ -89,12 +93,13 @@ What did hold up, and was added:
 
 - **A top-10 basket back-test.** The edge only exists across a group of
   picks. Re-forming an equal-weight top-10 basket every month out-of-sample,
-  net of 0.1% costs per trade, it beat the average stock by about 1 %/month
-  and did so in ~58% of months — while still losing money in about one month
-  in three, with a worst month near −31%.
+  net of 0.1% costs per trade, it beat the average stock by 0.8–0.9 %/month
+  (t 1.5–1.8) and did so in 56–58% of months, while still losing money in about
+  one month in three, with a worst month of −32% and a deepest fall from a peak
+  of about −34%, much like the average stock and the index.
 - **A market-risk gauge.** Where S&P 500 volatility sits within its own past
   year reliably predicts how rough the next month is (a 5%+ fall happened
-  after 27% of "stressed" readings vs 13% of "calm" ones). It says little
+  after 32% of "stressed" readings vs 16% of "calm" ones). It says little
   about direction, and the app shows both facts.
 
 **Known limitation — survivorship.** Because the universe is today's large
@@ -147,7 +152,7 @@ planted signal out-of-sample, and reports *no* edge on pure noise.
   return by ranked fifth, the top-minus-bottom spread **in each test year**
   (including the losing one), the t-stat, and a plain verdict (modest / weak /
   no edge). Then how each layer is treated: volatility forecast (reliable),
-  analyst layer (tested), live tilt (untested), absolute direction (not
+  analyst layer (tested), live adjustment (untested), absolute direction (not
   predicted), and the survivorship caveat.
 - **In the news** — market headlines from the listed newsrooms with their
   tone, and which sectors the week's company news has been unkind or kind to
@@ -160,14 +165,17 @@ planted signal out-of-sample, and reports *no* edge on pure noise.
   did in the walk-forward test: advantage over the average stock, share of
   winning and losing months, worst month and deepest fall.
 - **Live track record** — the app's own daily rankings scored 21 trading days
-  later from real prices, with the same days re-scored *without* the live tilt
-  so you can see whether the tilt earns its place.
+  later from real prices, with the same days re-scored *without* the live
+  adjustment so you can see whether it earns its place. Each day keeps the last
+  ranking made while the market was open. One first seen after the close is
+  scored from the next day's close, the first price anyone could have paid.
 - **Top ranked / Bottom ranked cards** — price and day change, sparkline, the
   three prediction numbers, the final-rank percentile, the real-world facts
   (analysts, target upside, EPS revisions, last earnings surprise, news tone),
-  an earnings-soon chip, and the factors lifting (▲) or lowering (▼) the rank.
+  an earnings-soon chip, a warning when the stock has already risen 10% or more
+  in the past week or month, and the factors lifting (▲) or lowering (▼) the rank.
 - **Stock detail** (tap any card or row) — the prediction in words, how the
-  rank is built layer by layer, every model factor with its share, analyst
+  rank is built layer by layer, the largest model factors with their share, analyst
   consensus / target range / the latest broker actions, estimate revisions,
   key facts (market cap, P/E, growth, margins, short interest, 52-week range)
   and linked headlines with their tone.
@@ -199,13 +207,16 @@ for later splits, and a day only ever sees events published before its open.
 The model percentile and this analyst percentile are blended 80/20 **only if
 the blend ranked at least as well in the same walk-forward test**.
 
-**3. Live tilt (up to 15%).** EPS-estimate revisions over the last 30 days
-(breadth and size — no free history to test) and news tone (tested, weak —
-see *News* below). The weight is scaled down for a stock that has only part of
-this information, and the live track record scores the ranking with and
-without the tilt. (The latest earnings
-surprise used to be part of this tilt; once it could be tested it showed no
-predictive value here, so it is displayed but no longer moves the rank.)
+**3. Live adjustment (up to 15%).** EPS-estimate revisions over the last 30
+days (breadth and size — no free history to test). The weight is the same for
+every stock, and one without recent revisions counts as average, so a failed
+request never lifts a stock past its peers. The live track record scores the
+ranking with and without it. Where estimates are unavailable (see
+*Datacenter-IP fallback*) there is no adjustment, and the tested ranking is
+shown unchanged. The latest earnings surprise and news tone used to be part of
+this; once properly tested neither predicted the next month, so both are
+displayed but no longer move the rank. The top-10 basket always uses the tested
+ranking, without the adjustment.
 
 ### News
 
@@ -218,7 +229,8 @@ Finance's ticker feed is added, labelled as such and **for reading only**: it
 mixes in promotional pieces and was not part of the back-test, so it never
 counts towards the tone or the rank. Market headlines come from the CNBC and WSJ Markets feeds and the
 Google News business section, filtered the same way. Quote pages and
-automated "stock outperforms competitors" recaps are discarded.
+automated "stock outperforms competitors" recaps are discarded, and so are paid
+company announcements.
 
 **How a headline is read** (`news.js`). Events first — earnings versus
 expectations, guidance changes, analyst actions, regulatory and legal news,
@@ -227,35 +239,45 @@ contracts, buybacks and dividends, management exits — then price commentary
 
 - In "Intel wins China orders as Nvidia falters" only the clause naming the
   company counts, so it is good news for one and bad for the other.
-- A real event in an article that *mentions* the company without naming it in
-  the headline (a sector-wide export rule, a tariff) counts at half weight.
-- A bank quoted as an analyst ("JPMorgan upgrades X") is not news about the
-  bank; a probe *ending* is good news; questions and "could/might" headlines
-  are discounted.
+- Only headlines that *name* the company count. Stories that merely mention it
+  said little about its share price, so they are listed (as "wider story")
+  only when there is little else, and never scored.
+- Names that are also ordinary words are checked: a travel visa is not Visa,
+  the rainforest is not Amazon, and "ups" in lower case is not UPS.
+- A bank giving its opinion ("JPMorgan upgrades X", "Citi sees...") is not news
+  about the bank; winning a lawsuit or a probe *ending* is good news; "to buy"
+  is a deal unless someone is rating the stock; questions and "could/might"
+  headlines are discounted.
 
 **What it is worth — tested.** Google News can be searched by date, so the
-scorer was back-tested on 60 monthly snapshots over five years (≈333,000
-headlines, 7,558 stock-months), using only headlines dated *before* each
-ranking day:
+reader was back-tested on monthly snapshots over five years. Google ignored the
+date range for many searches, so of 333,000 headlines collected only the 88,000
+dated within the seven days *before* each ranking day are used (about
+12,700 of them name the company). 54 months had at least 15 companies with a
+tone, 1,387 company-months in all:
 
 | Question | Result |
 | --- | --- |
-| Does tone match what the stock did that same week? | Yes, strongly: rank correlation 0.15 (t 6.6) |
-| Does tone predict the *next* month? | Barely: 0.03 (t 1.1, not significant) |
-| Does adding it to the rank help? | No real change: IC 0.036 → 0.037 |
-| Did top-ranked picks under negative news do worse? | No: +1.5% vs the average stock (t 1.3) |
-| Stocks that rose with *no* news | Faded: −0.5% vs average next month (t −2.0) |
+| Does tone match what the stock did that same week? | Yes: rank correlation 0.21 (t 7.9), or 0.13 (t 4.4) without headlines that only report the price move |
+| Does tone predict the *next* month? | No: −0.02 (t −0.8) |
+| Does adding it to the rank help? | No: IC 0.054 with or without it (37 months) |
+| Did top-ranked picks under negative news do worse? | No: +0.9% vs the average stock (t 0.8) |
 
-In plain words: reputable news is in the price within a day. It explains why
-a stock just moved far better than it predicts where it goes next. So the app
-uses news mainly to **show and explain** — the "In the news" card, sector
-roll-up and per-stock headlines with publisher and event type — and lets it
-nudge the rank only slightly. (Caveat: Google's index of older articles is
-thinner than today's feed, so the test saw fewer headlines per stock than the
-live app does.)
+(Figures published earlier, 0.15 and 0.03, counted headlines more loosely. So
+did a claim that stocks rising *without* news faded afterwards; it did not hold
+up, t −1.0, and has been withdrawn.)
 
-A keyword reader will still misjudge some headlines; irony, multi-company
-stories and unusual phrasing are beyond it.
+In plain words: reputable news is in the price within a day. It explains why a
+stock just moved, not where it goes next. So the app uses news to **show and
+explain**: the "In the news" card, the sector roll-up and per-stock headlines
+with publisher and event type. It does not move the rank. (Caveat: Google's
+index of older articles is thinner than today's feed, so the test saw fewer
+headlines per stock than the live app does.)
+
+A keyword reader still misjudges some headlines; irony, multi-company stories
+and unusual phrasing are beyond it. On 300
+headlines it had not been tuned on it read about 8 in 10 correctly, and where it
+named the kind of event, about 7 in 10 of those labels were right.
 
 ### Company financials (SEC filings)
 
@@ -299,8 +321,9 @@ within a week for all but a handful.
 loss; no return on equity or price/book when liabilities exceed assets; no
 profit growth when last year was a loss or included a business since sold; no
 free cash flow for banks and brokers (theirs follows deposits and trading) or
-where investment spending is not reported in a standard form; no company value
-for Charter, where partners hold a large stake outside the filed share count.
+where investment spending is not reported in a standard form, or after a
+spin-off that makes its yearly figures inconsistent; no multiples
+of company value for Charter, where partners hold a large stake outside the filed share count.
 
 **What they are worth for the rank — tested.** Fifteen ratios were rebuilt as
 they stood on each past day and run through the same 7-year walk-forward test
@@ -313,8 +336,11 @@ within sectors):
 | Quality (profitability, returns on capital) | −0.011 | −0.9 |
 | Growth (sales, profit) | +0.016 | +0.9 |
 | Conservative (low asset growth, buybacks, low accruals) | +0.004 | +0.3 |
-| Price model alone | +0.026 | +2.4 |
-| Price model + all 15 ratios | +0.019 | +1.6 |
+| Price model alone | +0.026 | +2.4 * |
+| Price model + all 15 ratios | +0.019 | +1.6 * |
+
+(\* measured from a single start day per month; averaged over all start days the
+price model alone is 1.8.)
 
 Nothing was significant at 1, 3, 6 or 12 months, and adding the ratios made
 the ranking worse. That is what research would lead you to expect for 126 of
@@ -331,8 +357,9 @@ live stock's expected edge and odds from it. Most of the edge sits at the
 extremes, which is why mid-ranked stocks show close to zero.
 
 **Expect a dip after buying.** A stock trading below the purchase price soon
-after you buy is common: in the test about 54% of all stock-months traded 3%
-or more below the entry price at some point, and about 30% of those still
+after you buy is common: in the test about 64% of all stock-months traded 3%
+or more below the entry price at some point (counting intraday lows), and about
+37% of those still
 finished the month above it (the app shows the current figures). Each stock shows its own typical dip and the 1-in-5 bad
 case, scaled to its volatility. Whether a stock had *already run up* (high
 RSI, far above its 20-day average, big 1-month gain) was tested as a warning
@@ -342,8 +369,8 @@ applied.
 **Risk and range.** Predicted volatility is the average of 1- and 3-month
 realised volatility (out-of-sample R² ≈ 0.38). Because returns are fat-tailed,
 the "typical move" and the 80% price range use multipliers measured in the
-test so they cover the stated share of outcomes, rather than assuming a
-normal distribution.
+test so they cover the stated share of outcomes, separately for low, medium and
+high-risk stocks, rather than assuming a normal distribution.
 
 ## Data and refresh
 
@@ -356,20 +383,26 @@ above.
 | 10 years of daily bars + splits | every ~12 h | training, validation |
 | Last 5 bars (live price when open) | every 5 min | re-scoring today's cross-section |
 | Dated analyst rating / target history | ~daily, cached on disk | validated analyst layer |
-| Consensus, estimates, earnings, key stats | every 30 min | live tilt + displayed facts |
-| Company and market headlines (listed newsrooms only) | every 30 min | news card, per-stock headlines, small tilt |
+| Consensus, estimates, earnings, key stats | every 30 min | live adjustment + displayed facts |
+| Company and market headlines (listed newsrooms only) | every 30 min | news card, per-stock headlines (shown, not ranked on) |
 | SEC filings: reported financials and recent filings | daily, in the background | per-stock financials (shown, not ranked on) |
 
 The model retrains whenever a new trading day has completed (a couple of
 seconds). While the market is open the last bar is the live price; its
 partial-day volume is ignored. If a refresh is slow or fails, the last good
-scan is served and flagged rather than an error.
+scan is served and flagged rather than an error. Prices never wait more than a
+few seconds for news; it is filled in when it arrives. (Only the very first
+start, or one after days off, waits for the rating history, up to a minute.) A stock whose download
+failed keeps its last good history, is marked, and is retried; one whose history
+was restated by a split or spin-off is downloaded again on its own, and left out
+while its prices contradict each other. No ranking is made with current prices
+for fewer than 80% of the stocks.
 
 **Datacenter-IP fallback.** Some hosts (e.g. Render/AWS) get 429 from Yahoo's
 crumb endpoint, which blocks consensus, estimates and the analyst history. On
-such hosts the engine ranks on the price model alone (still validated), the
-live tilt uses news tone only, and analyst ratings and estimates are left
-blank. (Yahoo's *insights* endpoint used to offer one provider's rating
+such hosts the engine ranks on the price model alone (still validated),
+so what it shows is exactly the tested ranking, and analyst ratings and
+estimates are left blank. (Yahoo's *insights* endpoint used to offer one provider's rating
 without a crumb; it no longer returns ratings.) Company financials, news and
 estimated results dates still work there.
 
@@ -409,8 +442,9 @@ track record will not accumulate there, and the app says so — attach a persist
 - **Horizon, walk-forward folds, ridge strength, analyst blend weight:**
   constants at the top of `engine.js` (`HORIZON`, `FOLD_BARS`, `MAX_FOLDS`,
   `RIDGE_LAMBDA`, `ANALYST_BLEND`).
-- **Live-tilt weight and lean size:** `LIVE_TILT` (default 0.15; set 0 to rank
-  on validated layers only) and `TIER_QUANTILE` in `server.js`.
+- **Live-adjustment weight and group size:** `LIVE_TILT` (default 0.15; set 0 to rank
+  on validated layers only) in `server.js`, and
+  `TIER_QUANTILE` in both `server.js` and `src/summary.js`.
 - **Refresh cadence:** `CACHE_TTL_MS` / `FULL_REFRESH_MS` in `server.js`,
   `AUTO_REFRESH_SECONDS` in `src/App.jsx`, and the TTLs in `sources.js`.
 - **Port / data directory:** `PORT=8080 DATA_DIR=/var/data node server.js`.

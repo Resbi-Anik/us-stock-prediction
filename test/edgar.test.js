@@ -494,3 +494,40 @@ test("12-month sales never mix a restated year with the original", () => {
   assert.equal(sales(15.34, 11.42, 10.12, 11.07).sales, null);
   assert.equal(sales(100, 75, 75.2, 80), null); // not restated
 });
+
+test("a stated total below an earlier part of the same year is not the total", () => {
+  // BlackRock 2024: the annual report tags only part of its sales "Revenues"
+  const contract = "RevenueFromContractWithCustomerExcludingAssessedTax";
+  const json = {
+    facts: {
+      "us-gaap": {
+        Revenues: usd([
+          row("2024-01-01", "2024-09-30", 14730, "2024-11-06"),
+          row("2024-01-01", "2024-12-31", 12794, "2025-02-25", "10-K"),
+        ]),
+        [contract]: usd([row("2024-01-01", "2024-12-31", 20407, "2025-02-25", "10-K")]),
+      },
+    },
+  };
+  const year = (j) => ED.extractFacts(j).flows.revenue.find((r) => r[1] === d("2024-12-31"))[2];
+  assert.equal(year(json), 20407);
+  json.facts["us-gaap"].Revenues.units.USD[1].val = 19000; // a plausible total stays the total
+  assert.equal(year(json), 19000);
+});
+
+test("outside partners' share is neither debt nor the shareholders' equity", () => {
+  const inst = (val) => usd([{ end: "2025-09-30", val, filed: "2025-11-01", form: "10-Q" }]);
+  const all = "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest";
+  const snap = (j) => ED.snapshot(ED.prepare(ED.extractFacts(j)), d("2025-11-02"));
+  const a = company(); // assets 1000, shareholders' equity 400
+  a.facts["us-gaap"][all] = inst(550);
+  assert.deepEqual([snap(a).liabilities, snap(a).equity], [450, 400]);
+  const b = company(); // only the total is filed
+  delete b.facts["us-gaap"].StockholdersEquity;
+  b.facts["us-gaap"][all] = inst(550);
+  b.facts["us-gaap"].MinorityInterest = inst(150);
+  assert.deepEqual([snap(b).liabilities, snap(b).equity], [450, 400]);
+  // the partners' share is filed once a year only: the last one is used
+  b.facts["us-gaap"].MinorityInterest = usd([{ end: "2024-12-31", val: 140, filed: "2025-02-15", form: "10-K" }]);
+  assert.equal(snap(b).equity, 410);
+});

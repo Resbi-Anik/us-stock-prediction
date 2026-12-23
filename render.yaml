@@ -6,7 +6,8 @@ services:
     runtime: node
     plan: free
     buildCommand: npm ci && npm run build
-    startCommand: node server.js
+    # the free plan stops a service above 512 MB: have memory cleaned up early
+    startCommand: node --max-old-space-size=224 --max-semi-space-size=8 server.js
     healthCheckPath: /api/health
     autoDeploy: true
     envVars:

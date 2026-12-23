@@ -1,7 +1,7 @@
 {
   "name": "Weekly Picks — US Stocks",
   "short_name": "Weekly Picks",
-  "description": "Weekly buy/sell candidates for US stocks with backtested prediction rates",
+  "description": "Large US stocks ranked for the next month, with how such rankings did in a 7-year test",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#f9f9f7",

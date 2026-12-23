@@ -34,13 +34,38 @@ export function fmtCap(v) {
 export function verdictMeta(verdict) {
   switch (verdict) {
     case "BUY":
-      return { label: "BUY LEAN", color: "success" };
+      return { label: "TOP RANKED", color: "success" };
     case "SELL":
-      return { label: "AVOID", color: "error" };
+      return { label: "LOW RANKED", color: "error" };
     default:
-      return { label: "NEUTRAL", color: "default" };
+      return { label: "MIDDLE", color: "default" };
   }
 }
+
+const RUN_UP_PCT = 10;
+/** A stock that has already risen a lot: { text, short, week: only within the week }, or null. */
+export function runUp(s) {
+  if (s.chg20d >= RUN_UP_PCT) {
+    const n = Math.round(s.chg20d);
+    return { text: `${n}% in the past month`, short: `▲${n}% mo` };
+  }
+  if (s.chg5d >= RUN_UP_PCT) {
+    const n = Math.round(s.chg5d);
+    return { text: `${n}% in the past week${s.chg20d < 0 ? ", after a fall over the month" : ""}`, short: `▲${n}% wk`, week: true };
+  }
+  return null;
+}
+
+/** Yearly growth of a figure that was positive a year earlier; extreme percentages are put in words. */
+export const fmtGrowth = (v) =>
+  v < -100 ? "fell to a loss" : v > 300 ? `${(1 + v / 100).toFixed(v > 1000 ? 0 : 1)}× the year before` : fmtPct(v);
+
+/** 0.035 -> "3.5%", 0.15 -> "15%". */
+export const fmtWeight = (w) => +((w || 0) * 100).toFixed(1) + "%";
+
+const TILT_INPUTS = { estimates: "changes in profit estimates", news: "news tone", analysts: "analyst ratings" };
+/** What the live adjustment is made of on this server. */
+export const tiltInputs = (keys) => (keys || []).map((k) => TILT_INPUTS[k]).filter(Boolean).join(", ");
 
 /** Risk tier -> label + MUI color (always paired with the text label). */
 export function riskMeta(tier) {
@@ -54,13 +79,13 @@ export function riskMeta(tier) {
   }
 }
 
-/** Analyst recommendation mean (1 strong buy … 5 sell) -> label + tone. */
+/** Analyst recommendation mean (1 strong buy … 5 sell) -> label + tone, cut where Yahoo cuts it. */
 export function analystMeta(a) {
   if (!a || a.recMean == null) return null;
   const m = a.recMean;
   const label =
-    m <= 1.6 ? "Strong Buy" : m <= 2.4 ? "Buy" : m <= 3.4 ? "Hold" : m <= 4.2 ? "Sell" : "Strong Sell";
-  return { label, tone: m <= 2.4 ? 1 : m <= 3.4 ? 0 : -1 };
+    m <= 1.5 ? "Strong Buy" : m <= 2.5 ? "Buy" : m <= 3.5 ? "Hold" : m <= 4.5 ? "Sell" : "Strong Sell";
+  return { label, tone: m <= 2.5 ? 1 : m <= 3.5 ? 0 : -1 };
 }
 
 /** News sentiment (−1…1) -> short label + tone for coloring. */
@@ -105,14 +130,17 @@ export function estimatesMeta(e) {
   const hasCounts = e.up30 + e.down30 > 0;
   const lean = e.breadth ?? (e.chg30Pct != null ? Math.sign(e.chg30Pct) * 0.5 : 0);
   return {
+    // for sorting: the balance of the counts shown, or the direction when there are none
+    order: hasCounts ? (e.up30 - e.down30) / (e.up30 + e.down30) : lean,
     label: hasCounts ? `${e.up30}↑ ${e.down30}↓` : fmtPct(e.chg30Pct),
     tone: lean > 0.2 ? 1 : lean < -0.2 ? -1 : 0,
   };
 }
 
-/** Best available price-target upside: live consensus, else point-in-time median. */
+/** Best available price-target upside: live consensus, else point-in-time median (unless capped for ranking). */
 export function targetUpside(s) {
-  return s.analyst?.targetUpsidePct ?? s.analystPit?.upsidePct ?? null;
+  const pit = s.analystPit?.upsidePct;
+  return s.analyst?.targetUpsidePct ?? (pit != null && pit < 80 && pit > -50 ? pit : null);
 }
 
 export function marketStateLabel(state, liveBar) {
@@ -147,11 +175,18 @@ export function summarize(s, model) {
       : s.verdict === "SELL"
       ? `Ranked #${s.rank} of ${s.rankTotal}, in the bottom fifth.`
       : `Ranked #${s.rank} of ${s.rankTotal}, mid-pack.`;
+  // the figures belong to the TESTED rank, which can differ from the final one
+  const outcome =
+    p.edgePct == null
+      ? ""
+      : Math.abs(p.edgePct) < 0.1
+      ? "did about the same as the average stock"
+      : `${p.edgePct > 0 ? "beat" : "trailed"} the average stock by about ${Math.abs(p.edgePct).toFixed(2)}%`;
   const evidence =
-    p.edgePct != null && p.pBeat != null
-      ? ` In the ${years ? years + "-year " : ""}walk-forward test, stocks ranked like this went on to ${
-          p.edgePct >= 0 ? "beat" : "trail"
-        } the average stock by about ${Math.abs(p.edgePct).toFixed(2)}% over the next month, beating it ${p.pBeat.toFixed(0)}% of the time.`
+    outcome && p.pBeat != null
+      ? ` Its tested rank is ${Math.round(s.validatedPct)} out of 100: in the ${years ? years + "-year " : ""}walk-forward test, stocks with that rank ${outcome} over the next month, and came out ahead of it ${p.pBeat.toFixed(0)}% of the time.${
+          p.pBeat < 50 ? " (A few big winners pull the average up, so fewer than half of all stocks beat it.)" : ""
+        }`
       : "";
   return `${where}${evidence} A typical month moves it about ±${s.expectedRangePct}% (${s.riskTier.toLowerCase()} risk).`;
 }

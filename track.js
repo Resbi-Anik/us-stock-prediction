@@ -3,12 +3,14 @@
  *
  * Each trading day the screener snapshots its ranking: for every stock, the
  * lean it showed, the final (live-tilted) score and the validated score before
- * the live tilt. A snapshot is rewritten on every refresh of the same trading
- * day, so what is kept is the ranking as it stood at that day's close.
+ * the live tilt. While the market is open the day's snapshot is rewritten on
+ * every refresh; after the close it is frozen, because news and ratings that
+ * come out later must not improve a ranking scored from that close. A ranking
+ * first seen after the close (no `live` mark) is scored from the NEXT close.
  *
  * Scoring is HONEST and forward-only: a snapshot matures once 21 further
  * trading days of prices exist, and is then scored from the dividend-adjusted
- * price history itself (close of the snapshot day -> close 21 bars later). No
+ * price history itself (starting close -> close 21 bars later). No
  * later snapshot is needed, so gaps in uptime don't break the record. Two
  * rankings are scored side by side — the one shown, and the same ranking
  * without the live tilt — which is the only way to learn whether the
@@ -29,12 +31,25 @@ function load() {
   return data && Array.isArray(data.snapshots) ? data : { snapshots: [] };
 }
 
-/** Record (or refresh) the snapshot for one trading day. */
-function record(asOfDate, stocks) {
+/**
+ * Which snapshots to keep after seeing `snap`: one per day, and one taken
+ * during the session is never replaced by a later one.
+ */
+function keep(snapshots, snap) {
+  const i = snapshots.findIndex((s) => s.date === snap.date);
+  if (i >= 0 && !snap.live && snapshots[i].live) return snapshots;
+  const out = snapshots.filter((_, j) => j !== i);
+  out.push(snap);
+  return out.sort((a, b) => (a.date < b.date ? -1 : 1)).slice(-MAX_SNAPSHOTS);
+}
+
+/** Record the ranking for one trading day; `live` = its session is still open. */
+function record(asOfDate, stocks, { live = false } = {}) {
   if (!asOfDate || !stocks || !stocks.length) return;
   const data = load();
   const snap = {
     date: asOfDate,
+    ...(live ? { live: true } : {}),
     picks: stocks.map((s) => ({
       sym: s.symbol,
       price: s.price,
@@ -43,14 +58,8 @@ function record(asOfDate, stocks) {
       v: s.validatedPct, // validated score before the live tilt
     })),
   };
-  const i = data.snapshots.findIndex((s) => s.date === asOfDate);
-  if (i >= 0) data.snapshots[i] = snap;
-  else data.snapshots.push(snap);
-  data.snapshots.sort((a, b) => (a.date < b.date ? -1 : 1));
-  if (data.snapshots.length > MAX_SNAPSHOTS) {
-    data.snapshots = data.snapshots.slice(-MAX_SNAPSHOTS);
-  }
-  store.writeJson(FILE, data);
+  const snapshots = keep(data.snapshots, snap);
+  if (snapshots !== data.snapshots) store.writeJson(FILE, { ...data, snapshots });
 }
 
 /** Top-minus-bottom return and rank IC of one score over one matured snapshot. */
@@ -72,8 +81,9 @@ function scoreRanking(rows, key) {
 
 /**
  * Aggregate realised forward performance across matured snapshots.
- * forwardReturn(symbol, date) -> the stock's return over the horizon starting
- * at that date's close, or null while it has not matured.
+ * forwardReturn(symbol, date, late) -> the stock's return over the horizon
+ * starting at that date's close (the next one when late), or null while it has
+ * not matured.
  */
 function summary(forwardReturn) {
   const snaps = load().snapshots;
@@ -85,7 +95,7 @@ function summary(forwardReturn) {
   for (const S of snaps) {
     const rows = [];
     for (const p of S.picks) {
-      const ret = forwardReturn(p.sym, S.date);
+      const ret = forwardReturn(p.sym, S.date, !S.live);
       if (ret != null) rows.push({ ret, c: p.c, v: p.v });
     }
     // older snapshots stored only the lean, not scores
@@ -119,4 +129,4 @@ function summary(forwardReturn) {
   };
 }
 
-module.exports = { record, summary, scoreRanking };
+module.exports = { record, summary, scoreRanking, keep };

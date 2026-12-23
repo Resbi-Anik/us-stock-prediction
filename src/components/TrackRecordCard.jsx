@@ -47,7 +47,7 @@ export default function TrackRecordCard({ track, horizonDays = 21 }) {
             </Box>
             {tiltHelps != null && (
               <Typography sx={{ fontSize: "0.68rem", color: "text.secondary", mt: 1 }}>
-                Without the live tilt the same days would have scored <b>{fmt(track.untiltedSpread)}</b> — so far the tilt has{" "}
+                Without the live adjustment the same days would have scored <b>{fmt(track.untiltedSpread)}</b>, so it has so far{" "}
                 <Box component="b" sx={{ color: tone(tiltHelps) }}>
                   {tiltHelps >= 0 ? "helped" : "hurt"} by {Math.abs(tiltHelps).toFixed(2)} pts
                 </Box>
@@ -66,7 +66,7 @@ export default function TrackRecordCard({ track, horizonDays = 21 }) {
             Recording live since <b>{track.firstDate}</b> — {track.snapshots} daily ranking
             {track.snapshots === 1 ? "" : "s"} saved. Each one is scored from real prices once{" "}
             <b>{horizonDays} trading days</b> have passed, so the first result appears about a month after the first
-            snapshot. It also scores the ranking with and without the live tilt, to show whether the tilt earns its place.
+            snapshot. It also scores the ranking with and without the live adjustment, to show whether it earns its place.
           </Typography>
         )}
       </CardContent>

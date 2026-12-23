@@ -102,13 +102,13 @@ export default function SummaryCard({ summary, scanned, market }) {
           <Tile value={summary.avgExpectedRange != null ? "±" + summary.avgExpectedRange + "%" : "–"} label="avg 1-mo range" />
         </Box>
         <Typography sx={{ fontSize: "0.72rem", color: "text.secondary" }}>
-          {scanned} stocks ranked against each other. Avg move this week:{" "}
+          {scanned} stocks ranked against each other. Avg move, past 5 trading days:{" "}
           <Box component="b" sx={{ color: deltaColor(theme, summary.avgWeekMove) }}>
             {fmtPct(summary.avgWeekMove)}
           </Box>
           {summary.top && (
             <>
-              {" "}· Strongest: <b>{summary.top.symbol}</b>
+              {" "}· Top-ranked: <b>{summary.top.symbol}</b>
             </>
           )}
           .

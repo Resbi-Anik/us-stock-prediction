@@ -44,7 +44,13 @@ function httpGet(url, { cookie, maxRedirects = 3, collect, timeout = 20000 } = {
           maxRedirects > 0
         ) {
           res.resume();
-          const next = new URL(res.headers.location, url).toString();
+          let next;
+          try {
+            next = new URL(res.headers.location, url).toString();
+          } catch {
+            reject(new Error("bad redirect"));
+            return;
+          }
           resolve(httpGet(next, { cookie, maxRedirects: maxRedirects - 1, collect, timeout }));
           return;
         }
@@ -54,8 +60,12 @@ function httpGet(url, { cookie, maxRedirects = 3, collect, timeout = 20000 } = {
           resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString("utf8") })
         );
         res.on("error", reject);
+        res.on("aborted", () => reject(new Error("connection closed early")));
       }
     );
+    // `timeout` only covers silence; a trickling answer must end too
+    const overall = setTimeout(() => req.destroy(new Error("timeout")), timeout * 2);
+    req.on("close", () => clearTimeout(overall));
     req.on("timeout", () => req.destroy(new Error("timeout")));
     req.on("error", reject);
   });
@@ -163,6 +173,7 @@ const isoDay = (tsSec) => new Date(tsSec * 1000).toISOString().slice(0, 10);
  *  closes  — split-adjusted close (what a quote screen shows)
  *  adj     — split- AND dividend-adjusted close (total return; used for every
  *            return/feature calculation so dividend payers aren't penalised)
+ *  lows    — split-adjusted intraday low (how far below entry a stock traded)
  *  splits  — [{date, ratio}] inside the range (to restate old price targets)
  *  quote   — live price + regular-session window, for market-state / partial-bar
  *            detection
@@ -179,6 +190,7 @@ async function fetchHistory(symbol, range = "10y") {
   const dates = [];
   const closes = [];
   const adj = [];
+  const lows = [];
   const volumes = [];
   for (let i = 0; i < result.timestamp.length; i++) {
     const c = q.close[i];
@@ -187,12 +199,14 @@ async function fetchHistory(symbol, range = "10y") {
     if (dates.length && dates[dates.length - 1] === d) {
       // duplicate bar for the same session (Yahoo sometimes appends the live
       // quote as an extra row) -> keep the later one
-      dates.pop(); closes.pop(); adj.pop(); volumes.pop();
+      dates.pop(); closes.pop(); adj.pop(); lows.pop(); volumes.pop();
     }
     dates.push(d);
     closes.push(c);
     const a = adjArr ? adjArr[i] : null;
     adj.push(a != null && a > 0 ? a : c);
+    const lo = q.low?.[i];
+    lows.push(lo > 0 && lo <= c ? lo : c);
     volumes.push(q.volume[i] || 0);
   }
   if (!dates.length) throw new Error(`empty history for ${symbol}`);
@@ -207,6 +221,7 @@ async function fetchHistory(symbol, range = "10y") {
     dates,
     closes,
     adj,
+    lows,
     volumes,
     splits,
     quote: {

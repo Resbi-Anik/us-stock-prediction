@@ -3,13 +3,14 @@ import CardContent from "@mui/material/CardContent";
 import Typography from "@mui/material/Typography";
 import Chip from "@mui/material/Chip";
 import Box from "@mui/material/Box";
+import ButtonBase from "@mui/material/ButtonBase";
 import Stack from "@mui/material/Stack";
 import Divider from "@mui/material/Divider";
 import LinearProgress from "@mui/material/LinearProgress";
 import { useTheme } from "@mui/material/styles";
 import Sparkline from "./Sparkline.jsx";
 import {
-  fmtPct, fmtPrice, fmtPriceShort, verdictMeta, riskMeta, analystMeta, newsMeta, estimatesMeta, targetUpside, eventLabel, mainEvent,
+  fmtPct, fmtGrowth, fmtPrice, fmtPriceShort, verdictMeta, riskMeta, analystMeta, newsMeta, estimatesMeta, targetUpside, eventLabel, mainEvent, runUp,
 } from "../format.js";
 import { deltaColor } from "../theme.js";
 
@@ -50,7 +51,7 @@ function FreshInfo({ stock }) {
       )}
       {stock.surprise && (
         <Typography sx={cell} title={`EPS vs estimate, quarter ended ${stock.surprise.quarter}`}>
-          Last earnings{" "}
+          Last EPS vs estimate{" "}
           <Box component="b" sx={b(deltaColor(theme, stock.surprise.lastPct))}>{fmtPct(stock.surprise.lastPct)}</Box>
         </Typography>
       )}
@@ -58,7 +59,7 @@ function FreshInfo({ stock }) {
         <Typography sx={cell} title={`From SEC filings, 12 months to ${fl.periodEnd}`}>
           {fl.revenueGrowthPct != null && (
             <>
-              Sales <Box component="b" sx={b(deltaColor(theme, fl.revenueGrowthPct))}>{fmtPct(fl.revenueGrowthPct)}</Box>
+              Sales <Box component="b" sx={b(deltaColor(theme, fl.revenueGrowthPct))}>{fmtGrowth(fl.revenueGrowthPct)}</Box>
             </>
           )}
           {fl.revenueGrowthPct != null && fl.netMarginPct != null && " · "}
@@ -99,7 +100,7 @@ function Stat({ label, value, color }) {
 export function PredTile({ value, label, color, title }) {
   return (
     <Box title={title} sx={{ flex: 1, minWidth: 0, textAlign: "center", px: 0.4 }}>
-      <Typography sx={{ fontSize: "0.92rem", fontWeight: 700, color, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>
+      <Typography sx={{ fontSize: { xs: "0.84rem", sm: "0.92rem" }, fontWeight: 700, color, fontVariantNumeric: "tabular-nums", lineHeight: 1.35 }}>
         {value}
       </Typography>
       <Typography sx={{ fontSize: "0.6rem", color: "text.secondary", lineHeight: 1.25 }}>{label}</Typography>
@@ -144,10 +145,11 @@ export function DipNote({ stock, sx }) {
       sx={{ fontSize: "0.7rem", color: "text.secondary", ...sx }}
       title="How far below the purchase price the stock traded at some point in the following month, in the walk-forward test"
     >
-      Normal dip after buying{" "}
+      Typical dip after buying{" "}
       <Box component="b" sx={{ color: "text.primary", fontVariantNumeric: "tabular-nums" }}>
         {p.dipTypicalPct.toFixed(1)}%
-      </Box>
+      </Box>{" "}
+      (half go deeper)
       {p.dipBadPct != null && (
         <>
           {" "}· 1 month in 5:{" "}
@@ -197,26 +199,20 @@ export default function StockCard({ stock, onSelect }) {
       ? theme.palette.error.main
       : theme.palette.text.secondary;
 
+  const up = runUp(stock);
+  const offHigh = stock.fiftyTwoWeekHigh > 0 ? Math.min(0, (stock.price / stock.fiftyTwoWeekHigh - 1) * 100) : null;
   const open = () => onSelect?.(stock.symbol);
 
   return (
     <Card
-      role="button"
-      tabIndex={0}
-      aria-label={`${stock.symbol} details`}
+      component="article"
+      aria-label={stock.name}
       onClick={open}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          open();
-        }
-      }}
       sx={{
         height: "100%",
         display: "flex",
         flexDirection: "column",
         cursor: "pointer",
-        "&:focus-visible": { outline: `2px solid ${theme.palette.primary.main}`, outlineOffset: 2 },
       }}
     >
       <CardContent sx={{ flex: 1 }}>
@@ -242,9 +238,17 @@ export default function StockCard({ stock, onSelect }) {
               #{stock.rank}
             </Box>
             <Box sx={{ minWidth: 0 }}>
-              <Typography sx={{ fontSize: "1.05rem", fontWeight: 700, lineHeight: 1.1 }}>
+              {/* the real button; clicking anywhere on the card does the same */}
+              <ButtonBase
+                onClick={(e) => {
+                  e.stopPropagation();
+                  open();
+                }}
+                aria-label={`${stock.symbol}: open details`}
+                sx={{ fontSize: "1.05rem", fontWeight: 700, lineHeight: 1.1, borderRadius: 1 }}
+              >
                 {stock.symbol}
-              </Typography>
+              </ButtonBase>
               <Typography
                 sx={{
                   fontSize: "0.72rem",
@@ -271,6 +275,16 @@ export default function StockCard({ stock, onSelect }) {
         <Stack direction="row" spacing={0.6} useFlexGap sx={{ mt: 1, flexWrap: "wrap" }}>
           <Chip size="small" label={v.label} color={v.color} variant={stock.verdict === "HOLD" ? "outlined" : "filled"} sx={{ fontSize: "0.66rem", height: 22 }} />
           <Chip size="small" label={risk.label} color={risk.color} variant="outlined" sx={{ fontSize: "0.66rem", height: 22 }} />
+          {up && (
+            <Chip
+              size="small"
+              label={`Already up ${up.text}`}
+              color="warning"
+              variant="outlined"
+              sx={{ fontSize: "0.66rem", height: "auto", minHeight: 22, "& .MuiChip-label": { whiteSpace: "normal", py: 0.25 } }}
+              title="You would be buying after this rise, and it can fall back"
+            />
+          )}
           {stock.shariah && (
             <Chip size="small" label="☪" color="success" variant="outlined" sx={{ fontSize: "0.66rem", height: 22 }} title="Approx. Shariah-compliant" />
           )}
@@ -292,9 +306,9 @@ export default function StockCard({ stock, onSelect }) {
         <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, mt: 1.2 }}>
           <Sparkline values={stock.spark} />
           <Stack spacing={0.3}>
-            <Stat label="1wk" value={fmtPct(stock.chg5d)} color={deltaColor(theme, stock.chg5d)} />
-            <Stat label="1mo" value={fmtPct(stock.chg20d)} color={deltaColor(theme, stock.chg20d)} />
-            <Stat label="RSI" value={stock.rsi ?? "–"} />
+            <Stat label="past wk" value={fmtPct(stock.chg5d)} color={deltaColor(theme, stock.chg5d)} />
+            <Stat label="past mo" value={fmtPct(stock.chg20d)} color={deltaColor(theme, stock.chg20d)} />
+            {offHigh != null && <Stat label="vs 1-yr high" value={fmtPct(offHigh)} />}
           </Stack>
         </Box>
 
@@ -305,7 +319,7 @@ export default function StockCard({ stock, onSelect }) {
 
         <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", mt: 1.1 }}>
           <Typography sx={{ fontSize: "0.74rem", color: "text.secondary" }}>
-            {stock.externalScore != null ? "Validated rank + live tilt" : "Validated rank"}
+            {stock.externalScore != null ? "Tested rank + live adjustment" : "Tested rank"}
           </Typography>
           <Typography sx={{ fontSize: "0.78rem", fontWeight: 700, color: scoreColor }}>
             {stock.rankPct}

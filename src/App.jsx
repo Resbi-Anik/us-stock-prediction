@@ -28,15 +28,53 @@ import StockDialog from "./components/StockDialog.jsx";
 import BasketCard from "./components/BasketCard.jsx";
 import NewsCard from "./components/NewsCard.jsx";
 import { marketStateLabel } from "./format.js";
-import { rankAndTier, buildSummary } from "./summary.js";
+import StockSearch from "./components/StockSearch.jsx";
+import { rankAndTier, buildSummary, matchesQuery } from "./summary.js";
 import { getTheme, BRAND_GRADIENT } from "./theme.js";
 
 const AUTO_REFRESH_SECONDS = 5 * 60;
 const MAXW = 1360;
+const PARTIAL_REFRESH_SECONDS = 20; // while news or filings are still being fetched
+const LIVE_FOR_MS = 10 * 60 * 1000; // older than this is no longer "live"
+
+const RETRY_SECONDS = 60; // after a failed update
+const REQUEST_TIMEOUT_MS = 120 * 1000; // a sleeping server needs up to a minute to start
+
+// some browsers refuse site storage: the app then simply forgets the choice
+const saved = {
+  get: (key) => {
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  },
+  set: (key, value) => {
+    try {
+      localStorage.setItem(key, value);
+    } catch {
+      /* not remembered */
+    }
+  },
+};
+
+/** Minutes and seconds until the next update; redraws only itself. */
+function Countdown({ until }) {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => tick((n) => n + 1), 1000);
+    return () => clearInterval(id);
+  }, []);
+  const left = Math.max(0, Math.round((until - Date.now()) / 1000));
+  return `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+}
+
+const whenLabel = (iso) =>
+  new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", timeZoneName: "short" });
 
 function initialMode() {
-  const saved = localStorage.getItem("theme");
-  if (saved === "light" || saved === "dark") return saved;
+  const last = saved.get("theme");
+  if (last === "light" || last === "dark") return last;
   return window.matchMedia("(prefers-color-scheme: dark)").matches
     ? "dark"
     : "light";
@@ -78,12 +116,13 @@ export default function App() {
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [nextIn, setNextIn] = useState(AUTO_REFRESH_SECONDS);
+  const [nextAt, setNextAt] = useState(() => Date.now() + AUTO_REFRESH_SECONDS * 1000);
+  const [, setMinute] = useState(0);
   const [mode, setMode] = useState(initialMode);
   const [shariahOnly, setShariahOnly] = useState(
-    () => localStorage.getItem("shariahOnly") === "1",
+    () => saved.get("shariahOnly") === "1",
   );
-  const [selected, setSelected] = useState(null); // symbol shown in the detail dialog
+  const [selected, setSelected] = useState(() => window.history.state?.detail || null); // symbol shown in the detail dialog
   const [query, setQuery] = useState("");
   const [sector, setSector] = useState("");
   const loadingRef = useRef(false);
@@ -93,34 +132,39 @@ export default function App() {
   const toggleMode = () =>
     setMode((m) => {
       const next = m === "light" ? "dark" : "light";
-      localStorage.setItem("theme", next);
+      saved.set("theme", next);
       return next;
     });
 
   const toggleShariah = (e) => {
     const on = e.target.checked;
-    localStorage.setItem("shariahOnly", on ? "1" : "0");
+    saved.set("shariahOnly", on ? "1" : "0");
     setShariahOnly(on);
   };
 
   const load = useCallback(async (background = false) => {
     if (loadingRef.current) return;
     loadingRef.current = true;
+    let wait = AUTO_REFRESH_SECONDS;
     if (background) setRefreshing(true);
     else setLoading(true);
-    setError(null);
     try {
-      const res = await fetch("/api/screen");
+      const res = await fetch("/api/screen", { signal: AbortSignal.timeout?.(REQUEST_TIMEOUT_MS) });
       const body = await res.json().catch(() => null);
-      if (!res.ok) throw new Error(body?.error || "Server error " + res.status);
+      if (!res.ok || !body?.stocks) throw new Error(body?.error || (res.ok ? "the answer could not be read" : "server error " + res.status));
       setData(body);
+      setError(null);
+      if (body.freshInfo?.loading || body.filings?.loading || body.staleReason === "refreshing") wait = PARTIAL_REFRESH_SECONDS;
+      else if (body.stale) wait = RETRY_SECONDS;
     } catch (e) {
-      if (!background) setError(e.message);
+      // shown next to the old data, never hidden
+      setError(e.name === "TimeoutError" ? "no answer from the server" : e.message);
+      wait = RETRY_SECONDS;
     } finally {
       loadingRef.current = false;
       setLoading(false);
       setRefreshing(false);
-      setNextIn(AUTO_REFRESH_SECONDS);
+      setNextAt(Date.now() + wait * 1000);
     }
   }, []);
 
@@ -129,19 +173,56 @@ export default function App() {
   }, [load]);
 
   useEffect(() => {
-    const id = setInterval(() => {
-      setNextIn((s) => {
-        if (s <= 1) {
-          load(true);
-          return AUTO_REFRESH_SECONDS;
-        }
-        return s - 1;
-      });
-    }, 1000);
-    return () => clearInterval(id);
-  }, [load]);
+    const id = setTimeout(() => load(true), Math.max(0, nextAt - Date.now()));
+    return () => clearTimeout(id);
+  }, [load, nextAt]);
 
-  const countdown = `${Math.floor(nextIn / 60)}:${String(nextIn % 60).padStart(2, "0")}`;
+  // so that "live" turns into "old" by itself; and a timer that slept through its time is made up for
+  useEffect(() => {
+    const id = setInterval(() => {
+      setMinute((n) => n + 1);
+      if (Date.now() > nextAt + 1000) load(true);
+    }, 30 * 1000);
+    return () => clearInterval(id);
+  }, [load, nextAt]);
+
+  // timers stop while a phone or laptop sleeps: catch up as soon as it wakes
+  const madeAt = data?.generatedAt;
+  useEffect(() => {
+    const onWake = () => {
+      if (!document.hidden && madeAt && (error || Date.now() - Date.parse(madeAt) > AUTO_REFRESH_SECONDS * 1000)) load(true);
+    };
+    window.addEventListener("online", onWake); // the network often returns after the screen does
+    document.addEventListener("visibilitychange", onWake);
+    window.addEventListener("focus", onWake);
+    return () => {
+      document.removeEventListener("visibilitychange", onWake);
+      window.removeEventListener("focus", onWake);
+      window.removeEventListener("online", onWake);
+    };
+  }, [load, madeAt, error]);
+
+  // an open detail is a step in the browser history, so Back closes it
+  const closing = useRef(false); // going back takes a moment: a second tap must not go back twice
+  useEffect(() => {
+    const onBack = (e) => {
+      closing.current = false;
+      setSelected(e.state?.detail || null);
+    };
+    window.addEventListener("popstate", onBack);
+    return () => window.removeEventListener("popstate", onBack);
+  }, []);
+  const openDetail = useCallback((symbol) => {
+    window.history.pushState({ detail: symbol }, "");
+    setSelected(symbol);
+  }, []);
+  const closeDetail = () => {
+    if (closing.current) return;
+    if (window.history.state?.detail) {
+      closing.current = true;
+      window.history.back();
+    } else setSelected(null);
+  };
 
   const ranked = useMemo(() => {
     if (!data) return [];
@@ -159,15 +240,32 @@ export default function App() {
     () => [...new Set(ranked.map((s) => s.sector).filter(Boolean))].sort(),
     [ranked],
   );
+  const activeSector = sectors.includes(sector) ? sector : ""; // it may have no stocks after filtering
   const tableRows = useMemo(() => {
-    const q = query.trim().toLowerCase();
     return ranked.filter(
       (s) =>
-        (!sector || s.sector === sector) &&
-        (!q || s.symbol.toLowerCase().includes(q) || (s.name || "").toLowerCase().includes(q)),
+        (!activeSector || s.sector === activeSector) &&
+        matchesQuery(s, query),
     );
-  }, [ranked, query, sector]);
-  const selectedStock = selected ? ranked.find((s) => s.symbol === selected) : null;
+  }, [ranked, query, activeSector]);
+  // a detail stays open, with its last figures, if an update leaves its stock out
+  const lastShown = useRef(null);
+  const pick = (list) => list.find((s) => s.symbol === selected);
+  // Forward can reopen a stock the Shariah filter hides: show it as ranked among all
+  const current = selected && data ? pick(ranked) || pick(rankAndTier(data.stocks)) : null;
+  if (current) lastShown.current = current;
+  const selectedStock = current || (selected && lastShown.current?.symbol === selected ? lastShown.current : null);
+  // a detail restored by a reload, whose stock is not in the answer: forget it
+  const gone = !!(selected && data && !selectedStock);
+  useEffect(() => {
+    if (!gone) return;
+    window.history.replaceState(null, "");
+    setSelected(null);
+  }, [gone]);
+
+  const failed = !!error || (!!data?.stale && data.staleReason !== "refreshing");
+  const old = data && (failed || Date.now() - Date.parse(data.generatedAt) > LIVE_FOR_MS);
+  const live = data?.marketState === "open" && !old;
 
   const headerInner = {
     maxWidth: MAXW,
@@ -208,7 +306,7 @@ export default function App() {
           <Box>
             <Typography
               variant="h1"
-              sx={{ display: "flex", alignItems: "center", gap: 0.8 }}
+              sx={{ display: "flex", alignItems: "center", gap: 0.8, whiteSpace: "nowrap", fontSize: { xs: "1.2rem", sm: "1.5rem" } }}
             >
               <ShowChartIcon color="primary" />
               <Box
@@ -227,7 +325,9 @@ export default function App() {
               sx={{ fontSize: "0.75rem", color: "text.secondary", mt: 0.2 }}
             >
               {data
-                ? `${marketStateLabel(data.marketState, data.liveBar)} (${data.asOf}) · updated ${new Date(data.generatedAt).toLocaleTimeString()} · ${ranked.length} ranked${shariahOnly ? " (Shariah)" : ""}`
+                ? old
+                  ? `Prices from ${whenLabel(data.generatedAt)}, ${failed ? "update failed" : "being updated"}`
+                  : `${marketStateLabel(data.marketState, data.liveBar)} (${data.asOf}) · updated ${whenLabel(data.generatedAt)}${shariahOnly ? ` · ${ranked.length} Shariah` : ""}`
                 : loading
                   ? "Scanning US stocks…"
                   : "Update failed"}
@@ -259,8 +359,9 @@ export default function App() {
                   height: 7,
                   borderRadius: "50%",
                   flexShrink: 0,
-                  bgcolor: data?.marketState === "open" ? "#0ca30c" : "text.disabled",
-                  animation: data?.marketState === "open" ? "pulse 2s ease-in-out infinite" : "none",
+                  bgcolor: live ? "success.main" : "text.disabled",
+                  animation: live ? "pulse 2s ease-in-out infinite" : "none",
+                  "@media (prefers-reduced-motion: reduce)": { animation: "none" },
                   "@keyframes pulse": {
                     "0%, 100%": { opacity: 1 },
                     "50%": { opacity: 0.3 },
@@ -270,7 +371,7 @@ export default function App() {
               <Box component="span" sx={{ lineHeight: 1 }}>
                 {refreshing
                   ? "Updating…"
-                  : `${data?.marketState === "open" ? "Live" : "Next update"} · ${countdown}`}
+                  : <>{failed ? "Update failed · retry" : live ? "Live" : "Next update"} · <Countdown until={nextAt} /></>}
               </Box>
             </Box>
             <IconButton
@@ -283,7 +384,7 @@ export default function App() {
               variant="outlined"
               size="small"
               startIcon={<RefreshIcon />}
-              onClick={() => load(false)}
+              onClick={() => load(!!data)}
               disabled={loading || refreshing}
             >
               Refresh
@@ -293,7 +394,7 @@ export default function App() {
         {refreshing && <LinearProgress sx={{ height: 2 }} />}
       </Box>
 
-      <Box sx={{ ...headerInner, py: 2 }}>
+      <Box component="main" sx={{ ...headerInner, py: 2 }}>
         <Alert
           severity="warning"
           variant="outlined"
@@ -301,10 +402,11 @@ export default function App() {
         >
           Educational tool, <b>not financial advice</b>. It ranks stocks
           against each other for the next month and shows what stocks at each
-          rank actually went on to do in a 7-year walk-forward test. The edge
-          is real but <b>small</b>: a top-ranked stock is only slightly more
-          likely than not to beat the average, and any single stock can land
-          far from its prediction. Size positions by the risk tier.
+          rank actually went on to do in a 7-year walk-forward test. The measured
+          edge is <b>small and may partly be luck</b>: even a top-ranked stock
+          has only about a 50% chance of beating the average stock (a typical
+          one: about 48%), and any single stock can land far from its
+          prediction. Higher-risk stocks can fall much further.
         </Alert>
 
         {loading && (
@@ -318,16 +420,17 @@ export default function App() {
         )}
 
         {error && !loading && (
-          <Alert severity="error">
-            Could not load market data ({error}). Check your connection and
-            retry.
+          <Alert severity="error" sx={{ mb: 2 }}>
+            {data
+              ? `Prices could not be updated since ${whenLabel(data.generatedAt)} (${error}). Do not rely on them as current.`
+              : `Could not load market data (${error}). Check your connection and retry.`}
           </Alert>
         )}
 
         {data?.stale && !loading && (
           <Alert severity="info" variant="outlined" sx={{ fontSize: "0.76rem", mb: 2 }}>
             Showing the last good scan from{" "}
-            {new Date(data.generatedAt).toLocaleTimeString()} —{" "}
+            {whenLabel(data.generatedAt)} —{" "}
             {data.staleReason === "refreshing"
               ? "a fresh one is still being computed."
               : `the latest refresh failed (${data.staleReason}).`}
@@ -338,6 +441,18 @@ export default function App() {
           <Alert severity="info" variant="outlined" sx={{ fontSize: "0.76rem", mb: 2 }}>
             No current price data for {data.failed.join(", ")} — left out of
             this ranking.
+          </Alert>
+        )}
+
+        {data?.freshInfo?.loading && !loading && (
+          <Alert severity="info" variant="outlined" sx={{ fontSize: "0.76rem", mb: 2 }}>
+            News and analyst data are still loading. This page will update by itself.
+          </Alert>
+        )}
+
+        {data?.stalePrices?.length > 0 && !loading && (
+          <Alert severity="warning" variant="outlined" sx={{ fontSize: "0.76rem", mb: 2 }}>
+            The price of {data.stalePrices.join(", ")} could not be updated with the others and may be out of date.
           </Alert>
         )}
 
@@ -353,67 +468,46 @@ export default function App() {
               alignItems: "start",
             }}
           >
-            {/* Left rail — sticky on desktop */}
-            <Box
-              sx={{
-                minWidth: 0,
-                display: "flex",
-                flexDirection: "column",
-                gap: 2,
-                position: { lg: "sticky" },
-                top: { lg: 84 },
-              }}
-            >
-              <Paper
-                variant="outlined"
-                sx={{
-                  px: 1.5,
-                  py: 1,
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: 1.5,
-                }}
-              >
-                <Box>
-                  <Typography sx={{ fontSize: "0.85rem", fontWeight: 600 }}>
-                    ☪ Shariah-compliant only
-                  </Typography>
-                  <Typography
-                    sx={{ fontSize: "0.66rem", color: "text.secondary" }}
-                  >
-                    approximate — verify with Zoya or Musaffa
-                  </Typography>
-                </Box>
-                <Switch
-                  checked={shariahOnly}
-                  onChange={toggleShariah}
-                  color="success"
-                  inputProps={{
-                    "aria-label": "Show Shariah-compliant stocks only",
+            {/* Main content: first in reading and keyboard order */}
+            <Box sx={{ minWidth: 0, order: { xs: 1, lg: 2 } }}>
+              <Box sx={{ display: "flex", gap: 1.5, mb: 2, flexWrap: "wrap", alignItems: "flex-start" }}>
+                <StockSearch stocks={ranked} all={data.stocks} failed={data.failed} onSelect={openDetail} />
+                <Paper
+                  variant="outlined"
+                  sx={{
+                    flex: "1 1 260px",
+                    px: 1.5,
+                    py: 1,
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 1.5,
                   }}
-                />
-              </Paper>
-              <SummaryCard
-                summary={summary}
-                scanned={ranked.length}
-                market={data.market}
-              />
-              <NewsCard news={data.news} />
-              <ModelReliabilityCard model={data.model} fresh={data.freshInfo} study={data.news?.study} filings={data.filings} track={data.trackRecord} />
-              <TrackRecordCard
-                track={data.trackRecord}
-                horizonDays={data.horizonDays}
-              />
-            </Box>
-
-            {/* Main content */}
-            <Box sx={{ minWidth: 0 }}>
+                >
+                  <Box>
+                    <Typography sx={{ fontSize: "0.85rem", fontWeight: 600 }}>
+                      ☪ Shariah-compliant only
+                    </Typography>
+                    <Typography
+                      sx={{ fontSize: "0.66rem", color: "text.secondary" }}
+                    >
+                      approximate — verify with Zoya or Musaffa
+                    </Typography>
+                  </Box>
+                  <Switch
+                    checked={shariahOnly}
+                    onChange={toggleShariah}
+                    color="success"
+                    slotProps={{ input: { "aria-label": "Show Shariah-compliant stocks only" } }}
+                  />
+                </Paper>
+              </Box>
               <BasketCard
+                adjusted={data.freshInfo?.blendWeight > 0}
                 stocks={ranked}
                 basket={data.model.basket}
                 filtered={shariahOnly}
-                onSelect={setSelected}
+                onSelect={openDetail}
               />
               <SectionTitle
                 icon={
@@ -422,14 +516,14 @@ export default function App() {
                     sx={{ color: "success.main" }}
                   />
                 }
-                sub={`Expected to do best over the next month — top ${buys.length} of ${ranked.length}. Tap a card for the full picture.`}
+                sub={`Ranked highest for the next month — top ${buys.length} of ${ranked.length}. Tap a card for the full picture.`}
               >
                 Top ranked
               </SectionTitle>
               {buys.length > 0 ? (
                 <Box sx={cardGrid}>
                   {buys.map((s) => (
-                    <StockCard key={s.symbol} stock={s} onSelect={setSelected} />
+                    <StockCard key={s.symbol} stock={s} onSelect={openDetail} />
                   ))}
                 </Box>
               ) : (
@@ -449,14 +543,14 @@ export default function App() {
                       sx={{ color: "error.main" }}
                     />
                   }
-                  sub={`Expected to lag over the next month — bottom ${sells.length}. In the test these trailed the top group.`}
+                  sub={`Ranked lowest for the next month — bottom ${sells.length}. In the test these trailed the top group.`}
                 >
-                  Bottom ranked (avoid)
+                  Bottom ranked
                 </SectionTitle>
                 {sells.length > 0 ? (
                   <Box sx={cardGrid}>
                     {sells.map((s) => (
-                      <StockCard key={s.symbol} stock={s} onSelect={setSelected} />
+                      <StockCard key={s.symbol} stock={s} onSelect={openDetail} />
                     ))}
                   </Box>
                 ) : (
@@ -486,7 +580,7 @@ export default function App() {
                   <TextField
                     select
                     size="small"
-                    value={sector}
+                    value={activeSector}
                     onChange={(e) => setSector(e.target.value)}
                     sx={{ flex: "0 1 220px", minWidth: 160 }}
                     slotProps={{
@@ -502,12 +596,38 @@ export default function App() {
                     ))}
                   </TextField>
                 </Box>
+                <Box role="status" sx={{ fontSize: "0.7rem", color: "text.secondary", mb: tableRows.length < ranked.length ? 0.6 : 0 }}>
+                  {tableRows.length < ranked.length && `${tableRows.length} of ${ranked.length} stocks match.`}
+                </Box>
                 <StockTable
                   stocks={tableRows}
                   showShariah={!shariahOnly}
-                  onSelect={setSelected}
+                  onSelect={openDetail}
                 />
               </Box>
+            </Box>
+
+            {/* Side cards: below on phones, a left column on desktop */}
+            <Box
+              sx={{
+                minWidth: 0,
+                order: { xs: 2, lg: 1 }, // on phones the picks come first
+                display: "flex",
+                flexDirection: "column",
+                gap: 2,
+              }}
+            >
+              <SummaryCard
+                summary={summary}
+                scanned={ranked.length}
+                market={data.market}
+              />
+              <NewsCard news={data.news} loading={data.freshInfo?.loading} />
+              <ModelReliabilityCard model={data.model} fresh={data.freshInfo} study={data.news?.study} filings={data.filings} track={data.trackRecord} />
+              <TrackRecordCard
+                track={data.trackRecord}
+                horizonDays={data.horizonDays}
+              />
             </Box>
           </Box>
         )}
@@ -520,7 +640,7 @@ export default function App() {
             py: 3,
           }}
         >
-          Data: Yahoo Finance (prices, analyst actions, estimates){data?.filings?.covered ? " · SEC EDGAR (company financials and filings)" : ""} · Reuters,
+          Data: Yahoo Finance (prices{data?.freshInfo?.coverage?.analyst ? ", analyst actions, estimates" : ""}){data?.filings?.covered ? " · SEC EDGAR (company financials and filings)" : ""} · Reuters,
           Bloomberg, WSJ, FT, AP, CNBC, Barron&apos;s, MarketWatch (news; Yahoo Finance headlines where they have few){data?.model?.trainedThrough ? ` · Model retrained each trading day on ${data.model.trainedRows?.toLocaleString()} stock-days through ${data.model.trainedThrough}` : ""}{" "}
           · Live info refreshed every 30 minutes · Prices every 5 minutes
         </Typography>
@@ -531,7 +651,9 @@ export default function App() {
           stock={selectedStock}
           model={data.model}
           fresh={data.freshInfo}
-          onClose={() => setSelected(null)}
+          stalePrice={data.stalePrices?.includes(selectedStock.symbol)}
+          leftOut={!data.stocks.some((s) => s.symbol === selectedStock.symbol)}
+          onClose={closeDetail}
         />
       )}
     </ThemeProvider>

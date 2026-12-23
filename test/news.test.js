@@ -137,14 +137,15 @@ test("news summary: recent, on-topic headlines dominate; a lone headline is damp
   assert.ok(b.sentiment > 0 && b.sentiment < 0.5, `got ${b.sentiment}`);
   assert.equal(b.eventSentiment, null);
   assert.equal(N.summariseNews([], now), null);
-  // a sector-wide event that only mentions the company counts at half weight;
-  // someone else's price move does not count at all
+  // a story that only mentions the company is listed when there is little else,
+  // marked as such, and never counts
   const wide = N.summariseNews([h(-1, 0, false, true), h(1, 0, false, false)], now);
-  assert.ok(wide.sentiment < 0 && wide.total === 1 && wide.relevant === 0);
-  assert.equal(wide.headlines[0].named, false);
+  assert.equal(wide.sentiment, null);
+  assert.deepEqual([wide.total, wide.relevant, wide.headlines.length, wide.events], [0, 0, 1, {}]);
+  assert.deepEqual([wide.headlines[0].named, wide.headlines[0].tone, wide.headlines[0].event], [false, 0, null]);
   assert.equal(N.summariseNews([h(1, 0, false, false)], now), null);
-  const both = N.summariseNews([h(1, 0, true, true), h(-1, 0, false, true)], now);
-  assert.ok(both.sentiment > 0, "a named positive outweighs an equally strong unnamed negative");
+  const own = N.summariseNews([h(1, 0, true, true), h(0, 1), h(0, 2), h(-1, 0, false, true)], now);
+  assert.ok(own.headlines.every((x) => x.named), "enough news of its own: no wider stories");
 });
 
 test("headlines from outside the listed newsrooms are shown but never scored", () => {
@@ -204,4 +205,96 @@ test("a search that keeps failing is left alone for a while", async () => {
   assert.equal(calls, 2);
   now = 1001; up = true;
   assert.equal(await ask(fn), "ok");
+});
+
+test("a company is recognised by the name the press uses, not by a look-alike", () => {
+  const about = (sym, name, title) => {
+    const keys = N.relevanceKeys(sym, name);
+    return N.isRelevant(title, keys) && !N.isNamesake(title, keys);
+  };
+  assert.ok(about("LOW", "Lowe's Companies, Inc.", "Lowe's Sales Rise, Boosted by Pro Business Growth"));
+  assert.ok(about("ORLY", "O'Reilly Automotive, Inc.", "O'Reilly Automotive raises full-year outlook"));
+  assert.ok(about("PG", "Procter & Gamble", "P&G to raise prices on some brands"));
+  assert.ok(about("GE", "GE Aerospace", "GE lifts profit forecast on engine demand"));
+  assert.ok(!about("GE", "GE Aerospace", "GE Vernova Just Doubled Its Dividend"));
+  assert.ok(about("V", "Visa Inc.", "Visa and Mastercard agree to settle merchant case"));
+  assert.ok(!about("V", "Visa Inc.", "International Student Enrollment Drops After Trump's Visa Overhaul"));
+  assert.ok(about("UPS", "United Parcel Service", "UPS to cut 12,000 jobs"));
+  assert.ok(!about("UPS", "United Parcel Service", "Grocer ups price and deal size in signs of bullish IPO"));
+  assert.ok(!about("AMZN", "Amazon.com, Inc.", "Amazon rainforest loses record area to fires"));
+  assert.ok(!about("ETN", "Eaton Corporation", "Eaton Fire victims sue utility"));
+});
+
+test("buying, winning in court and everyday words are not misread", () => {
+  const s = (t, k) => N.scoreHeadline(t, k);
+  // "to buy" / "to sell" is a deal unless somebody is rating the stock
+  assert.equal(s("GE Aerospace to Buy Consolidated Precision Products", ["ge aerospace"]).event, "deal");
+  assert.ok(s("Nvidia to sell 1 million chips to Amazon by end of 2027", ["nvidia"]).tone >= 0);
+  assert.equal(s("Boeing raised to buy at Citi", ["boeing"]).event, "analyst");
+  // the company beating a case is good news; somebody else beating it is not
+  assert.ok(s("UnitedHealth Defeats DOJ's $2.1 Billion Medicare Fraud Case", ["unitedhealth"]).tone > 0);
+  assert.ok(s("Epic Games wins antitrust case against Google", ["google"]).tone < 0.5);
+  assert.ok(s("Google asks judge to have antitrust lawsuit dismissed", ["google"]).tone < 0);
+  // a movement word only counts as a price move next to the name
+  assert.equal(s("Coca-Cola Plans to Launch Cane Sugar Coke This Fall", ["coca-cola", "coke"]).tone, 0);
+  assert.ok(s("Boeing slides after audit", ["boeing"]).tone < 0);
+  assert.ok(s("American Express to Cut 5% of Global Workforce", ["american express"]).tone < 0);
+  assert.ok(s("Lockheed Martin lifts 2026 forecasts", ["lockheed"]).tone > 0);
+});
+
+test("a broker's view of others is silent, its own results and other firms' ratings are not", () => {
+  const now = Date.parse("2026-12-22T00:00:00Z");
+  const tone = (title, key, broker) =>
+    N.prepareHeadlines([{ title, link: "l", ts: now - 3600000, source: "Reuters" }], [key], { now, broker })[0].tone;
+  assert.equal(tone("Citi Sees Africa Bond Sales Topping 2026 Record", "citi", true), 0);
+  assert.ok(tone("Wells Fargo raises interest income forecast", "wells fargo", true) > 0);
+  assert.ok(tone("Caterpillar Stock Jumps After Analyst Upgrade", "caterpillar", false) > 0);
+});
+
+test("words inside other words, and trouble that is over, are not bad news", () => {
+  const tone = (t, k) => N.scoreHeadline(t, [k]).tone;
+  assert.ok(tone("Intel is getting a $2 billion investment from SoftBank", "intel") >= 0);
+  assert.equal(tone("Apple won't launch a smart ring", "apple"), 0);
+  assert.ok(tone("Intuitive Surgical Stock Drops on Guidance", "intuitive") < 0);
+  assert.ok(tone("Verizon Resolves Hourslong, Widespread Outage", "verizon") >= 0);
+  assert.ok(tone("Eli Lilly strike drug-delivery deal", "eli lilly") > 0);
+  assert.ok(tone("Boeing workers strike over pay", "boeing") < 0);
+  assert.ok(tone("China lifts Boeing delivery ban", "boeing") > 0);
+  assert.ok(tone("Netflix posts higher results but shares drop", "netflix") < 0.5);
+  assert.ok(tone("PepsiCo hit with class action", "pepsico") < 0);
+  const cl = N.relevanceKeys("CL", "Colgate-Palmolive Company");
+  assert.ok(N.isNamesake("Wright leads Colgate against Clemson after 26-point game", cl));
+  assert.ok(!N.isNamesake("Colgate-Palmolive quarterly profit dips on rising competition", cl));
+  assert.ok(N.isJunk("Adobe Expands Collaboration to Speed Creation – Company Announcement"));
+});
+
+test("namesake rules keep the company's own headlines", () => {
+  const keep = (t, sym, name) => {
+    const k = N.relevanceKeys(sym, name);
+    assert.ok(N.isRelevant(t, k) && !N.isNamesake(t, k), t);
+  };
+  keep("Intel reports surprise profit", "INTC", "Intel Corporation");
+  keep("Intel chief outlines foundry plan", "INTC", "Intel Corporation");
+  keep("United Parcel Service cuts jobs", "UPS", "United Parcel Service, Inc.");
+  keep("DOJ sues Visa over debit fees", "V", "Visa Inc.");
+  keep("Ford to retool Ontario plant for trucks", "F", "Ford Motor Company");
+  const f = N.relevanceKeys("F", "Ford Motor Company");
+  assert.ok(N.isNamesake("Ontario's Ford wins third term", f));
+});
+
+test("lower risk and a lifted ban are not bad news", () => {
+  const tone = (t, k) => N.scoreHeadline(t, [k]).tone;
+  assert.ok(tone("AbbVie Say Experimental Therapy Cuts Risk of Death in Lymphoma Patients", "abbvie") >= 0);
+  assert.ok(tone("Amazon strikes AI shopping deal with Instinct, ending ban on outside agents", "amazon") > 0);
+  assert.ok(tone("AbbVie cuts guidance on risk of weaker sales", "abbvie") < 0);
+});
+
+test("quote and data pages are not news", () => {
+  for (const t of [
+    "Download SPGIUS Data | S&P Global Inc. Price Data",
+    "Duke Energy Corp. Research & Ratings | D2MN",
+    "Aviva Pension BlackRock World Islamic Equity Tracker XE, GB00BWFSJJ49:GBP ratings",
+  ]) assert.ok(N.isJunk(t), t);
+  assert.ok(!N.isJunk("Consumer price data lifts Walmart and Target shares"));
+  assert.ok(!N.isJunk("Lam Research sinks as House sends chip bill to Trump"));
 });

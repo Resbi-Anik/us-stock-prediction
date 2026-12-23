@@ -10,13 +10,16 @@ export function getTheme(mode) {
   return createTheme({
     palette: {
       mode,
-      primary: { main: light ? "#2a78d6" : "#3987e5" },
+      primary: { main: light ? "#1f66bd" : "#5b9df0" },
+      info: { main: light ? "#1f66bd" : "#6cb0ff" },
       success: {
-        main: "#0ca30c",
-        // readable "up" text on the light surface
-        dark: light ? "#006300" : "#0ca30c",
+        // all three keep at least 4.5:1 contrast as text and behind chip labels
+        main: light ? "#0a7a0a" : "#4cc04c",
+        dark: light ? "#006300" : "#4cc04c",
+        contrastText: light ? "#ffffff" : "#0b0b0b",
       },
-      error: { main: "#d03b3b" },
+      error: { main: light ? "#c43030" : "#f28b82", contrastText: light ? "#ffffff" : "#0b0b0b" },
+      warning: { main: light ? "#9a4a00" : "#ffb74d", contrastText: light ? "#ffffff" : "#0b0b0b" },
       background: {
         default: light ? "#f9f9f7" : "#0d0d0d",
         paper: light ? "#fcfcfb" : "#1a1a19",
@@ -34,6 +37,22 @@ export function getTheme(mode) {
       h2: { fontSize: "1rem", fontWeight: 700, letterSpacing: "-0.01em" },
     },
     components: {
+      MuiCssBaseline: {
+        styleOverrides: {
+          html: { scrollPaddingTop: 96 }, // a focused control is never under the sticky header
+          "a:focus-visible": { outline: `2px solid ${light ? "#1f66bd" : "#5b9df0"}`, outlineOffset: 2, borderRadius: 2 },
+        },
+      },
+      MuiButtonBase: {
+        styleOverrides: {
+          root: { "&.Mui-focusVisible": { outline: `2px solid ${light ? "#1f66bd" : "#5b9df0"}`, outlineOffset: 2 } },
+        },
+      },
+      MuiInputBase: {
+        styleOverrides: { input: { "&::placeholder": { opacity: 1, color: light ? "#52514e" : "#c3c2b7" } } },
+      },
+      // no grey overlay on dark dialogs: it lowered contrast and split the header
+      MuiDialog: { styleOverrides: { paper: { backgroundImage: "none" } } },
       MuiButton: {
         styleOverrides: {
           root: { textTransform: "none", borderRadius: 999, fontWeight: 600 },
@@ -69,7 +88,7 @@ export function getTheme(mode) {
 }
 
 /** Gradient used for the brand title and accents (blue → aqua). */
-export const BRAND_GRADIENT = "linear-gradient(90deg, #2a78d6, #1baf7a)";
+export const BRAND_GRADIENT = "linear-gradient(90deg, #2a78d6, #15966a)";
 
 /** Color for positive/negative delta text, readable in the current mode. */
 export function deltaColor(theme, value) {

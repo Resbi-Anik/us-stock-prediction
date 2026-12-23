@@ -59,7 +59,7 @@ const REQUEST_GAP_MS = 120; // stay well under the SEC's 10 requests a second
 const RETRY_MS = 60 * 60 * 1000; // after a total failure
 const PARTIAL_RETRY_MS = 10 * 60 * 1000; // when only some companies failed
 const MAX_PARTIAL_RETRIES = 5; // then wait for the next daily refresh
-const FILE_VERSION = 3; // bump when the compact form changes, so old copies are re-read
+const FILE_VERSION = 4; // bump when the compact form changes, so old copies are re-read
 const LAG_DAYS = 20; // figures ending this far before the latest report's period are behind it
 const DAY_MS = 86400000;
 const STALE_DAYS = 120; // a figure this far behind the latest report is not used
@@ -95,7 +95,10 @@ const OTHER_CAPEX = "PaymentsToAcquireOtherPropertyPlantAndEquipment";
 const STOCK_TAGS = {
   assets: ["Assets"],
   liabilities: ["Liabilities"],
-  equity: ["StockholdersEquity", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"],
+  equity: ["StockholdersEquity"],
+  // with the share of outside partners in the company's subsidiaries, and that share alone
+  equityAll: ["StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"],
+  minority: ["MinorityInterest"],
 };
 const SHARE_TAGS = [
   "WeightedAverageNumberOfDilutedSharesOutstanding",
@@ -179,6 +182,21 @@ function mergeTags(gaap, tags, unit, { total = null } = {}) {
       if (better) seen.set(key, row);
     }
   });
+  // A stated total smaller than an earlier part of the same year is only a part
+  // of sales itself (BlackRock's 2024 report): use the other tags for it.
+  if (total) {
+    const all = [...seen.values()];
+    const others = new Map();
+    for (const [key, row] of seen) {
+      if (tags[row[4]] !== total || !row[0] || !all.some((r) => r[0] === row[0] && r[1] < row[1] && r[2] > row[2])) continue;
+      if (!others.size) {
+        const rest = tags.filter((t) => t !== total);
+        for (const r of mergeTags(gaap, rest, unit, { total: "none" })) others.set(r[0] + ":" + r[1], r);
+      }
+      const o = others.get(key);
+      if (o && o[2] > row[2]) seen.set(key, o);
+    }
+  }
   return [...seen.values()].map((r) => r.slice(0, 4)).sort((a, b) => a[1] - b[1] || a[0] - b[0]);
 }
 
@@ -549,8 +567,17 @@ function snapshot(prep, day) {
   const sh = fresh(sharesAt(prep.shares, day));
   const shPrev = sh ? sharesAt(prep.shares, day, 1) : null;
   const assets = fresh(instant(prep.stocks.assets || [], day));
-  const equity = fresh(instant(prep.stocks.equity || [], day));
   const liabilities = fresh(instant(prep.stocks.liabilities || [], day));
+  const equityAll = fresh(instant(prep.stocks.equityAll || [], day)); // outside owners' share is not debt
+  // Profit is the shareholders' part, so equity must be too: where only the
+  // total is filed (AT&T, UnitedHealth), take the outside partners' share off,
+  // or the latest one before (some file it once a year).
+  let equity = fresh(instant(prep.stocks.equity || [], day));
+  if (equityAll && (!equity || equity.end < equityAll.end)) {
+    const outside = (prep.stocks.minority || []).filter((r) => r[3] < day && r[1] <= equityAll.end && equityAll.end - r[1] <= 370).at(-1);
+    equity = { ...equityAll, v: equityAll.v - (outside ? outside[2] : 0) };
+  }
+  const allEquity = equityAll && assets && equityAll.end === assets.end ? equityAll : equity;
   return {
     periodEnd: isoOf(latest),
     revenue: val(rev),
@@ -564,7 +591,7 @@ function snapshot(prep, day) {
     assets: val(assets),
     assetsPrev: assets ? val(instant(prep.stocks.assets || [], day, 1)) : null,
     // many filers give total assets and equity but no single "liabilities" line
-    liabilities: liabilities ? liabilities.v : assets && equity ? assets.v - equity.v : null,
+    liabilities: liabilities ? liabilities.v : assets && allEquity ? assets.v - allEquity.v : null,
     equity: val(equity),
     shares: val(sh),
     sharesFiled: sh ? sh.f : null,
@@ -648,6 +675,9 @@ function httpGet(url) {
       },
       (res) => {
         const chunks = [];
+        // a connection cut half-way must fail, or every later company waits for ever
+        res.on("error", reject);
+        res.on("aborted", () => reject(new Error("connection closed early")));
         res.on("data", (c) => chunks.push(c));
         res.on("end", () => {
           if (res.statusCode !== 200) return reject(new Error("HTTP " + res.statusCode));
@@ -661,6 +691,8 @@ function httpGet(url) {
         });
       }
     );
+    const overall = setTimeout(() => req.destroy(new Error("timeout")), 180000);
+    req.on("close", () => clearTimeout(overall));
     req.on("error", reject);
     req.on("timeout", () => req.destroy(new Error("timeout")));
   });
@@ -852,7 +884,7 @@ const LENDERS = new Set(["JPM", "BAC", "WFC", "C", "GS", "MS", "SCHW", "AXP"]);
 // filed share count covers only part of the company.
 const PARTNER_UNITS = {
   CHTR:
-    "Partners also own a large part of Charter through units exchangeable into shares. The filed share count leaves them out, so company value and the multiples based on it are not shown.",
+    "Partners also own a large part of Charter through units exchangeable into shares. The filed share count leaves them out, so the multiples that need the company's full value are not calculated from the filings.",
 };
 
 const pct = (v, d = 1) => (v == null || !Number.isFinite(v) ? null : +(v * 100).toFixed(d));
@@ -863,6 +895,10 @@ const mult = (y) => (y > 0 ? +(1 / y).toFixed(1) : null); // a yield -> a price 
  * as of now, the ratios that follow from today's price, and recent filings.
  * entry: {facts, filings, reportPeriod}; returns null when nothing usable was filed.
  */
+// The cover page counts shares the company's own trust holds and that are not
+// outstanding for valuation, so the diluted count is used instead.
+const COVER_OVERSTATES = new Set(["LLY"]);
+
 /**
  * Twelve-month sales are "last full year + this year so far - the same stretch
  * a year earlier". When that earlier stretch has since been restated, the old
@@ -906,7 +942,7 @@ function describe(entry, price, splits, { symbol = null, now = Date.now() } = {}
   // there is one; price / earnings keeps the diluted count, as is usual.
   const pe = mult(r.earningsYield);
   const cover = entry.facts.cover;
-  if (cover && r.marketCap && dayNum(snap.periodEnd) - cover[0] < STALE_DAYS && price > 0) {
+  if (cover && !COVER_OVERSTATES.has(symbol) && r.marketCap && dayNum(snap.periodEnd) - cover[0] < STALE_DAYS && price > 0) {
     const mcap = cover[1] * splitFactorAfter(real, cover[2]) * price;
     if (mcap / r.marketCap > 0.7 && mcap / r.marketCap < 1.4) {
       const k = r.marketCap / mcap;
@@ -920,6 +956,7 @@ function describe(entry, price, splits, { symbol = null, now = Date.now() } = {}
     notes.push(PARTNER_UNITS[symbol]);
   }
   const lender = LENDERS.has(symbol);
+  let fcf = lender ? null : freeCash(snap);
 
   // Businesses sold or spun off: compare the ones that remain, and say so.
   const b = entry.facts.basis;
@@ -927,13 +964,17 @@ function describe(entry, price, splits, { symbol = null, now = Date.now() } = {}
     const re = restatedSales(entry.facts, snap.revenue);
     if (re) {
       r.revenueGrowth = re.growth;
-      if (Math.abs(re.change - 1) > 0.05) r.earningsGrowth = null; // last year's profit still includes them
+      if (Math.abs(re.change - 1) > 0.05) {
+        // last year's profit and cash flow still include the part that left
+        r.earningsGrowth = null;
+        fcf = null;
+      }
       const k = re.sales ? re.sales / snap.revenue : null;
       snap.revenue = re.sales;
       r.salesYield = k && r.salesYield != null ? r.salesYield * k : null;
       for (const m of ["netMargin", "opMargin"]) r[m] = k && r[m] != null ? r[m] / k : null;
       notes.push(
-        `Last year's sales have since been restated${b.disc ? " without businesses sold or spun off" : ""}, so sales growth compares like with like, year to date.${re.sales ? "" : " A comparable 12-month total is not available until the next annual report."}`
+        `Last year's sales have since been restated${b.disc ? " without businesses sold or spun off" : ""}, so sales growth compares like with like, year to date.${re.sales ? "" : " A comparable 12-month total is not available until the next annual report."}${Math.abs(re.change - 1) > 0.05 ? " Free cash flow is left out: its figures mix the company before and after the change." : ""}`
       );
     }
     if (b.disc && snap.netIncome && Math.abs(b.disc / snap.netIncome) > 0.1) {
@@ -948,7 +989,7 @@ function describe(entry, price, splits, { symbol = null, now = Date.now() } = {}
     periodEnd: snap.periodEnd,
     revenue: snap.revenue,
     netIncome: snap.netIncome,
-    freeCashFlow: lender ? null : freeCash(snap),
+    freeCashFlow: fcf,
     marketCap: r.marketCap,
     revenueGrowthPct: pct(r.revenueGrowth),
     earningsGrowthPct: pct(r.earningsGrowth),
@@ -958,7 +999,7 @@ function describe(entry, price, splits, { symbol = null, now = Date.now() } = {}
     pe,
     priceToSales: mult(r.salesYield),
     priceToBook: mult(r.bookYield),
-    fcfYieldPct: lender ? null : pct(r.fcfYield),
+    fcfYieldPct: fcf == null ? null : pct(r.fcfYield),
     shareChangePct: pct(r.shareGrowth), // negative = the company bought back stock
     liabilitiesPct: pct(r.leverage, 0), // share of assets funded by liabilities
     behind: !!behind,
