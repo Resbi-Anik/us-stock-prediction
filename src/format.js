@@ -34,11 +34,11 @@ export function fmtCap(v) {
 export function verdictMeta(verdict) {
   switch (verdict) {
     case "BUY":
-      return { label: "TOP RANKED", color: "success" };
+      return { label: "top fifth", color: "success" };
     case "SELL":
-      return { label: "LOW RANKED", color: "error" };
+      return { label: "bottom fifth", color: "error" };
     default:
-      return { label: "MIDDLE", color: "default" };
+      return { label: "middle", color: "default" };
   }
 }
 
@@ -182,28 +182,8 @@ export function actionLabel(a) {
   }
 }
 
-/** One-line, honest read for a stock, grounded in the walk-forward results. */
-export function summarize(s, model) {
-  const p = s.prediction || {};
-  const years = model?.yearsTotal;
-  const where =
-    s.verdict === "BUY"
-      ? `Ranked #${s.rank} of ${s.rankTotal}, in the top fifth.`
-      : s.verdict === "SELL"
-      ? `Ranked #${s.rank} of ${s.rankTotal}, in the bottom fifth.`
-      : `Ranked #${s.rank} of ${s.rankTotal}, mid-pack.`;
-  // the figures belong to the TESTED rank, which can differ from the final one
-  const outcome =
-    p.edgePct == null
-      ? ""
-      : Math.abs(p.edgePct) < 0.1
-      ? "did about the same as the average stock"
-      : `${p.edgePct > 0 ? "beat" : "trailed"} the average stock by about ${Math.abs(p.edgePct).toFixed(2)}%`;
-  const evidence =
-    outcome && p.pBeat != null
-      ? ` Its tested rank is ${Math.round(s.validatedPct)} out of 100: in the ${years ? years + "-year " : ""}walk-forward test, stocks with that rank ${outcome} over the next month, and came out ahead of it ${p.pBeat.toFixed(0)}% of the time.${
-          p.pBeat < 50 ? " (A few big winners pull the average up, so fewer than half of all stocks beat it.)" : ""
-        }`
-      : "";
-  return `${where}${evidence} In about 2 months out of 3 it moves less than ±${s.expectedRangePct}%. Risk is relative to the other stocks here: even a lower-risk one can lose a lot.`;
+/** What the prediction figures do not say by themselves. */
+export function summarize(s) {
+  const under = s.prediction?.pBeat < 50 ? "A few big winners pull the average up, so fewer than half of all stocks beat it. " : "";
+  return `${under}In about 2 months out of 3 it moves less than ±${s.expectedRangePct}%. Risk is relative to the other stocks here: even a lower-risk one can lose a lot.`;
 }

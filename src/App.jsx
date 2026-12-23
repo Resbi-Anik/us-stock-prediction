@@ -1,39 +1,49 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ThemeProvider } from "@mui/material/styles";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { alpha, ThemeProvider } from "@mui/material/styles";
 import CssBaseline from "@mui/material/CssBaseline";
 import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
 import Button from "@mui/material/Button";
 import IconButton from "@mui/material/IconButton";
 import Alert from "@mui/material/Alert";
-import Paper from "@mui/material/Paper";
 import Switch from "@mui/material/Switch";
 import CircularProgress from "@mui/material/CircularProgress";
 import LinearProgress from "@mui/material/LinearProgress";
-import Stack from "@mui/material/Stack";
-import TextField from "@mui/material/TextField";
-import MenuItem from "@mui/material/MenuItem";
+import ButtonBase from "@mui/material/ButtonBase";
+import useMediaQuery from "@mui/material/useMediaQuery";
 import RefreshIcon from "@mui/icons-material/Refresh";
 import DarkModeIcon from "@mui/icons-material/DarkMode";
 import LightModeIcon from "@mui/icons-material/LightMode";
 import ShowChartIcon from "@mui/icons-material/ShowChart";
-import ArrowUpwardIcon from "@mui/icons-material/ArrowUpward";
-import ArrowDownwardIcon from "@mui/icons-material/ArrowDownward";
+import ArticleIcon from "@mui/icons-material/ArticleOutlined";
+import ListIcon from "@mui/icons-material/FormatListBulleted";
+import TableIcon from "@mui/icons-material/TableChartOutlined";
+import SwapVertIcon from "@mui/icons-material/SwapVert";
+import WarningIcon from "@mui/icons-material/WarningAmberRounded";
+import ToggleButton from "@mui/material/ToggleButton";
+import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import SummaryCard from "./components/SummaryCard.jsx";
 import ModelReliabilityCard from "./components/ModelReliabilityCard.jsx";
 import TrackRecordCard from "./components/TrackRecordCard.jsx";
-import StockCard from "./components/StockCard.jsx";
-import StockTable from "./components/StockTable.jsx";
+import StockList from "./components/StockList.jsx";
+import AllStocks from "./components/AllStocks.jsx";
 import StockDialog from "./components/StockDialog.jsx";
-import BasketCard from "./components/BasketCard.jsx";
+import Briefing from "./components/Briefing.jsx";
+import { MoveNotes } from "./components/MoveMarks.jsx";
 import NewsCard from "./components/NewsCard.jsx";
 import { dayLabel, marketStateLabel } from "./format.js";
 import StockSearch from "./components/StockSearch.jsx";
-import { rankAndTier, buildSummary, matchesQuery } from "./summary.js";
-import { getTheme, BRAND_GRADIENT } from "./theme.js";
+import { basketPicks, mixedRisk, shared } from "./basket.js";
+import { rankAndTier, buildSummary, searchStocks } from "./summary.js";
+import { getTheme } from "./theme.js";
+import More from "./components/More.jsx";
 
 const AUTO_REFRESH_SECONDS = 5 * 60;
-const MAXW = 1360;
+// side by side only where there is room for it, in both directions
+const PANES = "(min-width:1000px) and (min-height:600px)";
+const THREE_PANES = "(min-width:1800px) and (min-height:600px)";
+// clear of the notch when a phone is held sideways
+const sides = { pl: "max(16px, env(safe-area-inset-left))", pr: "max(16px, env(safe-area-inset-right))" };
 const PARTIAL_REFRESH_SECONDS = 20; // while news or filings are still being fetched
 const LIVE_FOR_MS = 10 * 60 * 1000; // older than this is no longer "live"
 
@@ -69,6 +79,44 @@ function Countdown({ until }) {
   return `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
 }
 
+const PAGES = [
+  { key: "briefing", label: "Briefing", Icon: ArticleIcon },
+  { key: "stocks", label: "Stocks", Icon: ListIcon },
+  { key: "compare", label: "Compare", Icon: TableIcon },
+];
+/** The pages: in the header, or as a bar along the bottom of a phone. */
+function Nav({ pages, value, onChange, bottom }) {
+  return (
+    <Box
+      component="nav"
+      aria-label="Pages"
+      sx={bottom
+        ? { position: "fixed", insetInline: 0, bottom: 0, zIndex: 20, display: "flex", bgcolor: "background.default", borderTop: 1, borderColor: "divider", pb: "env(safe-area-inset-bottom)" }
+        : { display: "flex", gap: 0.5 }}
+    >
+      {pages.map(({ key, label, Icon }) => {
+        const active = key === value;
+        return (
+          <ButtonBase
+            key={key}
+            onClick={() => onChange(key)}
+            aria-current={active ? "page" : undefined}
+            sx={{
+              fontSize: bottom ? "0.75rem" : "0.88rem", fontWeight: 600, color: active ? (bottom ? "primary.main" : "text.primary") : "text.secondary",
+              ...(bottom
+                ? { flex: 1, flexDirection: "column", gap: 0.2, height: 58, "&.Mui-focusVisible": { outlineOffset: "-3px" } }
+                : { px: 1.5, height: 36, borderRadius: "9px", bgcolor: active ? "action.selected" : undefined, "&:hover": { bgcolor: active ? "action.selected" : "action.hover" } }),
+            }}
+          >
+            {bottom && <Icon sx={{ fontSize: 22 }} />}
+            {label}
+          </ButtonBase>
+        );
+      })}
+    </Box>
+  );
+}
+
 const whenLabel = (iso) =>
   new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", timeZoneName: "short" });
 
@@ -80,36 +128,6 @@ function initialMode() {
     : "light";
 }
 
-function SectionTitle({ icon, color, children, sub }) {
-  return (
-    <Box sx={{ mt: 1, mb: 1.4 }}>
-      <Typography
-        variant="h2"
-        sx={{ display: "flex", alignItems: "center", gap: 0.8 }}
-      >
-        {icon}
-        {children}
-      </Typography>
-      {sub && (
-        <Typography
-          sx={{ fontSize: "0.72rem", color: "text.secondary", mt: 0.2 }}
-        >
-          {sub}
-        </Typography>
-      )}
-    </Box>
-  );
-}
-
-const cardGrid = {
-  display: "grid",
-  gridTemplateColumns: {
-    xs: "minmax(0, 1fr)",
-    sm: "repeat(2, minmax(0, 1fr))",
-    xl: "repeat(3, minmax(0, 1fr))",
-  },
-  gap: 1.5,
-};
 
 export default function App() {
   const [data, setData] = useState(null);
@@ -123,8 +141,13 @@ export default function App() {
     () => saved.get("shariahOnly") === "1",
   );
   const [selected, setSelected] = useState(() => window.history.state?.detail || null); // symbol shown in the detail dialog
+  const [view, setView] = useState("picks"); // which stocks the side list shows: "picks" or "all"
+  const [weakest, setWeakest] = useState(false); // the whole ranking from its other end
   const [query, setQuery] = useState("");
-  const [sector, setSector] = useState("");
+  const [page, setPage] = useState("briefing"); // a key of PAGES
+  const phone = useMediaQuery("(max-width:599px)", { noSsr: true });
+  const panes = useMediaQuery(PANES, { noSsr: true });
+  const three = useMediaQuery(THREE_PANES, { noSsr: true });
   const loadingRef = useRef(false);
 
   const theme = useMemo(() => getTheme(mode), [mode]);
@@ -212,8 +235,11 @@ export default function App() {
     window.addEventListener("popstate", onBack);
     return () => window.removeEventListener("popstate", onBack);
   }, []);
+  const opener = useRef(null); // what a stock was opened from, to give the keyboard back to it
   const openDetail = useCallback((symbol) => {
-    window.history.pushState({ detail: symbol }, "");
+    opener.current = document.activeElement;
+    // going from one open stock to the next is not another step for the Back button
+    window.history[window.history.state?.detail ? "replaceState" : "pushState"]({ detail: symbol }, "");
     setSelected(symbol);
   }, []);
   const closeDetail = () => {
@@ -233,21 +259,6 @@ export default function App() {
   }, [data, shariahOnly]);
 
   const summary = data ? buildSummary(ranked) : null;
-  const buys = ranked.filter((s) => s.verdict === "BUY");
-  const sells = ranked.filter((s) => s.verdict === "SELL").reverse(); // weakest first
-
-  const sectors = useMemo(
-    () => [...new Set(ranked.map((s) => s.sector).filter(Boolean))].sort(),
-    [ranked],
-  );
-  const activeSector = sectors.includes(sector) ? sector : ""; // it may have no stocks after filtering
-  const tableRows = useMemo(() => {
-    return ranked.filter(
-      (s) =>
-        (!activeSector || s.sector === activeSector) &&
-        matchesQuery(s, query),
-    );
-  }, [ranked, query, activeSector]);
   // a detail stays open, with its last figures, if an update leaves its stock out
   const lastShown = useRef(null);
   const pick = (list) => list.find((s) => s.symbol === selected);
@@ -267,396 +278,344 @@ export default function App() {
   const old = data && (failed || Date.now() - Date.parse(data.generatedAt) > LIVE_FOR_MS);
   const live = data?.marketState === "open" && !old;
 
-  const headerInner = {
-    maxWidth: MAXW,
-    mx: "auto",
-    px: { xs: 2, md: 3 },
-    width: "100%",
+  // with two panes the details take the place of the page; come back to where it was
+  const shownPage = panes && page === "stocks" ? "briefing" : page; // there the list is always beside the page
+  const comparing = shownPage === "compare";
+  const covered = panes && !three && !comparing && !!selectedStock;
+  const pagePane = useRef(null);
+  const pageScroll = useRef(0);
+  useLayoutEffect(() => {
+    if (!covered && pagePane.current) pagePane.current.scrollTop = pageScroll.current;
+  }, [covered]);
+  const showPage = (next) => {
+    if (next !== shownPage) {
+      pageScroll.current = 0;
+      if (pagePane.current) pagePane.current.scrollTop = 0;
+      if (!panes) window.scrollTo(0, 0);
+    }
+    setPage(next);
+    if (covered || (selectedStock && panes && !three && next !== shownPage)) closeDetail(); // it would cover the page asked for
   };
+
+  // the keyboard follows: into the pane when it hides what was clicked, and back again after closing
+  const detailPane = useRef(null);
+  const wasOpen = useRef(null);
+  const openSymbol = selectedStock?.symbol || null;
+  useEffect(() => {
+    const before = wasOpen.current;
+    wasOpen.current = openSymbol;
+    if (!panes) return;
+    if (openSymbol) {
+      if (covered && pagePane.current?.contains(opener.current)) detailPane.current?.focus({ preventScroll: true });
+    } else if (before && document.activeElement === document.body) {
+      const row = document.querySelector(`[data-row="${CSS.escape(before)}"]`);
+      (row || (opener.current?.isConnected ? opener.current : pagePane.current))?.focus({ preventScroll: true });
+    }
+  }, [openSymbol, panes, covered]);
+  const inPane = panes && !!selectedStock;
+  const onEscape = (e) => {
+    if (e.key === "Escape" && inPane && e.target.tagName !== "INPUT") closeDetail();
+  };
+
+  const detail = selectedStock && (
+    <StockDialog
+      inline={panes}
+      stock={selectedStock}
+      model={data.model}
+      fresh={data.freshInfo}
+      stalePrice={data.stalePrices?.includes(selectedStock.symbol)}
+      leftOut={!data.stocks.some((s) => s.symbol === selectedStock.symbol)}
+      priceDay={data.liveBar ? "price during trading" : `close of ${dayLabel(data.asOf)}`}
+      onClose={closeDetail}
+    />
+  );
+
+  // full-width lines under the header, for what must not be missed
+  const notice = { borderRadius: 0, py: 0, alignItems: "center", fontSize: "0.82rem", borderBottom: 1, borderColor: "divider", ...sides, "& .MuiAlert-message": { py: 0.8 } };
+  const messages = (
+    <>
+      {error && !loading && (
+        <Alert severity="error" sx={notice}>
+          {data
+            ? `Prices could not be updated since ${whenLabel(data.generatedAt)} (${error}). Do not rely on them as current.`
+            : `Could not load market data (${error}). Check your connection and retry.`}
+        </Alert>
+      )}
+      {data?.stale && !loading && (
+        <Alert severity="info" sx={notice}>
+          Showing the last good scan from{" "}
+          {whenLabel(data.generatedAt)} —{" "}
+          {data.staleReason === "refreshing"
+            ? "a fresh one is still being computed."
+            : `the latest refresh failed (${data.staleReason}).`}
+        </Alert>
+      )}
+      {data?.failed?.length > 0 && !loading && (
+        <Alert severity="info" sx={notice}>
+          No current price data for {data.failed.join(", ")} — left out of
+          this ranking.
+        </Alert>
+      )}
+      {data?.freshInfo?.loading && !loading && (
+        <Alert severity="info" sx={notice}>
+          News and analyst data are still loading. This page will update by itself.
+        </Alert>
+      )}
+      {data?.stalePrices?.length > 0 && !loading && (
+        <Alert severity="warning" sx={notice}>
+          The price of {data.stalePrices.join(", ")} could not be updated with the others and may be out of date.
+        </Alert>
+      )}
+    </>
+  );
+
+  const footer = (
+    <Typography
+      sx={{
+        fontSize: "0.75rem",
+        color: "text.secondary",
+        mt: 5,
+        py: 2,
+        borderTop: 1,
+        borderColor: "divider",
+        maxWidth: "110ch",
+      }}
+    >
+      Data: Yahoo Finance (prices{data?.freshInfo?.coverage?.analyst ? ", analyst actions, estimates" : ""}){data?.filings?.covered ? " · SEC EDGAR (company financials and filings)" : ""} · Reuters,
+      Bloomberg, WSJ, FT, AP, CNBC, Barron&apos;s, MarketWatch (news; Yahoo Finance headlines where they have few){data?.model?.trainedThrough ? ` · Model retrained each trading day on ${data.model.trainedRows?.toLocaleString()} stock-days through ${data.model.trainedThrough}` : ""}{" "}
+      · Live info refreshed every 30 minutes · Prices every 5 minutes{data ? `, last ${whenLabel(data.generatedAt)}` : ""}
+    </Typography>
+  );
+
+  const found = data ? basketPicks(ranked, data.model.basket) : null;
+  const search = data && <StockSearch query={query} onQuery={setQuery} stocks={ranked} all={data.stocks} failed={data.failed} onSelect={openDetail} />;
+  const shariahSwitch = (
+    <Box component="label" sx={{ flex: "0 1 auto", minHeight: { xs: 44, md: comparing ? 44 : 36 }, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1, cursor: "pointer" }}>
+      <Box>
+        <Box sx={{ fontSize: "0.85rem", fontWeight: 600, lineHeight: 1.3 }}>☪ Shariah-compliant only</Box>
+        {shariahOnly && <Box sx={{ fontSize: "0.75rem", color: "text.secondary", lineHeight: 1.3 }}>approximate, verify with Zoya or Musaffa</Box>}
+      </Box>
+      <Switch size="small" checked={shariahOnly} onChange={toggleShariah} color="success" slotProps={{ input: { "aria-label": "Show Shariah-compliant stocks only" } }} />
+    </Box>
+  );
+  const noteText = { fontSize: "0.78rem", lineHeight: 1.5, color: "text.secondary", display: "grid", gap: 0.4 };
+  const picksNote = found && <Box>Judge these as a group{shariahOnly ? "" : ", as tested"}. {shared(found.picks)}</Box>;
+
+  // the one list: the tested picks, or everything by rank, or what was searched for
+  const typed = query.trim();
+  const onlyPicks = panes && !!found && view === "picks" && !typed;
+  const inOrder = weakest ? [...ranked].reverse() : ranked;
+  const rows = typed ? searchStocks(ranked, query) : onlyPicks ? found.picks : inOrder;
+  const listHead = data && (
+    <>
+      {panes && found && !typed && (
+        <ToggleButtonGroup exclusive fullWidth value={view} onChange={(e, next) => next && setView(next)} aria-label="Stocks to list">
+          <ToggleButton value="picks">Top {found.picks.length} picks</ToggleButton>
+          <ToggleButton value="all">All {ranked.length}</ToggleButton>
+        </ToggleButtonGroup>
+      )}
+      {shariahSwitch}
+      <Box sx={noteText}>
+        {onlyPicks
+          ? picksNote
+          : !typed && (
+              <Box>
+                {ranked.length} stocks by rank for the next month{data.freshInfo?.blendWeight > 0 && ", with a small untested live adjustment"}.{" "}
+                <ButtonBase onClick={() => setWeakest(!weakest)} sx={{ fontSize: "inherit", fontWeight: 600, color: "primary.main", verticalAlign: "baseline", borderRadius: "4px" }}>
+                  <SwapVertIcon sx={{ fontSize: 16, mr: 0.2 }} />
+                  {weakest ? "Strongest first" : "Weakest first"}
+                </ButtonBase>
+              </Box>
+            )}
+        <MoveNotes stocks={rows} />
+      </Box>
+    </>
+  );
+  const list = <StockList stocks={rows} selected={selectedStock?.symbol} onSelect={openDetail} ranks={!onlyPicks} groups={!onlyPicks && !typed} risk={onlyPicks && mixedRisk(rows)} />;
+
+  const briefing = data && (
+    <>
+      <Briefing found={found} basket={data.model.basket} filtered={shariahOnly} />
+      {/* beside the page on wide screens */}
+      {!panes && found && (
+        <Box component="section" sx={{ mt: 4 }}>
+          <Typography variant="h2" sx={{ mb: 0.6 }}>The top {found.picks.length} picks</Typography>
+          <Box sx={noteText}>
+            {picksNote}
+            <MoveNotes stocks={found.picks} />
+          </Box>
+          <Box sx={{ mx: -2, mt: 1 }}>
+            <StockList stocks={found.picks} onSelect={openDetail} risk={mixedRisk(found.picks)} />
+          </Box>
+        </Box>
+      )}
+      <Box sx={{ mt: 5, display: "grid", columnGap: 5, rowGap: 4, alignItems: "start", gridTemplateColumns: { "@": "minmax(0, 1fr)", "@760": "repeat(2, minmax(0, 1fr))", "@1400": "repeat(4, minmax(0, 1fr))" }, "& > div": { display: "grid", gap: 4, minWidth: 0 } }}>
+        <Box sx={{ gridColumn: { "@1400": "span 2" }, gridTemplateColumns: { "@1400": "repeat(2, minmax(0, 1fr))" }, columnGap: 5 }}>
+          <SummaryCard summary={summary} scanned={ranked.length} market={data.market} />
+          <NewsCard news={data.news} loading={data.freshInfo?.loading} />
+        </Box>
+        <Box sx={{ gridColumn: { "@1400": "span 2" }, gridTemplateColumns: { "@1400": "repeat(2, minmax(0, 1fr))" }, columnGap: 5 }}>
+          <ModelReliabilityCard model={data.model} fresh={data.freshInfo} study={data.news?.study} filings={data.filings} track={data.trackRecord} />
+          <TrackRecordCard track={data.trackRecord} horizonDays={data.horizonDays} />
+        </Box>
+      </Box>
+      {footer}
+    </>
+  );
+  const compare = data && (
+    <AllStocks
+      stocks={ranked}
+      query={query}
+      search={search}
+      filter={shariahSwitch}
+      notes={<MoveNotes stocks={ranked} />}
+      showShariah={!shariahOnly}
+      selected={selectedStock?.symbol}
+      onSelect={openDetail}
+      fill={panes}
+    />
+  );
+
+  const pane = { minHeight: 0, minWidth: 0, overflowY: "auto", overscrollBehavior: "contain" };
+  const side = { ...pane, bgcolor: "surface.side", borderRight: 1, borderColor: "divider" };
+  const fixed = panes && !!data && !loading; // the window itself does not scroll, only the panes
+  const columns = comparing
+    ? selectedStock ? "minmax(0, 1fr) minmax(460px, 42%)" : "minmax(0, 1fr)"
+    : three && selectedStock ? "340px minmax(0, 1fr) minmax(560px, 32%)" : "clamp(300px, 26%, 350px) minmax(0, 1fr)";
+  const status = !data
+    ? loading ? "Scanning US stocks…" : "Update failed"
+    : old
+      ? `Prices from ${whenLabel(data.generatedAt)}, ${failed ? "update failed" : "being updated"}`
+      : `${marketStateLabel(data.marketState, data.liveBar)}, ${dayLabel(data.asOf)}`;
+  const nav = data && !loading && <Nav pages={panes ? PAGES.filter((x) => x.key !== "stocks") : PAGES} value={covered ? null : shownPage} onChange={showPage} bottom={phone} />;
 
   return (
     <ThemeProvider theme={theme}>
       <CssBaseline />
-
-      {/* Sticky header */}
-      <Box
-        component="header"
-        sx={{
-          position: "sticky",
-          top: 0,
-          zIndex: 20,
-          backdropFilter: "blur(14px)",
-          WebkitBackdropFilter: "blur(14px)",
-          bgcolor:
-            mode === "light" ? "rgba(249,249,247,0.82)" : "rgba(13,13,13,0.82)",
-          borderBottom: 1,
-          borderColor: "divider",
-        }}
-      >
+      <Box onKeyDown={onEscape} sx={fixed ? { height: "100dvh", display: "flex", flexDirection: "column", overflow: "hidden" } : undefined}>
         <Box
+          component="header"
           sx={{
-            ...headerInner,
-            py: 1.2,
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            gap: 1,
+            position: "sticky",
+            top: 0,
+            zIndex: 20,
+            flexShrink: 0,
+            backdropFilter: "blur(14px)",
+            WebkitBackdropFilter: "blur(14px)",
+            bgcolor: alpha(theme.palette.background.default, 0.9),
+            borderBottom: 1,
+            borderColor: "divider",
           }}
         >
-          <Box>
-            <Typography
-              variant="h1"
-              sx={{ display: "flex", alignItems: "center", gap: 0.8, whiteSpace: "nowrap", fontSize: { xs: "1.2rem", sm: "1.5rem" } }}
-            >
-              <ShowChartIcon color="primary" />
-              <Box
-                component="span"
-                sx={{
-                  background: BRAND_GRADIENT,
-                  WebkitBackgroundClip: "text",
-                  WebkitTextFillColor: "transparent",
-                  backgroundClip: "text",
-                }}
-              >
+          <Box sx={{ ...sides, minHeight: 56, display: "flex", alignItems: "center", gap: { xs: 1, md: 3 } }}>
+            <Box sx={{ minWidth: 0 }}>
+              <Typography variant="h1" sx={{ display: "flex", alignItems: "center", gap: 0.7, whiteSpace: "nowrap" }}>
+                <ShowChartIcon color="primary" sx={{ fontSize: 20 }} />
                 Weekly Picks
-              </Box>
-            </Typography>
-            <Typography
-              sx={{ fontSize: "0.75rem", color: "text.secondary", mt: 0.2 }}
-            >
-              {data
-                ? old
-                  ? `Prices from ${whenLabel(data.generatedAt)}, ${failed ? "update failed" : "being updated"}`
-                  : `${marketStateLabel(data.marketState, data.liveBar)} (${data.asOf}) · updated ${whenLabel(data.generatedAt)}${shariahOnly ? ` · ${ranked.length} Shariah` : ""}`
-                : loading
-                  ? "Scanning US stocks…"
-                  : "Update failed"}
-            </Typography>
-          </Box>
-          <Stack direction="row" spacing={1} alignItems="center">
-            <Box
-              sx={{
-                display: { xs: "none", sm: "inline-flex" },
-                alignSelf: "center",
-                alignItems: "center",
-                gap: 0.7,
-                height: 26,
-                px: 1.1,
-                borderRadius: 999,
-                border: 1,
-                borderColor: "divider",
-                fontSize: "0.7rem",
-                fontWeight: 500,
-                lineHeight: 1,
-                color: "text.primary",
-                fontVariantNumeric: "tabular-nums",
-                whiteSpace: "nowrap",
-              }}
-            >
-              <Box
-                sx={{
-                  width: 7,
-                  height: 7,
-                  borderRadius: "50%",
-                  flexShrink: 0,
-                  bgcolor: live ? "success.main" : "text.disabled",
-                  animation: live ? "pulse 2s ease-in-out infinite" : "none",
-                  "@media (prefers-reduced-motion: reduce)": { animation: "none" },
-                  "@keyframes pulse": {
-                    "0%, 100%": { opacity: 1 },
-                    "50%": { opacity: 0.3 },
-                  },
-                }}
-              />
-              <Box component="span" sx={{ lineHeight: 1 }}>
-                {refreshing
-                  ? "Updating…"
-                  : <>{failed ? "Update failed · retry" : live ? "Live" : "Next update"} · <Countdown until={nextAt} /></>}
-              </Box>
+              </Typography>
+              <Typography sx={{ fontSize: "0.75rem", color: "text.secondary", lineHeight: 1.35 }}>
+                {live && <Box component="span" sx={{ display: "inline-block", width: 7, height: 7, borderRadius: "50%", bgcolor: "success.main", mr: 0.6 }} />}
+                {status}
+              </Typography>
             </Box>
-            <IconButton
-              onClick={toggleMode}
-              aria-label={`Switch to ${mode === "light" ? "dark" : "light"} theme`}
-            >
-              {mode === "light" ? <DarkModeIcon /> : <LightModeIcon />}
-            </IconButton>
-            <Button
-              variant="outlined"
-              size="small"
-              startIcon={<RefreshIcon />}
-              onClick={() => load(!!data)}
-              disabled={loading || refreshing}
-            >
-              Refresh
-            </Button>
-          </Stack>
-        </Box>
-        {refreshing && <LinearProgress sx={{ height: 2 }} />}
-      </Box>
-
-      <Box component="main" sx={{ ...headerInner, py: 2 }}>
-        <Alert
-          severity="warning"
-          variant="outlined"
-          sx={{ fontSize: "0.76rem", mb: 2 }}
-        >
-          Educational tool, <b>not financial advice</b>. It ranks stocks
-          against each other for the next month and shows what stocks at each
-          rank actually went on to do in a 7-year walk-forward test. The measured
-          edge is <b>small and may partly be luck</b>: even a top-ranked stock
-          has only about a 50% chance of beating the average stock (a typical
-          one: about 48%), and any single stock can land far from its
-          prediction. Higher-risk stocks can fall much further.
-        </Alert>
-
-        {loading && (
-          <Box sx={{ textAlign: "center", py: 8, color: "text.secondary" }}>
-            <CircularProgress size={30} sx={{ mb: 1.5 }} />
-            <Typography>
-              Fetching market data, training the model &amp; validating
-              out-of-sample…
-            </Typography>
-          </Box>
-        )}
-
-        {error && !loading && (
-          <Alert severity="error" sx={{ mb: 2 }}>
-            {data
-              ? `Prices could not be updated since ${whenLabel(data.generatedAt)} (${error}). Do not rely on them as current.`
-              : `Could not load market data (${error}). Check your connection and retry.`}
-          </Alert>
-        )}
-
-        {data?.stale && !loading && (
-          <Alert severity="info" variant="outlined" sx={{ fontSize: "0.76rem", mb: 2 }}>
-            Showing the last good scan from{" "}
-            {whenLabel(data.generatedAt)} —{" "}
-            {data.staleReason === "refreshing"
-              ? "a fresh one is still being computed."
-              : `the latest refresh failed (${data.staleReason}).`}
-          </Alert>
-        )}
-
-        {data?.failed?.length > 0 && !loading && (
-          <Alert severity="info" variant="outlined" sx={{ fontSize: "0.76rem", mb: 2 }}>
-            No current price data for {data.failed.join(", ")} — left out of
-            this ranking.
-          </Alert>
-        )}
-
-        {data?.freshInfo?.loading && !loading && (
-          <Alert severity="info" variant="outlined" sx={{ fontSize: "0.76rem", mb: 2 }}>
-            News and analyst data are still loading. This page will update by itself.
-          </Alert>
-        )}
-
-        {data?.stalePrices?.length > 0 && !loading && (
-          <Alert severity="warning" variant="outlined" sx={{ fontSize: "0.76rem", mb: 2 }}>
-            The price of {data.stalePrices.join(", ")} could not be updated with the others and may be out of date.
-          </Alert>
-        )}
-
-        {data && !loading && (
-          <Box
-            sx={{
-              display: "grid",
-              gridTemplateColumns: {
-                xs: "minmax(0, 1fr)",
-                lg: "minmax(300px, 350px) minmax(0, 1fr)",
-              },
-              gap: { xs: 2, lg: 3 },
-              alignItems: "start",
-            }}
-          >
-            {/* Main content: first in reading and keyboard order */}
-            <Box sx={{ minWidth: 0, order: { xs: 1, lg: 2 } }}>
-              <Box sx={{ display: "flex", gap: 1.5, mb: 2, flexWrap: "wrap", alignItems: "flex-start" }}>
-                <StockSearch stocks={ranked} all={data.stocks} failed={data.failed} onSelect={openDetail} />
-                <Paper
-                  variant="outlined"
-                  sx={{
-                    flex: "1 1 260px",
-                    px: 1.5,
-                    py: 1,
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: 1.5,
-                  }}
-                >
-                  <Box>
-                    <Typography sx={{ fontSize: "0.85rem", fontWeight: 600 }}>
-                      ☪ Shariah-compliant only
-                    </Typography>
-                    <Typography
-                      sx={{ fontSize: "0.66rem", color: "text.secondary" }}
-                    >
-                      approximate — verify with Zoya or Musaffa
-                    </Typography>
-                  </Box>
-                  <Switch
-                    checked={shariahOnly}
-                    onChange={toggleShariah}
-                    color="success"
-                    slotProps={{ input: { "aria-label": "Show Shariah-compliant stocks only" } }}
-                  />
-                </Paper>
-              </Box>
-              <BasketCard
-                adjusted={data.freshInfo?.blendWeight > 0}
-                stocks={ranked}
-                basket={data.model.basket}
-                filtered={shariahOnly}
-                onSelect={openDetail}
-              />
-              <SectionTitle
-                icon={
-                  <ArrowUpwardIcon
-                    fontSize="small"
-                    sx={{ color: "success.main" }}
-                  />
-                }
-                sub={`Ranked highest for the next month — top ${buys.length} of ${ranked.length}. Tap a card for the full picture.`}
+            {!phone && nav}
+            <Box sx={{ ml: "auto", display: "flex", alignItems: "center", gap: 0.5 }}>
+              <IconButton onClick={toggleMode} aria-label={`Switch to ${mode === "light" ? "dark" : "light"} theme`}>
+                {mode === "light" ? <DarkModeIcon fontSize="small" /> : <LightModeIcon fontSize="small" />}
+              </IconButton>
+              {/* the countdown to the next update sits on the button that does it now */}
+              <Button
+                color="inherit"
+                onClick={() => load(!!data)}
+                disabled={loading || refreshing}
+                aria-label="Refresh"
+                title="Refresh now. The time is until the next automatic update."
+                sx={{ minWidth: 40, height: 36, px: 1.2, fontSize: "0.82rem", fontVariantNumeric: "tabular-nums", bgcolor: "action.hover" }}
               >
-                Top ranked
-              </SectionTitle>
-              {buys.length > 0 ? (
-                <Box sx={cardGrid}>
-                  {buys.map((s) => (
-                    <StockCard key={s.symbol} stock={s} onSelect={openDetail} />
-                  ))}
-                </Box>
-              ) : (
-                <Paper
-                  variant="outlined"
-                  sx={{ p: 2, color: "text.secondary", fontSize: "0.85rem" }}
-                >
-                  Nothing to show.
-                </Paper>
-              )}
-
-              <Box sx={{ mt: 3 }}>
-                <SectionTitle
-                  icon={
-                    <ArrowDownwardIcon
-                      fontSize="small"
-                      sx={{ color: "error.main" }}
-                    />
-                  }
-                  sub={`Ranked lowest for the next month — bottom ${sells.length}. In the test these trailed the top group.`}
-                >
-                  Bottom ranked
-                </SectionTitle>
-                {sells.length > 0 ? (
-                  <Box sx={cardGrid}>
-                    {sells.map((s) => (
-                      <StockCard key={s.symbol} stock={s} onSelect={openDetail} />
-                    ))}
-                  </Box>
-                ) : (
-                  <Paper
-                    variant="outlined"
-                    sx={{ p: 2, color: "text.secondary", fontSize: "0.85rem" }}
-                  >
-                    Nothing to show.
-                  </Paper>
-                )}
-              </Box>
-
-              <Box sx={{ mt: 3 }}>
-                <SectionTitle sub="Full ranking. Click a column to sort, a row for details.">
-                  All {ranked.length}
-                  {shariahOnly ? " Shariah-compliant" : ""} stocks
-                </SectionTitle>
-                <Box sx={{ display: "flex", gap: 1, mb: 1.2, flexWrap: "wrap" }}>
-                  <TextField
-                    size="small"
-                    placeholder="Search symbol or company"
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    sx={{ flex: "1 1 200px", maxWidth: 320 }}
-                    slotProps={{ htmlInput: { "aria-label": "Search stocks" } }}
-                  />
-                  <TextField
-                    select
-                    size="small"
-                    value={activeSector}
-                    onChange={(e) => setSector(e.target.value)}
-                    sx={{ flex: "0 1 220px", minWidth: 160 }}
-                    slotProps={{
-                      select: { displayEmpty: true },
-                      htmlInput: { "aria-label": "Filter by sector" },
-                    }}
-                  >
-                    <MenuItem value="">All sectors</MenuItem>
-                    {sectors.map((x) => (
-                      <MenuItem key={x} value={x}>
-                        {x}
-                      </MenuItem>
-                    ))}
-                  </TextField>
-                </Box>
-                <Box role="status" sx={{ fontSize: "0.7rem", color: "text.secondary", mb: tableRows.length < ranked.length ? 0.6 : 0 }}>
-                  {tableRows.length < ranked.length && `${tableRows.length} of ${ranked.length} stocks match.`}
-                </Box>
-                <StockTable
-                  stocks={tableRows}
-                  showShariah={!shariahOnly}
-                  onSelect={openDetail}
-                />
-              </Box>
+                <RefreshIcon fontSize="small" />
+                {!phone && !loading && <Box component="span" sx={{ ml: 0.7 }}>{refreshing ? "Updating…" : <>{failed && "Retry "}<Countdown until={nextAt} /></>}</Box>}
+              </Button>
             </Box>
+          </Box>
+          {refreshing && <LinearProgress sx={{ height: 2 }} />}
+        </Box>
 
-            {/* Side cards: below on phones, a left column on desktop */}
-            <Box
-              sx={{
-                minWidth: 0,
-                order: { xs: 2, lg: 1 }, // on phones the picks come first
-                display: "flex",
-                flexDirection: "column",
-                gap: 2,
-              }}
-            >
-              <SummaryCard
-                summary={summary}
-                scanned={ranked.length}
-                market={data.market}
-              />
-              <NewsCard news={data.news} loading={data.freshInfo?.loading} />
-              <ModelReliabilityCard model={data.model} fresh={data.freshInfo} study={data.news?.study} filings={data.filings} track={data.trackRecord} />
-              <TrackRecordCard
-                track={data.trackRecord}
-                horizonDays={data.horizonDays}
-              />
+        <Box sx={{ flexShrink: 0, ...(fixed && { maxHeight: "36dvh", overflowY: "auto" }) }}>
+          <Alert severity="warning" icon={<WarningIcon fontSize="small" />} sx={{ ...notice, alignItems: "flex-start" }}>
+            <Box sx={{ display: "flex", flexWrap: "wrap", columnGap: 2, alignItems: "baseline" }}>
+              <span>
+                <b>Not financial advice.</b> The measured edge is <b>small and may partly be luck</b>: even a top-ranked stock has only
+                about a 50% chance of beating the average stock, and any single stock can lose a lot.
+              </span>
+              <More label="How to read this page" color="inherit" sx={{ mt: 0, "&[open]": { flexBasis: "100%" }, "&& > summary": { py: 0 } }}>
+                <Box sx={{ maxWidth: "110ch" }}>
+                  Educational tool. It ranks stocks against each other for the next month and shows what stocks at each rank actually
+                  went on to do in a 7-year walk-forward test. A typical stock beats the average about 48% of the time. Any single
+                  stock can land far from its prediction, and higher-risk stocks can fall much further.
+                </Box>
+              </More>
             </Box>
+          </Alert>
+          {messages}
+        </Box>
+        {loading && (
+          <Box sx={{ textAlign: "center", py: 10, px: 2, color: "text.secondary" }}>
+            <CircularProgress size={30} sx={{ mb: 1.5 }} />
+            <Typography>Fetching market data, training the model &amp; validating out-of-sample…</Typography>
           </Box>
         )}
 
-        <Typography
-          sx={{
-            fontSize: "0.7rem",
-            color: "text.secondary",
-            textAlign: "center",
-            py: 3,
-          }}
-        >
-          Data: Yahoo Finance (prices{data?.freshInfo?.coverage?.analyst ? ", analyst actions, estimates" : ""}){data?.filings?.covered ? " · SEC EDGAR (company financials and filings)" : ""} · Reuters,
-          Bloomberg, WSJ, FT, AP, CNBC, Barron&apos;s, MarketWatch (news; Yahoo Finance headlines where they have few){data?.model?.trainedThrough ? ` · Model retrained each trading day on ${data.model.trainedRows?.toLocaleString()} stock-days through ${data.model.trainedThrough}` : ""}{" "}
-          · Live info refreshed every 30 minutes · Prices every 5 minutes
-        </Typography>
-      </Box>
+        {fixed && (
+          <Box component="main" sx={{ flex: 1, minHeight: 0, display: "grid", gridTemplateColumns: columns, gridTemplateRows: "minmax(0, 1fr)" }}>
+            {!comparing && (
+              <Box component="section" aria-label="Stocks" sx={{ ...side, scrollPaddingTop: "80px" }}>
+                <Box sx={{ position: "sticky", top: 0, zIndex: 2, bgcolor: "surface.side", pl: sides.pl, pr: 2, pt: 2, pb: 1 }}>{search}</Box>
+                <Box sx={{ pl: sides.pl, pr: 2, pb: 1.2, display: "grid", gap: 1, borderBottom: 1, borderColor: "divider" }}>{listHead}</Box>
+                {list}
+              </Box>
+            )}
+            <Box
+              ref={pagePane}
+              onScroll={(e) => {
+                if (!covered) pageScroll.current = e.currentTarget.scrollTop;
+              }}
+              tabIndex={0}
+              role="region"
+              aria-label={comparing ? "Compare all stocks" : "Briefing"}
+              sx={{ ...pane, display: covered ? "none" : "block" }}
+            >
+              <Box sx={{ containerType: "inline-size", px: comparing ? 2 : { md: 4, xl: 5 }, pt: comparing ? 2 : 4, ...(comparing ? { height: "100%" } : { maxWidth: 2100 }) }}>
+                {comparing ? compare : briefing}
+              </Box>
+            </Box>
+            {selectedStock && (
+              <Box key={selectedStock.symbol} ref={detailPane} tabIndex={0} role="region" aria-label={`${selectedStock.symbol} details`} sx={{ ...pane, borderLeft: covered ? 0 : 1, borderColor: "divider" }}>
+                <Box sx={{ maxWidth: 1240 }}>{detail}</Box>
+              </Box>
+            )}
+          </Box>
+        )}
 
-      {selectedStock && (
-        <StockDialog
-          stock={selectedStock}
-          model={data.model}
-          fresh={data.freshInfo}
-          stalePrice={data.stalePrices?.includes(selectedStock.symbol)}
-          leftOut={!data.stocks.some((s) => s.symbol === selectedStock.symbol)}
-          priceDay={data.liveBar ? "price during trading" : `close of ${dayLabel(data.asOf)}`}
-          onClose={closeDetail}
-        />
-      )}
+        {!fixed && data && !loading && (
+          <Box component="main" sx={{ ...sides, pt: 3, pb: phone ? "calc(74px + env(safe-area-inset-bottom))" : "env(safe-area-inset-bottom)" }}>
+            <Box sx={{ containerType: "inline-size", maxWidth: 1200, mx: "auto" }}>
+              {shownPage === "briefing" && briefing}
+              {shownPage === "stocks" && (
+                <>
+                  <Box sx={{ display: "grid", gap: 1 }}>
+                    {search}
+                    {listHead}
+                  </Box>
+                  <Box sx={{ mx: -2, mt: 1 }}>{list}</Box>
+                </>
+              )}
+              {comparing && compare}
+            </Box>
+            {detail}
+          </Box>
+        )}
+        {phone && nav}
+      </Box>
     </ThemeProvider>
   );
 }

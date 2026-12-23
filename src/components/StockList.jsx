@@ -1,0 +1,69 @@
+import { Fragment } from "react";
+import Box from "@mui/material/Box";
+import ButtonBase from "@mui/material/ButtonBase";
+import { alpha, useTheme } from "@mui/material/styles";
+import Sparkline from "./Sparkline.jsx";
+import { MoveMarks } from "./MoveMarks.jsx";
+import { fmtPct, fmtPrice, riskMeta } from "../format.js";
+import { deltaColor } from "../theme.js";
+
+const GROUPS = { BUY: "Top fifth", HOLD: "Middle", SELL: "Bottom fifth" };
+
+/** The stocks as rows, the same on every screen. `ranks` adds the rank numbers, `groups` the fifths, `risk` each risk tier. */
+export default function StockList({ stocks, selected, onSelect, ranks, groups, risk }) {
+  const theme = useTheme();
+  const accent = theme.palette.primary.main;
+  return (
+    <Box sx={{ display: "grid", gridTemplateColumns: { "@": "minmax(0, 1fr)", "@700": "repeat(2, minmax(0, 1fr))" }, columnGap: 4 }}>
+      {stocks.map((s, i) => {
+        const active = s.symbol === selected;
+        const soon = s.earningsInDays != null && s.earningsInDays <= 14;
+        return (
+          <Fragment key={s.symbol}>
+            {groups && s.verdict !== stocks[i - 1]?.verdict && (
+              <Box component="h3" sx={{ gridColumn: "1 / -1", m: 0, px: 2, pt: 2, pb: 0.6, fontSize: "0.75rem", fontWeight: 600, color: "text.secondary" }}>
+                {GROUPS[s.verdict]}
+                {s.verdict === "SELL" && ", which trailed the top group in the test"}
+              </Box>
+            )}
+            <ButtonBase
+              data-row={s.symbol}
+              onClick={() => onSelect(s.symbol)}
+              aria-current={active ? "true" : undefined}
+              aria-label={`${s.symbol}, rank ${s.rank} of ${s.rankTotal}: open details`}
+              sx={{
+                display: "grid", gridTemplateColumns: `${ranks ? "24px " : ""}minmax(0, 1fr) 56px 76px`, gap: 1.2, alignItems: "center", textAlign: "left",
+                px: 2, py: 1, minHeight: 56, fontVariantNumeric: "tabular-nums",
+                bgcolor: active ? alpha(accent, 0.07) : undefined, boxShadow: active ? `inset 3px 0 ${accent}` : undefined,
+                "&:hover": { bgcolor: active ? alpha(accent, 0.07) : "action.hover" },
+                "&.Mui-focusVisible": { outlineOffset: "-2px" },
+              }}
+            >
+              {ranks && <Box sx={{ fontSize: "0.78rem", color: "text.secondary" }}>{s.rank}</Box>}
+              <Box sx={{ minWidth: 0 }}>
+                <Box sx={{ fontSize: "0.92rem", display: "flex", flexWrap: "wrap", columnGap: 0.8, alignItems: "baseline" }}>
+                  <Box component="span" sx={{ fontWeight: 650 }}>{s.symbol}</Box>
+                  <MoveMarks stock={s} sx={{ fontSize: "0.75rem", fontWeight: 600 }} />
+                </Box>
+                <Box sx={{ fontSize: "0.78rem", color: "text.secondary", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  {soon && (
+                    <Box component="span" sx={{ color: "warning.main" }}>
+                      {s.earningsInDays === 0 ? "Earnings today" : `Earnings in ${s.earningsEstimated ? "~" : ""}${s.earningsInDays}d`} ·{" "}
+                    </Box>
+                  )}
+                  {risk && <Box component="span" sx={{ color: `${riskMeta(s.riskTier).color}.main` }}>{riskMeta(s.riskTier).label} · </Box>}
+                  {s.name}
+                </Box>
+              </Box>
+              <Sparkline values={s.spark} width={56} height={24} fluid quiet />
+              <Box sx={{ textAlign: "right" }}>
+                <Box sx={{ fontSize: "0.9rem", fontWeight: 600 }}>${fmtPrice(s.price)}</Box>
+                <Box sx={{ fontSize: "0.78rem", color: deltaColor(theme, s.chg1d) }}>{fmtPct(s.chg1d)}</Box>
+              </Box>
+            </ButtonBase>
+          </Fragment>
+        );
+      })}
+    </Box>
+  );
+}

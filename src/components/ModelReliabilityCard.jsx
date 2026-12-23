@@ -1,11 +1,10 @@
-import Card from "@mui/material/Card";
-import CardContent from "@mui/material/CardContent";
 import Typography from "@mui/material/Typography";
 import Box from "@mui/material/Box";
-import InsightsIcon from "@mui/icons-material/Insights";
 import { useTheme } from "@mui/material/styles";
 import { deltaColor } from "../theme.js";
 import { fmtWeight, tiltInputs } from "../format.js";
+import Block from "./Block.jsx";
+import More from "./More.jsx";
 
 const signed = (v, d = 2) => (v == null ? "–" : (v > 0 ? "+" : "") + v.toFixed(d));
 
@@ -25,23 +24,23 @@ function Bars({ values, labels, caption, colorOf }) {
           return (
             <Box key={i} sx={{ flex: 1, minWidth: 0, textAlign: "center" }}>
               <Box sx={{ height: H, display: "flex", alignItems: "flex-end" }}>
-                {v >= 0 && <Box sx={{ width: "100%", height: h, borderRadius: "4px 4px 0 0", bgcolor: color }} />}
+                {v >= 0 && <Box sx={{ width: "100%", height: h, borderRadius: "3px 3px 0 0", bgcolor: color, opacity: 0.75 }} />}
               </Box>
               <Box sx={{ height: "1px", bgcolor: "divider" }} />
               {negH > 0 && (
                 <Box sx={{ height: negH }}>
-                  {v < 0 && <Box sx={{ width: "100%", height: Math.min(h, negH), borderRadius: "0 0 4px 4px", bgcolor: color }} />}
+                  {v < 0 && <Box sx={{ width: "100%", height: Math.min(h, negH), borderRadius: "0 0 3px 3px", bgcolor: color, opacity: 0.75 }} />}
                 </Box>
               )}
-              <Typography sx={{ fontSize: "0.58rem", fontVariantNumeric: "tabular-nums", mt: 0.3, fontWeight: 600 }}>
+              <Typography sx={{ fontSize: "0.75rem", fontVariantNumeric: "tabular-nums", mt: 0.3, fontWeight: 600 }}>
                 {signed(v, 1)}
               </Typography>
-              <Typography sx={{ fontSize: "0.54rem", color: "text.secondary" }}>{labels[i]}</Typography>
+              <Typography sx={{ fontSize: "0.75rem", color: "text.secondary" }}>{labels[i]}</Typography>
             </Box>
           );
         })}
       </Box>
-      <Typography sx={{ fontSize: "0.62rem", color: "text.secondary", mt: 0.5, textAlign: "center" }}>{caption}</Typography>
+      <Typography sx={{ fontSize: "0.75rem", color: "text.secondary", mt: 0.5, textAlign: "center" }}>{caption}</Typography>
     </Box>
   );
 }
@@ -50,10 +49,10 @@ function Metric({ label, value, color, help }) {
   return (
     <Box>
       <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 1 }}>
-        <Typography sx={{ fontSize: "0.76rem", fontWeight: 600 }}>{label}</Typography>
-        <Typography sx={{ fontSize: "0.76rem", fontWeight: 700, color, textAlign: "right" }}>{value}</Typography>
+        <Typography sx={{ fontSize: "0.8rem", fontWeight: 600 }}>{label}</Typography>
+        <Typography sx={{ fontSize: "0.8rem", fontWeight: 700, color, textAlign: "right" }}>{value}</Typography>
       </Box>
-      <Typography sx={{ fontSize: "0.65rem", color: "text.secondary" }}>{help}</Typography>
+      <Typography sx={{ fontSize: "0.75rem", color: "text.secondary" }}>{help}</Typography>
     </Box>
   );
 }
@@ -73,32 +72,23 @@ export default function ModelReliabilityCard({ model, fresh, study, filings, tra
   const hasLive = liveCov && fresh.blendWeight > 0;
 
   return (
-    <Card>
-      <CardContent>
-        <Typography variant="h2" sx={{ display: "flex", alignItems: "center", gap: 0.8, mb: 0.5 }}>
-          <InsightsIcon fontSize="small" color="primary" /> How much to trust this
-        </Typography>
+    <Block title="How much to trust this">
 
         {!tested ? (
-          <Typography sx={{ fontSize: "0.75rem", color: "text.secondary" }}>
+          <Typography sx={{ fontSize: "0.8rem", color: "text.secondary" }}>
             Not enough price history was available to run the walk-forward test, so the ranking is shown without a
             measured track record.
           </Typography>
         ) : (
           <>
-            <Typography sx={{ fontSize: "0.73rem", color: "text.secondary", mb: 1.2 }}>
-              Walk-forward test over <b>{model.yearsTotal} years</b> ({model.testFrom?.slice(0, 7)} → {model.testTo?.slice(0, 7)}): every
-              year was ranked by a model trained only on earlier data. {model.holdoutSamples?.toLocaleString()} stock-days.
-            </Typography>
-
             <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
               <Typography sx={{ fontSize: "0.82rem", fontWeight: 700 }}>Ranking edge</Typography>
               <Typography sx={{ fontSize: "0.82rem", fontWeight: 700, color: edgeColor }}>
-                {signed(model.rankSpread)}%/mo · {strength === "none" ? "no edge" : strength}
+                {signed(model.rankSpread)}% a month · {strength === "none" ? "no edge" : strength}
               </Typography>
             </Box>
-            <Typography sx={{ fontSize: "0.68rem", color: "text.secondary", mt: 0.4 }}>
-              The top-ranked fifth out-returned the bottom fifth by <b>{signed(model.rankSpread)}% a month</b> on average, and did so in{" "}
+            <Typography sx={{ fontSize: "0.75rem", color: "text.secondary", mt: 0.4 }}>
+              The top-ranked fifth against the bottom fifth, on average. It came out ahead in{" "}
               <b>{model.yearsPositive} of {model.yearsTotal} years</b> ({model.monthsPositive} of {model.monthsTotal} months).{" "}
               {strength === "modest" ? "Real but small" : strength === "weak" ? "Small, and could partly be luck" : "No edge"}: rank
               correlation {model.ic}, t-stat {model.spreadT ?? "–"} (2 or more is usually taken as unlikely to be luck).
@@ -118,7 +108,20 @@ export default function ModelReliabilityCard({ model, fresh, study, filings, tra
           </>
         )}
 
-        <Box sx={{ mt: 1.6, display: "grid", gap: 0.7 }}>
+        <Typography sx={{ fontSize: "0.75rem", color: "text.secondary", mt: 1.3 }}>
+          Caveat: the universe is today's large companies, so past losers that shrank or vanished are missing. That flatters
+          any backtest, so treat these figures as an upper bound. The method was also chosen by looking at these same years, and it was weaker
+          on a wider list of about 450 stocks, so expect less{track?.temporary ? "" : " and watch the live track record"}.
+        </Typography>
+
+        <More label="What was tested, and what is used">
+          {tested && (
+            <Typography sx={{ fontSize: "0.8rem", color: "text.secondary", mb: 1.2 }}>
+              Walk-forward test over <b>{model.yearsTotal} years</b> ({model.testFrom?.slice(0, 7)} → {model.testTo?.slice(0, 7)}): every
+              year was ranked by a model trained only on earlier data. {model.holdoutSamples?.toLocaleString()} stock-days.
+            </Typography>
+          )}
+        <Box sx={{ display: "grid", gap: 1.1 }}>
           {model.vol?.r2 != null && (
             <Metric
               label="Risk / range forecast"
@@ -196,13 +199,7 @@ export default function ModelReliabilityCard({ model, fresh, study, filings, tra
             help={`${model.baseRateUp ?? "Most"}% of these stocks rose in an average month regardless of rank. The app predicts which stocks do better than others, not whether the market rises. A low rank does not mean a fall: ${model.qMeans ? `even the bottom fifth averaged ${signed(model.qMeans[0])}% a month` : "it means less than the others"}.`}
           />
         </Box>
-
-        <Typography sx={{ fontSize: "0.64rem", color: "text.secondary", mt: 1.3 }}>
-          Caveat: the universe is today's large companies, so past losers that shrank or vanished are missing. That flatters
-          any backtest, so treat these figures as an upper bound. The method was also chosen by looking at these same years, and it was weaker
-          on a wider list of about 450 stocks, so expect less{track?.temporary ? "" : " and watch the live track record"}.
-        </Typography>
-      </CardContent>
-    </Card>
+        </More>
+      </Block>
   );
 }

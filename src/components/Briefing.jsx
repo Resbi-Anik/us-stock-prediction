@@ -1,0 +1,67 @@
+import Typography from "@mui/material/Typography";
+import Box from "@mui/material/Box";
+import { headline } from "../basket.js";
+import More from "./More.jsx";
+
+const signed = (v) => (v == null ? "–" : (v > 0 ? "+" : "") + v + "%");
+const small = { fontSize: "0.85rem", color: "text.secondary" };
+
+function Stat({ value, label, color, first }) {
+  return (
+    <Box sx={{ gridColumn: first ? { "@": "1 / -1", "@600": "auto" } : undefined }}>
+      <Box sx={{ fontSize: { "@": first ? "2.4rem" : "1.7rem", "@600": "1.7rem", "@900": "2.1rem" }, fontWeight: 650, letterSpacing: "-0.03em", lineHeight: 1.15, color, fontVariantNumeric: "tabular-nums" }}>{value}</Box>
+      <Box sx={{ ...small, fontSize: "0.8rem", lineHeight: 1.35, mt: 0.4 }}>{label}</Box>
+    </Box>
+  );
+}
+
+/**
+ * Today's picks as ONE basket: the edge exists across the group, and a single
+ * stock is close to a coin flip.
+ */
+export default function Briefing({ found, basket, filtered }) {
+  return (
+    <Box component="section">
+      <Typography component="h2" sx={{ fontSize: { "@": "1.75rem", "@600": "2.2rem", "@900": "2.7rem" }, fontWeight: 680, lineHeight: 1.1, letterSpacing: "-0.035em", textWrap: "balance", maxWidth: "36ch" }}>
+        {headline(found, basket)}
+      </Typography>
+      {found ? (
+        <>
+          <Typography sx={{ fontSize: "1rem", color: "text.secondary", mt: 1.5, maxWidth: "62ch" }}>
+            Bought together in equal parts ({found.weight}% each) and held for a month, the top {found.picks.length} did this in a{" "}
+            {Math.round(basket.months / 12)}-year test, not real trading:
+          </Typography>
+          <Box sx={{ display: "grid", gridTemplateColumns: { "@": "repeat(2, minmax(0, 1fr))", "@600": "repeat(5, minmax(0, 1fr))" }, columnGap: 2.5, rowGap: 2.2, mt: 3, maxWidth: 1100 }}>
+            <Stat first value={signed(basket.excessPct)} label="a month against the average stock" color={basket.excessPct > 0 ? "success.main" : "error.main"} />
+            <Stat value={`${basket.beatUniversePct}%`} label="of months it beat the average stock" />
+            <Stat value={`${basket.lossMonthsPct}%`} label="of months it lost money" />
+            <Stat value={`${basket.worstMonthPct}%`} label="in its worst month" color="error.main" />
+            {basket.pickLostPct != null && <Stat value={`${basket.pickLostPct}%`} label="of months a single pick lost money" />}
+          </Box>
+          <Typography sx={{ ...small, mt: 2.2 }}>
+            {basket.excessT >= 2 ? "The advantage is statistically visible." : "The advantage is not statistically conclusive."}
+            {filtered && <b> These figures are for all the stocks, not for this filtered list.</b>}
+          </Typography>
+          <More label="How this was tested" sx={{ mt: 0.6 }}>
+            <Typography sx={{ ...small, maxWidth: "80ch" }}>
+              Walk-forward test over {basket.months} months, re-formed monthly, after {basket.costBps / 100}% trading costs per trade:
+              the basket averaged <b>{signed(basket.avgPct)}</b> a month against <b>{signed(basket.universeAvgPct)}</b> for the average
+              stock and <b>{signed(basket.marketAvgPct)}</b> for the S&amp;P 500. Its months swung more (typically ±{basket.volPct}% vs ±
+              {basket.universeVolPct}%), and its deepest fall from a peak averaged <b>{basket.maxDrawdownPct}%</b> (average stock{" "}
+              {basket.universeMaxDrawdownPct}%)
+              {basket.worstDrawdownPct < basket.maxDrawdownPct && <>, and <b>{basket.worstDrawdownPct}%</b> from the unluckiest start day</>}.
+              {basket.pickLost10Pct != null && <> One pick on its own lost more than 10% in <b>{basket.pickLost10Pct}%</b> of months.</>}{" "}
+              About {basket.turnoverPct}% of the names changed each month; changing them every week was not tested and costs more. Taxes
+              and currency fees are not counted. The basket and average-stock returns are flattered by testing on today&apos;s
+              surviving large companies. Sectors now: {found.sectors.map(([name, n]) => `${n} ${name}`).join(", ")}.
+            </Typography>
+          </More>
+        </>
+      ) : (
+        <Typography sx={{ ...small, mt: 1 }}>
+          {basket ? "Too few stocks are shown to form the tested basket." : "There is no test of a basket to show right now."}
+        </Typography>
+      )}
+    </Box>
+  );
+}

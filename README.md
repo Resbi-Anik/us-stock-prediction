@@ -157,15 +157,14 @@ planted signal out-of-sample, and reports *no* edge on pure noise.
 - **In the news** — market headlines from the listed newsrooms with their
   tone, and which sectors the week's company news has been unkind or kind to
   (a sector-wide shock shows up as many companies turning negative at once).
-- **Right now** — the market-risk gauge (calm / normal / stressed) with what
-  the following month actually looked like after such readings, plus how many
-  stocks sit in each tier.
-- **Top-10 basket** — the top picks as one equally weighted basket, its sector
+- **Market now** — the market-risk gauge (calm / normal / stressed) with what
+  the following month actually looked like after such readings.
+- **Briefing** — the first page: the top picks as one equally weighted basket, its sector
   mix (with a warning when most of it is one sector), and what that basket
   did in the walk-forward test: advantage over the average stock, share of
   winning and losing months, worst month and deepest fall, and how often one pick
   on its own lost money. A stock that just fell 10% or more in a day or a week is
-  marked ▼ here, on its card and in its details (a fall can lift the rank by
+  marked ▼ in the list, the table and its details (a fall can lift the rank by
   itself, and the model cannot see the reason); one already up 10% or more is
   marked ▲.
 - **Live track record** — the app's own daily rankings scored 21 trading days
@@ -173,18 +172,18 @@ planted signal out-of-sample, and reports *no* edge on pure noise.
   adjustment so you can see whether it earns its place. Each day keeps the last
   ranking made while the market was open. One first seen after the close is
   scored from the next day's close, the first price anyone could have paid.
-- **Top ranked / Bottom ranked cards** — price and day change, sparkline, the
-  three prediction numbers, the final-rank percentile, the real-world facts
-  (analysts, target upside, EPS revisions, last earnings surprise, news tone),
-  an earnings-soon chip, a warning when the stock has already risen 10% or more
-  in the past week or month, and the factors lifting (▲) or lowering (▼) the rank.
-- **Stock detail** (tap any card or row) — the prediction in words, how the
+- **Stock list** — the top picks, or all stocks by rank in fifths (strongest or
+  weakest first). Each row has the price and day change, a sparkline, results
+  due within two weeks, and a mark when the stock just fell or has already
+  risen 10% or more. It stays beside the page on wide screens. One search
+  narrows the list or the table, whichever is on screen.
+- **Stock detail** (tap any row) — the prediction in words, how the
   rank is built layer by layer, the largest model factors with their share, analyst
   consensus / target range / the latest broker actions, estimate revisions,
   key facts (market cap, P/E, growth, margins, short interest, 52-week range)
   and linked headlines with their tone.
-- **Full table** — all stocks, sortable by any column, with search and a
-  sector filter.
+- **Compare** — every stock with all its figures in a table, sortable by any
+  column, with a sector filter.
 - **Shariah-compliant only toggle** — filters the whole app and re-ranks within
   the filtered set. Classification lives in `universe.js` and is **approximate
   and informational — not a religious ruling**; verify with a screening service
@@ -443,8 +442,12 @@ track record will not accumulate there, and the app says so — attach a persist
 - `store.js` — tiny JSON file store for `data/`.
 - `universe.js` — the universe with sector and approximate Shariah tags.
 - `src/` — React app (Vite + Material UI): `App.jsx`, `components/`
-  (ModelReliabilityCard, TrackRecordCard, SummaryCard, StockCard, StockDialog,
-  StockTable, Sparkline), `theme.js`, `format.js`, `summary.js`.
+  (Briefing, StockList, StockSearch, AllStocks, StockTable, StockDialog,
+  SummaryCard, NewsCard, ModelReliabilityCard, TrackRecordCard, Sparkline),
+  `basket.js`, `theme.js`, `format.js`, `summary.js`. Below 1000 px wide (or
+  600 px high) it is one column with Briefing, Stocks and Compare pages, on a
+  phone from a bar at the bottom; above that the list stays beside the briefing
+  or a stock's details; from 1800 px all three show at once.
 - `test/` — unit and end-to-end tests (`npm test`).
 - `public/` — PWA manifest and icons.
 

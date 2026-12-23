@@ -1,20 +1,10 @@
-import Card from "@mui/material/Card";
-import CardContent from "@mui/material/CardContent";
 import Typography from "@mui/material/Typography";
-import Paper from "@mui/material/Paper";
 import Box from "@mui/material/Box";
 import { useTheme } from "@mui/material/styles";
 import { fmtPct } from "../format.js";
 import { deltaColor } from "../theme.js";
-
-function Tile({ value, label, color }) {
-  return (
-    <Paper variant="outlined" sx={{ p: 1.1, textAlign: "center" }}>
-      <Typography sx={{ fontSize: "1.25rem", fontWeight: 700, color }}>{value}</Typography>
-      <Typography sx={{ fontSize: "0.62rem", color: "text.secondary" }}>{label}</Typography>
-    </Paper>
-  );
-}
+import Block from "./Block.jsx";
+import More from "./More.jsx";
 
 const RISK = {
   calm: { label: "Calm", color: "success.main", level: 1 },
@@ -34,8 +24,8 @@ function MarketRisk({ market }) {
   const now = meta ? risk.history?.[risk.state] : null;
   const calm = risk?.history?.calm;
   return (
-    <Box sx={{ mb: 1.2 }}>
-      <Typography sx={{ fontSize: "0.78rem" }}>
+    <Box>
+      <Typography sx={{ fontSize: "0.85rem" }}>
         S&amp;P 500:{" "}
         <Box component="b" sx={{ color: market.spyAbove200 ? deltaColor(theme, 1) : theme.palette.error.main }}>
           {market.spyAbove200 ? "above" : "below"} its 200-day average
@@ -49,7 +39,7 @@ function MarketRisk({ market }) {
       {meta && (
         <>
           <Box sx={{ display: "flex", alignItems: "center", gap: 1, mt: 0.9 }}>
-            <Typography sx={{ fontSize: "0.78rem" }}>
+            <Typography sx={{ fontSize: "0.85rem" }}>
               Market risk:{" "}
               <Box component="b" sx={{ color: meta.color }}>
                 {meta.label}
@@ -68,18 +58,24 @@ function MarketRisk({ market }) {
               ))}
             </Box>
           </Box>
-          <Typography sx={{ fontSize: "0.7rem", color: "text.secondary", mt: 0.5 }}>
-            Market swings are larger than on {risk.volRank}% of days in the past year.
-            {now && (
-              <>
-                {" "}After readings like this the S&amp;P 500 fell 5% or more at some point in the next month{" "}
-                <b>{now.dip5Pct}%</b> of the time
-                {calm && risk.state !== "calm" ? <> (vs {calm.dip5Pct}% when calm)</> : null}, and its month usually
-                landed between <b>{fmtPct(now.lowPct)}</b> and <b>{fmtPct(now.highPct)}</b>. It still rose{" "}
-                {now.upPct}% of the time — this gauges how rough the ride is, not the direction.
-              </>
-            )}
-          </Typography>
+          {now && (
+            <Typography sx={{ fontSize: "0.8rem", color: "text.secondary", mt: 0.8 }}>
+              After readings like this the S&amp;P 500 fell 5% or more at some point in the next month{" "}
+              <b>{now.dip5Pct}%</b> of the time
+              {calm && risk.state !== "calm" ? <> (vs {calm.dip5Pct}% when calm)</> : null}.
+            </Typography>
+          )}
+          <More label="What this means" sx={{ mt: 0.8 }}>
+            <Typography sx={{ fontSize: "0.8rem", color: "text.secondary" }}>
+              Market swings are larger than on {risk.volRank}% of days in the past year.
+              {now && (
+                <>
+                  {" "}The month after usually landed between <b>{fmtPct(now.lowPct)}</b> and <b>{fmtPct(now.highPct)}</b>, and it
+                  still rose {now.upPct}% of the time: this gauges how rough the ride is, not the direction.
+                </>
+              )}
+            </Typography>
+          </More>
         </>
       )}
     </Box>
@@ -89,31 +85,16 @@ function MarketRisk({ market }) {
 export default function SummaryCard({ summary, scanned, market }) {
   const theme = useTheme();
   return (
-    <Card>
-      <CardContent>
-        <Typography variant="h2" gutterBottom>
-          Right now
-        </Typography>
+    <Block title="Market now">
         {market && <MarketRisk market={market} />}
-        <Box sx={{ display: "grid", gridTemplateColumns: "repeat(2, 1fr)", gap: 0.8, my: 1 }}>
-          <Tile value={summary.topRanked} label="top ranked" color={deltaColor(theme, 1)} />
-          <Tile value={summary.bottomRanked} label="bottom ranked" color="error.main" />
-          <Tile value={summary.neutrals} label="mid-pack" />
-          <Tile value={summary.avgExpectedRange != null ? "±" + summary.avgExpectedRange + "%" : "–"} label="avg 1-mo move; 2 months in 3 stay inside" />
-        </Box>
-        <Typography sx={{ fontSize: "0.72rem", color: "text.secondary" }}>
-          {scanned} stocks ranked against each other. Avg move, past 5 trading days:{" "}
+        <Typography sx={{ fontSize: "0.8rem", color: "text.secondary", mt: 1.2 }}>
+          The {scanned} stocks here moved{" "}
           <Box component="b" sx={{ color: deltaColor(theme, summary.avgWeekMove) }}>
             {fmtPct(summary.avgWeekMove)}
-          </Box>
-          {summary.top && (
-            <>
-              {" "}· Top-ranked: <b>{summary.top.symbol}</b>
-            </>
-          )}
-          .
+          </Box>{" "}
+          on average over the past 5 trading days.
+          {summary.avgExpectedRange != null && <> A typical one stays within ±{summary.avgExpectedRange}% in 2 months out of 3.</>}
         </Typography>
-      </CardContent>
-    </Card>
+      </Block>
   );
 }

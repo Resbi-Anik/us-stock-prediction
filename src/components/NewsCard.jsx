@@ -1,13 +1,12 @@
-import Card from "@mui/material/Card";
-import CardContent from "@mui/material/CardContent";
 import Typography from "@mui/material/Typography";
 import Box from "@mui/material/Box";
 import Link from "@mui/material/Link";
-import NewspaperIcon from "@mui/icons-material/Newspaper";
 import { useTheme } from "@mui/material/styles";
 import { deltaColor } from "../theme.js";
 import { timeAgo } from "../format.js";
 import ToneMark from "./ToneMark.jsx";
+import Block from "./Block.jsx";
+import More from "./More.jsx";
 
 /**
  * What the market is reading right now: headlines from established newsrooms
@@ -18,16 +17,11 @@ export default function NewsCard({ news, loading }) {
   if (!news) return null;
   if (!news.market && !news.sectors?.length)
     return (
-      <Card>
-        <CardContent>
-          <Typography variant="h2" sx={{ display: "flex", alignItems: "center", gap: 0.8, mb: 0.4 }}>
-            <NewspaperIcon fontSize="small" color="primary" /> In the news
-          </Typography>
-          <Typography sx={{ fontSize: "0.74rem", color: "text.secondary" }}>
+      <Block title="In the news">
+          <Typography sx={{ fontSize: "0.8rem", color: "text.secondary" }}>
             {loading ? "Headlines are still loading." : "Headlines could not be loaded right now. The ranking does not use them."}
           </Typography>
-        </CardContent>
-      </Card>
+        </Block>
     );
   const good = deltaColor(theme, 1);
   const bad = theme.palette.error.main;
@@ -39,9 +33,9 @@ export default function NewsCard({ news, loading }) {
 
   const SectorRow = ({ s }) => (
     <Box sx={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) 70px", alignItems: "center", gap: 1, py: 0.25 }}>
-      <Typography sx={{ fontSize: "0.72rem", minWidth: 0 }} noWrap>
+      <Typography sx={{ fontSize: "0.8rem", minWidth: 0 }}>
         {s.sector}
-        <Box component="span" sx={{ color: "text.secondary", fontSize: "0.64rem" }}>
+        <Box component="span" sx={{ color: "text.secondary", fontSize: "0.75rem" }}>
           {" "}
           · {s.tone < 0 ? s.neg : s.pos} of {s.n} {s.tone < 0 ? "negative" : "positive"}
         </Box>
@@ -66,34 +60,28 @@ export default function NewsCard({ news, loading }) {
   );
 
   return (
-    <Card>
-      <CardContent>
-        <Typography variant="h2" sx={{ display: "flex", alignItems: "center", gap: 0.8, mb: 0.4 }}>
-          <NewspaperIcon fontSize="small" color="primary" /> In the news
-        </Typography>
-        <Typography sx={{ fontSize: "0.68rem", color: "text.secondary", mb: 1 }}>
-          Market headlines from {(news.publishers || []).join(", ")}. Only these count
-          towards the tone.
+    <Block title="In the news">
+        <Typography sx={{ fontSize: "0.75rem", color: "text.secondary", mb: 1 }}>
           {m && m.pos + m.neg >= 3 && (
             <>
-              {" "}
-              Market headlines in the last 36 hours:{" "}
+              Market headlines, last 36 hours:{" "}
               <Box component="b" sx={{ color: m.neg > m.pos ? bad : m.pos > m.neg ? good : "text.primary" }}>
                 {m.neg} negative, {m.pos} positive
               </Box>
-              .
+              .{" "}
             </>
           )}
+          Shown for context; the ranking does not use news.
         </Typography>
 
-        {m?.headlines?.map((h, i) => (
-          <Box key={i} sx={{ display: "flex", gap: 0.8, alignItems: "baseline", py: 0.3 }}>
+        {m?.headlines?.slice(0, 5).map((h, i) => (
+          <Box key={i} sx={{ display: "flex", gap: 0.8, alignItems: "baseline", py: 0.5 }}>
             <ToneMark tone={h.tone} />
-            <Typography sx={{ fontSize: "0.74rem", minWidth: 0 }}>
-              <Link href={h.link} target="_blank" rel="noopener noreferrer" underline="always" color="inherit">
+            <Typography sx={{ fontSize: "0.8rem", minWidth: 0 }}>
+              <Link href={h.link} target="_blank" rel="noopener noreferrer" underline="always" color="inherit" sx={{ fontSize: "0.92rem", lineHeight: 1.4, textDecorationColor: theme.palette.text.disabled }}>
                 {h.title}
               </Link>
-              <Box component="span" sx={{ color: "text.secondary", fontSize: "0.64rem" }}>
+              <Box component="span" sx={{ color: "text.secondary", fontSize: "0.75rem" }}>
                 {" "}
                 · {h.source} · {timeAgo(h.published)}
               </Box>
@@ -101,20 +89,18 @@ export default function NewsCard({ news, loading }) {
           </Box>
         ))}
 
-        {(worst.length > 0 || best.length > 0) && (
-          <Box sx={{ mt: 1.3 }}>
-            <Typography sx={{ fontSize: "0.7rem", fontWeight: 700, color: "text.secondary", mb: 0.3 }}>
-              Company news by sector, past week
-            </Typography>
-            {worst.map((s) => (
-              <SectorRow key={s.sector} s={s} />
-            ))}
-            {best.map((s) => (
-              <SectorRow key={s.sector} s={s} />
-            ))}
-          </Box>
-        )}
-      </CardContent>
-    </Card>
+        <More label="By sector, and sources">
+          {worst.map((s) => (
+            <SectorRow key={s.sector} s={s} />
+          ))}
+          {best.map((s) => (
+            <SectorRow key={s.sector} s={s} />
+          ))}
+          <Typography sx={{ fontSize: "0.8rem", color: "text.secondary", mt: 0.8 }}>
+            {sectors.length > 0 && "Company news of the past week. "}
+            {news.publishers?.length > 0 && `Only headlines from ${news.publishers.join(", ")} count towards the tone.`}
+          </Typography>
+        </More>
+      </Block>
   );
 }

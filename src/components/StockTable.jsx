@@ -7,22 +7,19 @@ import TableHead from "@mui/material/TableHead";
 import TableRow from "@mui/material/TableRow";
 import TableSortLabel from "@mui/material/TableSortLabel";
 import ButtonBase from "@mui/material/ButtonBase";
-import Paper from "@mui/material/Paper";
-import Chip from "@mui/material/Chip";
 import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
-import { useTheme } from "@mui/material/styles";
-import { fmtPct, fmtPrice, verdictMeta, riskMeta, analystMeta, newsMeta, estimatesMeta, targetUpside, runUp, fell } from "../format.js";
+import { alpha, useTheme } from "@mui/material/styles";
+import { fmtPct, fmtPrice, fmtPriceShort, riskMeta, analystMeta, newsMeta, estimatesMeta, targetUpside, runUp, fell } from "../format.js";
 import { deltaColor } from "../theme.js";
-import { MoveMarks } from "./BasketCard.jsx";
+import { MoveMarks } from "./MoveMarks.jsx";
 
 const num = { fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" };
-const wide = { display: { xs: "none", md: "table-cell" } }; // columns dropped on narrow screens
+const wide = { display: { "@": "none", "@840": "table-cell" } }; // columns dropped where the table is narrow
 // the symbol stays in view while the other columns scroll sideways
-const pinned = { position: "sticky", left: 0, zIndex: 1, bgcolor: "background.paper" };
+const pinned = { position: "sticky", left: 0, zIndex: 1, bgcolor: "background.default" };
 
 const RISK_ORDER = { Low: 0, Medium: 1, High: 2 };
-const GROUP_ORDER = { BUY: 0, HOLD: 1, SELL: 2 };
 
 const signed = (get, digits) => ({
   get,
@@ -46,15 +43,8 @@ const COLUMNS = [
   { key: "symbol", label: "Symbol", get: (s) => s.symbol, dir: "asc", align: "left", sx: pinned },
   { key: "rank", label: "Rank", get: (s) => s.rank, text: (s) => s.rank, dir: "asc" },
   {
-    key: "group", label: "Group", sx: wide, get: (s) => GROUP_ORDER[s.verdict], dir: "asc", align: "center", title: "Top fifth, middle or bottom fifth of the ranking",
-    cell: (s) => {
-      const v = verdictMeta(s.verdict);
-      return <Chip size="small" label={v.label} color={v.color} variant="outlined" sx={{ fontSize: "0.6rem", height: 20 }} />;
-    },
-  },
-  {
     key: "risk", label: "Risk", get: (s) => RISK_ORDER[s.riskTier], dir: "asc", align: "center",
-    cell: (s) => <Chip size="small" label={s.riskTier} color={riskMeta(s.riskTier).color} variant="outlined" sx={{ fontSize: "0.6rem", height: 20 }} />,
+    text: (s) => s.riskTier, color: (theme, s) => theme.palette[riskMeta(s.riskTier).color].main,
   },
   { key: "price", label: "Price", get: (s) => s.price, text: (s) => "$" + fmtPrice(s.price) },
   { key: "chg5d", label: "Past wk", ...signed((s) => s.chg5d), sx: wide },
@@ -65,6 +55,14 @@ const COLUMNS = [
     text: (s) => (s.prediction?.pBeat != null ? s.prediction.pBeat.toFixed(0) + "%" : "–"),
   },
   { key: "range", label: "± Move", get: (s) => s.expectedRangePct, text: (s) => `±${s.expectedRangePct}%`, title: "Typical 1-month move (about 2 months in 3 stay inside it)" },
+  {
+    key: "low", label: "80% range", get: (s) => s.prediction?.low80 / s.price || null, sx: wide, title: "Price band that held the 1-month outcome about 80% of the time in the test; sorted by how far down it reaches",
+    text: (s) => (s.prediction?.low80 != null ? `${fmtPriceShort(s.prediction.low80)}–${fmtPriceShort(s.prediction.high80)}` : "–"),
+  },
+  {
+    key: "dip", label: "Typical dip", get: (s) => s.prediction?.dipTypicalPct, dir: "asc", sx: wide, title: "How far below the purchase price such a stock traded at some point in the month, in half of all cases",
+    text: (s) => (s.prediction?.dipTypicalPct != null ? s.prediction.dipTypicalPct.toFixed(0) + "%" : "–"),
+  },
   {
     key: "analyst", label: "Analysts", optional: true, sx: wide, title: "Analyst consensus (number of analysts)",
     get: (s) => (s.analyst?.recMean != null ? -s.analyst.recMean : null),
@@ -89,7 +87,7 @@ const COLUMNS = [
   },
 ];
 
-export default function StockTable({ stocks, showShariah = true, onSelect }) {
+export default function StockTable({ stocks, showShariah = true, selected, onSelect, fill }) {
   const theme = useTheme();
   const [sort, setSort] = useState({ key: "rank", dir: "asc" });
 
@@ -114,6 +112,7 @@ export default function StockTable({ stocks, showShariah = true, onSelect }) {
   const onSort = (col) =>
     setSort((s) => (s.key === col.key ? { key: col.key, dir: s.dir === "asc" ? "desc" : "asc" } : { key: col.key, dir: col.dir || "desc" }));
 
+  const tint = alpha(theme.palette.primary.main, theme.palette.action.selectedOpacity); // as on the rest of a selected row
   const box = useRef(null);
   const [wider, setWider] = useState(false); // columns hidden to the right
   useEffect(() => {
@@ -128,14 +127,14 @@ export default function StockTable({ stocks, showShariah = true, onSelect }) {
   }, []);
 
   return (
-    <>
+    <Box sx={{ containerType: "inline-size", ...(fill && { flex: 1, minHeight: 260, display: "flex", flexDirection: "column" }) }}>
     {wider && (
-      <Typography sx={{ fontSize: "0.7rem", color: "text.secondary", mb: 0.6 }}>Scroll the table sideways for more columns.</Typography>
+      <Typography sx={{ fontSize: "0.75rem", color: "text.secondary", mb: 0.6 }}>Scroll the table sideways for more columns.</Typography>
     )}
     {/* the padding keeps a focused row clear of the sticky headings */}
-    <TableContainer ref={box} component={Paper} variant="outlined" sx={{ maxHeight: "75vh", scrollPaddingTop: "48px", scrollPaddingLeft: "130px" }}>
+    <TableContainer ref={box} sx={{ maxHeight: fill ? undefined : "75vh", minHeight: fill ? 240 : undefined, borderTop: 1, borderColor: "divider", scrollPaddingTop: "48px", scrollPaddingLeft: "130px" }}>
       {/* denser cells: MUI's default 16px side padding wastes width across this many columns */}
-      <Table size="small" stickyHeader sx={{ "& .MuiTableCell-root": { px: 0.8 } }}>
+      <Table size="small" stickyHeader sx={{ "& .MuiTableCell-root": { px: { "@": 0.8, "@840": 1.2 }, borderColor: "divider" }, "& .Mui-selected td:first-of-type": { backgroundImage: `linear-gradient(${tint}, ${tint})` }, "& thead .MuiTableCell-root": { fontSize: "0.78rem", color: "text.secondary" }, "& tbody .MuiTableCell-root": { height: 46 } }}>
         <TableHead>
           <TableRow>
             {columns.map((c) => (
@@ -155,7 +154,7 @@ export default function StockTable({ stocks, showShariah = true, onSelect }) {
         </TableHead>
         <TableBody>
           {sorted.map((s) => (
-            <TableRow key={s.symbol} hover onClick={() => onSelect?.(s.symbol)} sx={{ cursor: "pointer", "&:last-child td": { border: 0 } }}>
+            <TableRow key={s.symbol} hover selected={s.symbol === selected} onClick={() => onSelect?.(s.symbol)} sx={{ cursor: "pointer", "&:last-child td": { border: 0 } }}>
               {columns.map((c) =>
                 c.key === "symbol" ? (
                   <TableCell key={c.key} sx={c.sx} title={s.name}>
@@ -166,14 +165,14 @@ export default function StockTable({ stocks, showShariah = true, onSelect }) {
                       }}
                       aria-label={`${s.symbol}, ${s.name}: details`}
                       sx={{
-                        font: "inherit", fontWeight: 600, py: 0.4, borderRadius: 1,
+                        font: "inherit", fontWeight: 650, py: 0.2, borderRadius: 1,
                         "&:focus-visible": { outline: `2px solid ${theme.palette.primary.main}`, outlineOffset: 2 },
                       }}
                     >
                       {s.symbol}
                     </ButtonBase>
                     {(runUp(s) || fell(s)) && (
-                      <Box sx={{ fontSize: "0.62rem", ml: -0.6, whiteSpace: "nowrap" }}>
+                      <Box sx={{ display: "flex", gap: 0.6, fontSize: "0.75rem" }}>
                         <MoveMarks stock={s} />
                       </Box>
                     )}
@@ -196,6 +195,6 @@ export default function StockTable({ stocks, showShariah = true, onSelect }) {
         </TableBody>
       </Table>
     </TableContainer>
-    </>
+    </Box>
   );
 }
