@@ -1,8 +1,8 @@
-# Render Blueprint for the "weekly-prediction" service, live at https://us-stock-prediction.onrender.com
+# Render Blueprint for the "stock-radar-us" service, live at https://stock-radar-us.onrender.com
 # One-time setup: Render dashboard -> New -> Blueprint -> select this repo -> Apply.
 services:
   - type: web
-    name: weekly-prediction
+    name: stock-radar-us
     runtime: node
     plan: free
     buildCommand: npm ci && npm run build
