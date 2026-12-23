@@ -356,6 +356,12 @@ export default function App() {
           this ranking.
         </Alert>
       )}
+      {data?.backupPrices && !loading && (data.backupPrices.noDividends || data.backupPrices.symbols.length > data.scanned / 5) && (
+        <Alert severity="info" sx={notice}>
+          Yahoo Finance is not answering, so prices come from the backup source, {data.backupPrices.source}.
+          {data.backupPrices.noDividends && " Its history leaves out dividends, so ranks can differ slightly, and this ranking is not added to the track record."}
+        </Alert>
+      )}
       {data?.freshInfo?.loading && !loading && (
         <Alert severity="info" sx={notice}>
           News and analyst data are still loading. This page will update by itself.
@@ -381,7 +387,7 @@ export default function App() {
         maxWidth: "110ch",
       }}
     >
-      Data: Yahoo Finance (prices{data?.freshInfo?.coverage?.analyst ? ", analyst actions, estimates" : ""}){data?.filings?.covered ? " · SEC EDGAR (company financials and filings)" : ""} · Reuters,
+      Data: Yahoo Finance (prices, with {data?.backupPrices?.source || "CNBC"} as backup{data?.freshInfo?.coverage?.analyst ? ", analyst actions, estimates" : ""}){data?.filings?.covered ? " · SEC EDGAR (company financials and filings)" : ""} · Reuters,
       Bloomberg, WSJ, FT, AP, CNBC, Barron&apos;s, MarketWatch (news; Yahoo Finance headlines where they have few){data?.model?.trainedThrough ? ` · Model retrained each trading day on ${data.model.trainedRows?.toLocaleString()} stock-days through ${data.model.trainedThrough}` : ""}{" "}
       · Live info refreshed every 30 minutes · Prices every 5 minutes{data ? `, last ${whenLabel(data.generatedAt)}` : ""}
     </Typography>

@@ -409,6 +409,26 @@ guesswork (a dividend lowers the previous close too). Where a day cannot be
 recovered, changes that would span it are left blank. No trade in
 any stock for half an hour is read as an early close.
 
+**Backup prices.** When Yahoo does not answer, the latest prices come from CNBC
+(`cnbc.js`): one request for all stocks, no key. Yahoo is tried first at every
+refresh, with one quick request for the index, so a stalled Yahoo costs seconds,
+not minutes. If only some stocks fail, only those use the backup. The long
+history stays Yahoo's: from memory, or from the last full download saved in
+`prices.json` in the data directory (up to 30 days old, the days since filled in
+by CNBC). Each price is checked against the close before it, so a split or a
+wrong history leaves the stock out instead of ranking it wrongly.
+
+Only a start with no saved history (every restart on Render's free plan) takes
+all 10 years from CNBC, in about a minute and a half. That history has no
+dividends and does not adjust for spin-offs; a stock is used only from its last
+one-day move above 40%, so one with too little history left is not ranked.
+Compared on 2026-12-23 with a ranking built on Yahoo's history: rank correlation
+0.98, 9 of the same top 10, and equally modest test results. The app says when
+such a history is in use, does not add its rankings to the track record, and goes
+back to Yahoo as soon as it answers. CNBC's service is public but unofficial, like
+Yahoo's: this is a second source, not a guarantee. `/api/health` shows whether it
+can be reached from the host (`backupPrices`).
+
 **Datacenter-IP fallback.** Some hosts (e.g. Render/AWS) get 429 from Yahoo's
 crumb endpoint, which blocks consensus, estimates and the analyst history. On
 such hosts the engine ranks on the price model alone (still validated),
@@ -430,6 +450,7 @@ track record will not accumulate there, and the app says so — attach a persist
 - `engine.js` — the model, pure functions with no I/O: indicators, feature
   panel, point-in-time analyst features, ridge fit, walk-forward validation,
   calibration, live scoring.
+- `cnbc.js` — backup prices for when Yahoo does not answer
 - `yahoo.js` — shared Yahoo client: retries with host failover, the
   cookie+crumb session, daily-bar history.
 - `sources.js` — real-world info: dated analyst history (back-testable) and the

@@ -55,6 +55,8 @@ const zlib = require("zlib");
 const { WATCHLIST, SECTOR_BY_SYMBOL, SHARIAH_BY_SYMBOL } = require("./universe.js");
 const E = require("./engine.js");
 const Y = require("./yahoo.js");
+const backup = require("./cnbc.js");
+const store = require("./store.js");
 const track = require("./track.js");
 const sources = require("./sources.js");
 const news = require("./news.js");
@@ -78,9 +80,15 @@ const MIN_COVERAGE = 0.8; // below this share of the universe a ranking would mi
 const PRICE_STALE_MS = 15 * 60 * 1000;
 const RETRY_AFTER_FAILURE_MS = 60 * 1000;
 const FRESH_WAIT_MS = 5000; // news and ratings are extras: prices never wait longer for them
+const RATINGS_WAIT_MS = 10 * 1000; // with Yahoo down, how long a first scan waits for them
+const YAHOO_PAUSE_MS = 2 * 60 * 1000; // after a failure, how long Yahoo is not asked again
+const YAHOO_GIVE_UP = 8; // failures in a row that mean Yahoo stopped answering
+const SAVED_FILE = "prices.json"; // last full Yahoo history, for a start while Yahoo is down
+const SAVED_USABLE_MS = 30 * 24 * 60 * 60 * 1000;
 const HORIZON = E.HORIZON;
 
-let data = null; // { at, series: {SYM: bars}, analyst: {fetchedAt, bySymbol}, failed: [] }
+// noDividends: the whole history came from the backup source, which has none
+let data = null; // { at, series: {SYM: bars}, analyst: {fetchedAt, bySymbol}, noDividends }
 let trained = null; // { key, model, validation, at, analystCovered }
 let cache = { at: 0, payload: null };
 let inflight = null;
@@ -91,29 +99,119 @@ let lastErrorAt = 0;
 
 const repairedAt = {}; // when a stock's full history was last downloaded to settle a restatement
 
+let yahooDownAt = 0;
+
+/** The index from Yahoo, or null: one quick try that tells whether Yahoo answers at all. */
+async function askYahoo(range) {
+  if (Date.now() - yahooDownAt < YAHOO_PAUSE_MS) return null;
+  const quick = async (url) => {
+    const get = () => Y.httpGet(url, { timeout: 8000 });
+    let res = await get().catch(() => null);
+    if (res?.status !== 200) {
+      await Y.sleep(800);
+      url = url.replace("//query1.", "//query2.");
+      res = await get();
+    }
+    if (res.status !== 200) throw new Error(`HTTP ${res.status}`);
+    return JSON.parse(res.body);
+  };
+  const spy = await Y.fetchHistory("SPY", range, quick).catch(() => null);
+  yahooDownAt = spy ? 0 : Date.now();
+  return spy;
+}
+
+/** Many stocks from Yahoo; gives up on the rest once it has clearly stopped answering. */
+function manyFromYahoo(symbols, range, limit) {
+  let inARow = 0;
+  return Y.mapWithConcurrency(symbols, limit, async (s) => {
+    if (inARow >= YAHOO_GIVE_UP) throw new Error("Yahoo stopped answering");
+    try {
+      const h = await Y.fetchHistory(s, range);
+      inARow = 0;
+      return h;
+    } catch (e) {
+      inARow++;
+      throw e;
+    }
+  });
+}
+
+const NO_RATINGS = { fetchedAt: 0, bySymbol: {} };
+const DISK_LASTS = !process.env.RENDER || !!process.env.DATA_DIR; // Render wipes the disk on every restart
+
+function savePrices() {
+  if (!DISK_LASTS) return;
+  const series = {};
+  const short = (v) => +v.toPrecision(7); // Yahoo's 15 digits only make the file bigger
+  for (const [sym, h] of Object.entries(data.series)) {
+    if (!h.from) series[sym] = { ...h, closes: h.closes.map(short), adj: h.adj.map(short), lows: h.lows.map(short) };
+  }
+  store.writeJson(SAVED_FILE, { at: Date.now(), series });
+}
+
+function savedPrices() {
+  const d = store.readJson(SAVED_FILE);
+  if (!d?.series?.SPY || !(Date.now() - d.at < SAVED_USABLE_MS)) return null;
+  const whole = (h) => h?.dates?.length > 0 && ["closes", "adj", "lows", "volumes"].every((k) => h[k]?.length === h.dates.length);
+  const series = Object.fromEntries(Object.entries(d.series).filter(([sym, h]) => whole(h) && h.symbol === sym));
+  return series.SPY && Object.keys(series).length > WATCHLIST.length * MIN_COVERAGE ? series : null;
+}
+
+/**
+ * With Yahoo down: go on with the history in memory, else the one saved on
+ * disk, else a whole history from the backup source. Yahoo is asked for the
+ * full history again in half an hour, or at every refresh while the one in use
+ * lacks dividends. Returns whether latest prices are in.
+ */
+async function refreshWithoutYahoo(ratings) {
+  const at = Date.now() - FULL_REFRESH_MS + FULL_RETRY_MS;
+  if (data) {
+    data.at = data.noDividends ? 0 : at;
+    return false;
+  }
+  const analyst = await Promise.race([ratings, Y.sleep(RATINGS_WAIT_MS).then(() => NO_RATINGS)]);
+  let series = savedPrices();
+  const saved = !!series;
+  if (!saved) {
+    const raw = await backup.fetchAll(["SPY", ...WATCHLIST]).catch(() => []);
+    series = {};
+    for (const r of raw) if (!r.error) series[r.symbol] = { ...r, checkedAt: Date.now() };
+    if (!series.SPY) throw new Error("could not load market index (SPY)");
+  }
+  data = { at: saved ? at : 0, series, analyst, noDividends: !saved };
+  trained = null;
+  adoptRatings();
+  return !saved;
+}
+
+/** Full history of every stock. Returns whether the latest prices are in it. */
 async function fullRefresh() {
   // ratings a few days old will do for now: newer ones are adopted when they arrive
   const ratings = sources.historyInHand(RATINGS_USABLE_MS) || sources.getAnalystHistory(WATCHLIST);
   // the index first: without it nothing can be ranked, and yesterday's copy must not pass for today's
-  const spy = await Y.fetchHistory("SPY", HISTORY_RANGE).catch(() => null);
-  if (!spy) throw new Error("could not load market index (SPY)");
-  const raw = await Y.mapWithConcurrency(WATCHLIST, 6, (s) => Y.fetchHistory(s, HISTORY_RANGE));
+  const spy = await askYahoo(HISTORY_RANGE);
+  if (!spy) return refreshWithoutYahoo(ratings);
+  const raw = await manyFromYahoo(WATCHLIST, HISTORY_RANGE, 6);
+  const got = raw.filter((r) => !r.error).length;
+  if (got < WATCHLIST.length * MIN_COVERAGE && (!data || data.noDividends)) {
+    yahooDownAt = Date.now();
+    return refreshWithoutYahoo(ratings);
+  }
   const analyst = await ratings;
   const now = Date.now();
   const series = { SPY: { ...spy, checkedAt: now } };
-  let got = 0;
   for (const r of raw) {
     // a failed download keeps the previous history; the next refresh tries again
-    if (!r.error) {
-      series[r.symbol] = { ...r, checkedAt: now };
-      got++;
-    } else if (data?.series[r.symbol]) series[r.symbol] = data.series[r.symbol];
+    if (!r.error) series[r.symbol] = { ...r, checkedAt: now };
+    else if (data?.series[r.symbol] && !data.noDividends) series[r.symbol] = data.series[r.symbol];
   }
   // mostly failed: not a refresh, so come back for it soon
-  const at = data && got < WATCHLIST.length * MIN_COVERAGE ? now - FULL_REFRESH_MS + FULL_RETRY_MS : now;
-  data = { at, series, analyst };
+  const enough = got >= WATCHLIST.length * MIN_COVERAGE;
+  data = { at: enough ? now : now - FULL_REFRESH_MS + FULL_RETRY_MS, series, analyst };
   trained = null; // adjusted prices may have been restated -> always retrain
   adoptRatings();
+  if (enough) savePrices();
+  return got === WATCHLIST.length; // else the light refresh asks the backup source for the rest
 }
 
 /**
@@ -148,7 +246,7 @@ function mergeRecent(s, r) {
       s.closes.splice(i + 1, 0, r.closes[j]);
       s.adj.splice(i + 1, 0, r.closes[j] * f);
       if (s.lows) s.lows.splice(i + 1, 0, r.lows?.[j] ?? r.closes[j]);
-      s.volumes.splice(i + 1, 0, r.volumes[j]);
+      s.volumes.splice(i + 1, 0, r.volumes[j] ?? s.volumes[i]);
       continue;
     }
     // the last cached bar may have been cut short mid-session, so only a big step counts there
@@ -158,14 +256,18 @@ function mergeRecent(s, r) {
       state = "restated";
       continue;
     }
+    // from the backup source, a close that only serves to compare the two
+    const compareOnly = r.volumes[j] === null;
+    if (compareOnly && !(cutShort && d === end)) continue;
     const f = s.adj[i] / s.closes[i];
     s.closes[i] = r.closes[j];
     s.adj[i] = r.closes[j] * f;
-    if (s.lows) s.lows[i] = r.lows?.[j] ?? r.closes[j];
-    s.volumes[i] = r.volumes[j];
+    if (s.lows) s.lows[i] = compareOnly ? Math.min(s.lows[i], r.closes[j]) : r.lows?.[j] ?? r.closes[j];
+    if (!compareOnly) s.volumes[i] = r.volumes[j];
   }
   s.quote = r.quote;
   s.checkedAt = Date.now();
+  s.from = r.from; // where the latest price came from: undefined = Yahoo
   if (r.name) s.name = r.name;
   return state;
 }
@@ -183,9 +285,24 @@ function adoptRatings() {
 async function lightRefresh() {
   const symbols = Object.keys(data.series);
   const recent = {};
-  for (const r of await Y.mapWithConcurrency(symbols, 8, (s) => Y.fetchHistory(s, "5d"))) {
-    if (!r.error) recent[r.symbol] = r;
+  // the index first: when it fails, Yahoo is not asked for the others
+  const spy = await askYahoo("5d");
+  if (spy) {
+    recent.SPY = spy;
+    for (const r of await manyFromYahoo(symbols.filter((s) => s !== "SPY"), "5d", 8)) {
+      if (!r.error) recent[r.symbol] = r;
+    }
   }
+  // whatever Yahoo did not give comes from the backup source
+  const held = {};
+  for (const sym of symbols) {
+    if (recent[sym]) continue;
+    const { dates, quote } = data.series[sym];
+    // a day saved while it was trading is not complete: it is fetched again
+    const cutShort = dates.length > 1 && quote?.time < quote?.sessionEnd && Y.isoDay(quote.sessionStart) === dates.at(-1);
+    held[sym] = dates.at(cutShort ? -2 : -1);
+  }
+  if (Object.keys(held).length) Object.assign(recent, await backup.latest(held).catch(() => ({})));
   if (!recent.SPY) throw new Error("could not refresh market index (SPY)");
   // left out of the ranking while its history and its latest prices cannot be combined
   const settle = (s, r) => {
@@ -198,7 +315,10 @@ async function lightRefresh() {
     (sym) => settle(data.series[sym], recent[sym]) !== "ok" && Date.now() - (repairedAt[sym] || 0) > RESTATED_RETRY_MS
   );
   const missing = WATCHLIST.filter((s) => !data.series[s]); // full history never arrived
-  for (const r of await Y.mapWithConcurrency([...missing, ...again], 6, (s) => Y.fetchHistory(s, HISTORY_RANGE))) {
+  // histories with and without dividends are never mixed
+  const redo = [...missing, ...again];
+  const raw = !redo.length ? [] : data.noDividends ? await backup.fetchAll(redo).catch(() => []) : spy ? await manyFromYahoo(redo, HISTORY_RANGE, 6) : [];
+  for (const r of raw) {
     if (r.error) continue;
     const s = { ...r, checkedAt: Date.now() };
     settle(s, recent[r.symbol]);
@@ -464,11 +584,9 @@ async function runScreen() {
   // 1) data: full download when cold/old, otherwise merge the latest bars
   let didFull = false;
   if (!data || Date.now() - data.at > FULL_REFRESH_MS) {
-    await fullRefresh();
-    didFull = true;
-  } else {
-    await lightRefresh();
+    didFull = await fullRefresh();
   }
+  if (!didFull) await lightRefresh();
   const spy = data.series.SPY;
   // the newest trade of any stock: one late quote is not an early close
   const newest = Math.max(...Object.values(data.series).map((s) => s.quote?.time || 0));
@@ -602,7 +720,8 @@ async function runScreen() {
 
   // 5) forward track record: snapshot today's ranking, score matured ones
   // a scan still waiting for its live inputs is not the ranking to be judged
-  if (!freshInfo.loading) track.record(sess.asOf, analyzed, { live: sess.liveBar });
+  // nor is one built without dividends
+  if (!freshInfo.loading && !data.noDividends) track.record(sess.asOf, analyzed, { live: sess.liveBar });
   const trackRecord = track.summary(forwardReturnFn(sess.liveBar));
   // Render wipes the disk on every restart unless one is attached (DATA_DIR)
   trackRecord.temporary = !!process.env.RENDER && !process.env.DATA_DIR;
@@ -623,6 +742,11 @@ async function runScreen() {
     // price not updated with the others: shown, but possibly minutes to hours old
     stalePrices: analyzed.filter((s) => !isCurrent(data.series[s.symbol])).map((s) => s.symbol),
     refresh: didFull ? "full" : "light",
+    // when Yahoo does not answer: whose latest prices came from the backup source
+    backupPrices: (() => {
+      const from = analyzed.filter((s) => data.series[s.symbol].from).map((s) => s.symbol);
+      return from.length || data.noDividends ? { source: backup.NAME, symbols: from, noDividends: !!data.noDividends } : null;
+    })(),
     horizonDays: HORIZON,
     horizonLabel: "~1 month (21 trading days)",
     model: {
@@ -799,6 +923,7 @@ async function handle(req, res) {
       generatedAt: cache.payload?.generatedAt || null,
       refreshing: !!inflight,
       lastError: lastError ? lastError.message : null,
+      backupPrices: { source: backup.NAME, reachable: backup.checked()?.ok ?? null, checkedAt: backup.checked()?.at || null, inUse: cache.payload?.backupPrices?.symbols.length || 0 },
       filings: cache.payload?.filings
         ? { enabled: cache.payload.filings.enabled, covered: cache.payload.filings.covered }
         : null,
@@ -851,6 +976,7 @@ if (require.main === module) {
     console.log(`Stock Radar running at http://localhost:${PORT}`);
     // warm the cache so the first visitor doesn't wait for the full download
     refresh().catch((e) => console.error("initial scan failed:", e.message));
+    backup.check(); // so /api/health can tell whether it answers from this host
   });
   // on a deploy, finish the answers in progress before leaving
   process.on("SIGTERM", () => {
