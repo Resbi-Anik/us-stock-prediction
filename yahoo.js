@@ -185,6 +185,13 @@ async function fetchHistory(symbol, range = "10y") {
   const json = await getJson(url);
   const result = json?.chart?.result?.[0];
   if (!result || !result.timestamp) throw new Error(`no data for ${symbol}`);
+  return readHistory(symbol, result);
+}
+
+/** One chart answer as daily bars. */
+function readHistory(symbol, result) {
+  const m = result.meta || {};
+  const quoteDay = m.regularMarketTime && m.regularMarketPrice > 0 ? isoDay(m.regularMarketTime) : null;
   const q = result.indicators.quote[0];
   const adjArr = result.indicators.adjclose?.[0]?.adjclose;
   const dates = [];
@@ -193,9 +200,11 @@ async function fetchHistory(symbol, range = "10y") {
   const lows = [];
   const volumes = [];
   for (let i = 0; i < result.timestamp.length; i++) {
-    const c = q.close[i];
-    if (c == null || !(c > 0)) continue;
     const d = isoDay(result.timestamp[i]);
+    // for hours after the close Yahoo leaves that day's bar without a close;
+    // the quote already has it
+    const c = q.close[i] ?? (d === quoteDay ? m.regularMarketPrice : null);
+    if (c == null || !(c > 0)) continue;
     if (dates.length && dates[dates.length - 1] === d) {
       // duplicate bar for the same session (Yahoo sometimes appends the live
       // quote as an extra row) -> keep the later one
@@ -210,7 +219,6 @@ async function fetchHistory(symbol, range = "10y") {
     volumes.push(q.volume[i] || 0);
   }
   if (!dates.length) throw new Error(`empty history for ${symbol}`);
-  const m = result.meta || {};
   const reg = m.currentTradingPeriod?.regular || null;
   const splits = Object.values(result.events?.splits || {})
     .filter((e) => e.numerator > 0 && e.denominator > 0)
@@ -245,5 +253,6 @@ module.exports = {
   getSession,
   quoteSummary,
   fetchHistory,
+  readHistory,
   isoDay,
 };
