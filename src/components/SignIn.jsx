@@ -5,6 +5,7 @@ import Button from "@mui/material/Button";
 import CircularProgress from "@mui/material/CircularProgress";
 import IconButton from "@mui/material/IconButton";
 import InputAdornment from "@mui/material/InputAdornment";
+import Link from "@mui/material/Link";
 import TextField from "@mui/material/TextField";
 import ToggleButton from "@mui/material/ToggleButton";
 import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
@@ -163,7 +164,8 @@ export default function SignIn({ googleClientId, mode, onToggleMode, onSignedIn 
         </Box>
 
         <Typography sx={{ fontSize: "0.78rem", color: "text.secondary", lineHeight: 1.5 }}>
-          An educational tool, not financial advice.{creating && " Your password is stored only as a one-way hash, and your email is used for nothing but signing in."}
+          An educational tool, not financial advice.{creating && " Your password is stored only as a one-way hash, and your email is used for nothing but signing in."}{" "}
+          <Link href="/privacy.html" color="inherit">Privacy and terms</Link>
         </Typography>
       </Box>
     </Box>
