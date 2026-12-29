@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { alpha, ThemeProvider } from "@mui/material/styles";
-import CssBaseline from "@mui/material/CssBaseline";
+import { alpha, useTheme } from "@mui/material/styles";
 import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
 import Button from "@mui/material/Button";
@@ -35,8 +34,9 @@ import { dayLabel, marketStateLabel } from "./format.js";
 import StockSearch from "./components/StockSearch.jsx";
 import { basketPicks, mixedRisk, shared } from "./basket.js";
 import { rankAndTier, buildSummary, searchStocks } from "./summary.js";
-import { getTheme } from "./theme.js";
+import { saved } from "./saved.js";
 import More from "./components/More.jsx";
+import AccountMenu from "./components/AccountMenu.jsx";
 
 const AUTO_REFRESH_SECONDS = 5 * 60;
 // side by side only where there is room for it, in both directions
@@ -49,24 +49,6 @@ const LIVE_FOR_MS = 10 * 60 * 1000; // older than this is no longer "live"
 
 const RETRY_SECONDS = 60; // after a failed update
 const REQUEST_TIMEOUT_MS = 120 * 1000; // a sleeping server needs up to a minute to start
-
-// some browsers refuse site storage: the app then simply forgets the choice
-const saved = {
-  get: (key) => {
-    try {
-      return localStorage.getItem(key);
-    } catch {
-      return null;
-    }
-  },
-  set: (key, value) => {
-    try {
-      localStorage.setItem(key, value);
-    } catch {
-      /* not remembered */
-    }
-  },
-};
 
 /** Minutes and seconds until the next update; redraws only itself. */
 function Countdown({ until }) {
@@ -120,23 +102,17 @@ function Nav({ pages, value, onChange, bottom }) {
 const whenLabel = (iso) =>
   new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", timeZoneName: "short" });
 
-function initialMode() {
-  const last = saved.get("theme");
-  if (last === "light" || last === "dark") return last;
-  return window.matchMedia("(prefers-color-scheme: dark)").matches
-    ? "dark"
-    : "light";
-}
-
-
-export default function App() {
+/**
+ * The app, for someone who is signed in (Root.jsx decides that and owns the theme).
+ * user: { email, name }, or null where the server runs without sign-in.
+ */
+export default function App({ mode, onToggleMode, user, onSignOut, onSignedOut }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [nextAt, setNextAt] = useState(() => Date.now() + AUTO_REFRESH_SECONDS * 1000);
   const [, setMinute] = useState(0);
-  const [mode, setMode] = useState(initialMode);
   const [shariahOnly, setShariahOnly] = useState(
     () => saved.get("shariahOnly") === "1",
   );
@@ -150,14 +126,7 @@ export default function App() {
   const three = useMediaQuery(THREE_PANES, { noSsr: true });
   const loadingRef = useRef(false);
 
-  const theme = useMemo(() => getTheme(mode), [mode]);
-
-  const toggleMode = () =>
-    setMode((m) => {
-      const next = m === "light" ? "dark" : "light";
-      saved.set("theme", next);
-      return next;
-    });
+  const theme = useTheme();
 
   const toggleShariah = (e) => {
     const on = e.target.checked;
@@ -174,6 +143,8 @@ export default function App() {
     try {
       const res = await fetch("/api/screen", { signal: AbortSignal.timeout?.(REQUEST_TIMEOUT_MS) });
       const body = await res.json().catch(() => null);
+      // the session ran out, or was ended elsewhere: back to the sign-in page
+      if (res.status === 401) return onSignedOut();
       if (!res.ok || !body?.stocks) throw new Error(body?.error || (res.ok ? "the answer could not be read" : "server error " + res.status));
       setData(body);
       setError(null);
@@ -189,7 +160,7 @@ export default function App() {
       setRefreshing(false);
       setNextAt(Date.now() + wait * 1000);
     }
-  }, []);
+  }, [onSignedOut]);
 
   useEffect(() => {
     load();
@@ -496,8 +467,6 @@ export default function App() {
   const nav = data && !loading && <Nav pages={panes ? PAGES.filter((x) => x.key !== "stocks") : PAGES} value={covered ? null : shownPage} onChange={showPage} bottom={phone} />;
 
   return (
-    <ThemeProvider theme={theme}>
-      <CssBaseline />
       <Box onKeyDown={onEscape} sx={fixed ? { height: "100dvh", display: "flex", flexDirection: "column", overflow: "hidden" } : undefined}>
         <Box
           component="header"
@@ -526,7 +495,7 @@ export default function App() {
             </Box>
             {!phone && nav}
             <Box sx={{ ml: "auto", display: "flex", alignItems: "center", gap: 0.5 }}>
-              <IconButton onClick={toggleMode} aria-label={`Switch to ${mode === "light" ? "dark" : "light"} theme`}>
+              <IconButton onClick={onToggleMode} aria-label={`Switch to ${mode === "light" ? "dark" : "light"} theme`}>
                 {mode === "light" ? <DarkModeIcon fontSize="small" /> : <LightModeIcon fontSize="small" />}
               </IconButton>
               {/* the countdown to the next update sits on the button that does it now */}
@@ -541,6 +510,7 @@ export default function App() {
                 <RefreshIcon fontSize="small" />
                 {!phone && !loading && <Box component="span" sx={{ ml: 0.7 }}>{refreshing ? "Updating…" : <>{failed && "Retry "}<Countdown until={nextAt} /></>}</Box>}
               </Button>
+              <AccountMenu user={user} onSignOut={onSignOut} />
             </Box>
           </Box>
           {refreshing && <LinearProgress sx={{ height: 2 }} />}
@@ -622,6 +592,5 @@ export default function App() {
         )}
         {phone && nav}
       </Box>
-    </ThemeProvider>
   );
 }

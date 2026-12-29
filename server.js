@@ -8,6 +8,9 @@
  *                       odds of beating it, 80% price range), a risk tier and
  *                       the real-world facts behind it.
  *   GET /api/health  -> liveness + data freshness.
+ *   /api/auth/*      -> sign-up, sign-in (password or Google), sign-out.
+ *
+ * The ranking is served only to someone who is signed in (auth.js).
  *
  * HOW A REFRESH WORKS
  *
@@ -61,6 +64,7 @@ const track = require("./track.js");
 const sources = require("./sources.js");
 const news = require("./news.js");
 const edgar = require("./edgar.js");
+const auth = require("./auth.js").fromEnv(store);
 
 const PORT = process.env.PORT || 3000;
 const CACHE_TTL_MS = 5 * 60 * 1000; // light refresh cadence
@@ -857,12 +861,12 @@ const MIME = {
 
 const STATIC_DIR = path.join(__dirname, "dist");
 
-function sendJson(req, res, status, obj) {
+function sendJson(req, res, status, obj, extra) {
   const body = Buffer.from(JSON.stringify(obj));
   const headers = {
     "Content-Type": "application/json",
-    "Access-Control-Allow-Origin": "*",
     "Cache-Control": "no-store",
+    ...extra,
   };
   if (body.length > 1024 && /\bgzip\b/.test(req.headers["accept-encoding"] || "")) {
     zlib.gzip(body, (err, zipped) => {
@@ -900,6 +904,10 @@ async function handle(req, res) {
     res.end("Bad request");
     return;
   }
+  if (pathname.startsWith("/api/auth/")) {
+    await auth.handle(req, pathname, (status, obj, extra) => sendJson(req, res, status, obj, extra));
+    return;
+  }
   if (req.method !== "GET" && req.method !== "HEAD") {
     res.writeHead(405, { Allow: "GET, HEAD" });
     res.end();
@@ -907,6 +915,10 @@ async function handle(req, res) {
   }
 
   if (pathname === "/api/screen") {
+    if (auth.required && !auth.userOf(req)) {
+      sendJson(req, res, 401, { error: "Sign in to see the ranking.", signIn: true });
+      return;
+    }
     try {
       sendJson(req, res, 200, await getScreen());
     } catch (e) {
@@ -927,6 +939,7 @@ async function handle(req, res) {
       filings: cache.payload?.filings
         ? { enabled: cache.payload.filings.enabled, covered: cache.payload.filings.covered }
         : null,
+      signIn: auth.status(),
     });
     return;
   }

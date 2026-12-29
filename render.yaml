@@ -15,3 +15,18 @@ services:
       # Render dashboard (it is never stored in this repo)
       - key: SEC_CONTACT_EMAIL
         sync: false
+      # sign-in (auth.js): the secret that signs the session cookie, made by Render
+      - key: SESSION_SECRET
+        generateValue: true
+      # the accounts are kept in a Cloudflare D1 database. Without these three
+      # they would be on this service's own disk, which is wiped at every restart.
+      # Like the next one, set them in the Render dashboard.
+      - key: CLOUDFLARE_ACCOUNT_ID
+        sync: false
+      - key: CLOUDFLARE_D1_DATABASE_ID
+        sync: false
+      - key: CLOUDFLARE_API_TOKEN
+        sync: false
+      # Google's ID for this app (not a secret); without it there is no Google button
+      - key: GOOGLE_CLIENT_ID
+        sync: false

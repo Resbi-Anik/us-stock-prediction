@@ -17,6 +17,8 @@ data**:
 It auto-updates every 5 minutes (live prices while the market is open),
 retrains once per trading day, has a light/dark theme, a Shariah-compliant
 filter, and keeps a forward-only **live track record** of its own picks.
+The ranking is shown after **signing in**, with an email and password or with
+Google (see *Sign-in*).
 
 > ⚠️ **Not financial advice, and deliberately honest about its limits.** The
 > measured edge is small and may partly be luck: the top-ranked fifth beat the
@@ -127,6 +129,9 @@ SEC_CONTACT_EMAIL=you@example.com
 `.env` is git-ignored and the address is sent only to sec.gov. Without it the
 app runs exactly as before, just without the filings section. On a host such
 as Render, set `SEC_CONTACT_EMAIL` as an environment variable instead.
+
+**Sign-in** works out of the box on your own computer (accounts are kept in the
+data directory). A deployed copy needs a few settings: see *Sign-in*.
 
 Then open **http://localhost:3000**. The first scan takes ~15–30 s (10 years of
 prices and the analyst history are downloaded once, then cached); later
@@ -443,10 +448,78 @@ estimated results dates still work there.
 track record will not accumulate there, and the app says so — attach a persistent disk and point
 `DATA_DIR` at it, or run the app somewhere with a real disk.
 
+## Sign-in
+
+Nobody sees the ranking without signing in. Anyone may create an account: with
+an email address and a password, or with a Google account. The account button
+at the top right shows who is signed in and signs out. A session lasts 30 days
+and is extended while the app is in use.
+
+**Where the accounts are kept.** In a **Cloudflare D1** database, which the
+server reaches over Cloudflare's HTTPS API (no package needed), so accounts
+outlive a restart on a host that wipes its disk. Without the three Cloudflare
+settings below, accounts go to `users.json` in the data directory: right for
+your own computer, and for nothing else (on Render's free plan they would
+vanish at every restart). `/api/health` says which is in use (`signIn`).
+
+| Setting | What it is |
+| --- | --- |
+| `CLOUDFLARE_ACCOUNT_ID` | Your Cloudflare account ID |
+| `CLOUDFLARE_D1_DATABASE_ID` | The ID of the D1 database for the accounts |
+| `CLOUDFLARE_API_TOKEN` | A token allowed to edit D1 (secret) |
+| `GOOGLE_CLIENT_ID` | Google's ID for this app; without it the Google button is not shown |
+| `SESSION_SECRET` | Signs the sign-in cookie (secret). Render makes one from `render.yaml`. Without it one is made and kept in the data directory |
+| `AUTH=off` | Runs the app without sign-in: only for a copy no visitor can reach |
+
+Locally they go in `.env`; on Render in the service's Environment tab.
+
+**Setting up Cloudflare (once).**
+
+1. In the Cloudflare dashboard: *Storage & Databases → D1 SQL Database →
+   Create*. Any name will do. Copy its **Database ID**.
+2. The **Account ID** is on the account's overview page (and in the
+   dashboard's address).
+3. *My Profile → API Tokens → Create Token → Custom token*, with the
+   permission **Account · D1 · Edit**. Copy the token: it is shown once.
+
+The app makes its `users` table itself the first time someone signs up.
+
+**Setting up Google sign-in (once).**
+
+1. In the Google Cloud console: *APIs & Services → Credentials → Create
+   credentials → OAuth client ID*, application type **Web application**. (The
+   first time, Google asks for the consent screen: an app name and a contact
+   address are enough.)
+2. Under **Authorized JavaScript origins** add every address the app is opened
+   at: `https://stock-radar-us.onrender.com`, and for your own computer
+   `http://localhost` and `http://localhost:3000` (Google wants both).
+3. Set the consent screen to **In production**, or only the test users you
+   list can sign in. Only the name and email are asked for, which needs no
+   review by Google.
+4. Copy the **Client ID**. There is a client secret too; the app does not use it.
+
+**How it is kept safe** (`auth.js`). A password is never stored, only a salted
+scrypt hash of it. Being signed in is a cookie that scripts cannot read and
+another site's page cannot use, signed with `SESSION_SECRET`; nothing is kept on the
+server. A Google sign-in is accepted only when its token carries Google's
+signature, was issued for this app, and names a confirmed address. Eight wrong
+passwords close an address for 15 minutes, and new accounts are limited to 60
+an hour.
+
+**What it does not do.** The app sends no email, so an address is not
+confirmed at sign-up and **a forgotten password cannot be reset by email**.
+Two things follow. Someone who forgot a password can sign in with Google if
+the address is a Google account; otherwise the account has to be removed from
+the database by hand. And because a password account's address is unconfirmed,
+the first Google sign-in with that address takes the account over and removes
+its password: whoever registered someone else's address first gains nothing.
+
 ## Architecture
 
 - `server.js` — zero-dependency Node server: orchestrates refreshes, builds the
   per-stock payload, serves `/api/screen`, `/api/health` and the built app.
+- `auth.js` — sign-up, sign-in (password or Google), the session cookie, and
+  the accounts in Cloudflare D1 or the data directory.
 - `engine.js` — the model, pure functions with no I/O: indicators, feature
   panel, point-in-time analyst features, ridge fit, walk-forward validation,
   calibration, live scoring.
@@ -462,10 +535,11 @@ track record will not accumulate there, and the app says so — attach a persist
 - `track.js` — the forward-only live track record.
 - `store.js` — tiny JSON file store for `data/`.
 - `universe.js` — the universe with sector and approximate Shariah tags.
-- `src/` — React app (Vite + Material UI): `App.jsx`, `components/`
-  (Briefing, StockList, StockSearch, AllStocks, StockTable, StockDialog,
-  SummaryCard, NewsCard, ModelReliabilityCard, TrackRecordCard, Sparkline),
-  `basket.js`, `theme.js`, `format.js`, `summary.js`. Below 1000 px wide (or
+- `src/` — React app (Vite + Material UI): `Root.jsx` (theme, and the sign-in
+  page until someone is signed in), `App.jsx`, `components/`
+  (SignIn, AccountMenu, Briefing, StockList, StockSearch, AllStocks, StockTable,
+  StockDialog, SummaryCard, NewsCard, ModelReliabilityCard, TrackRecordCard,
+  Sparkline), `session.js`, `basket.js`, `theme.js`, `format.js`, `summary.js`. Below 1000 px wide (or
   600 px high) it is one column with Briefing, Stocks and Compare pages, on a
   phone from a bar at the bottom; above that the list stays beside the briefing
   or a stock's details; from 1800 px all three show at once.
@@ -486,3 +560,5 @@ track record will not accumulate there, and the app says so — attach a persist
 - **Port / data directory:** `PORT=8080 DATA_DIR=/var/data node server.js`.
 - **SEC filings:** set `SEC_CONTACT_EMAIL` (see *Run it*); unset turns the
   layer off.
+- **Sign-in:** the settings under *Sign-in*; session length, password rules
+  and limits are constants at the top of `auth.js`.
