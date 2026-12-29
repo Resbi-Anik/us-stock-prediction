@@ -1,0 +1,24 @@
+# Render's free plan puts the app to sleep after 15 minutes without a visitor,
+# and the next visitor then waits about a minute for it to start. One request
+# every 5 minutes keeps it awake from 08:00 to 03:00 Bangladesh time, which
+# covers the whole US trading day. It sleeps for the rest of the night, to stay
+# well inside Render's 750 free hours a month.
+#
+# GitHub runs these a few minutes late at busy times, and switches a schedule
+# off after 60 days without a commit to the repository: push anything to turn
+# it back on.
+name: Keep the app awake
+
+on:
+  schedule:
+    - cron: "*/5 2-20 * * *" # UTC
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Ask the app whether it is there
+        # never fails: an app that is slow to wake must not send an email every 5 minutes
+        run: curl -sS -m 100 --retry 1 -o /dev/null -w "answered %{http_code} in %{time_total}s\n" https://stock-radar-us.onrender.com/api/health || echo "no answer this time"
