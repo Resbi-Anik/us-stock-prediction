@@ -35,6 +35,7 @@ const FILE = "track.json";
 const MAX_SNAPSHOTS = 520; // ~2 years of daily snapshots
 const QUANTILE = 0.2;
 const SAME_STOCKS = 0.9; // of the stocks in either ranking, the share both must have to count as one list
+const INDEX = "SPY"; // the S&P 500 fund
 
 function load() {
   const data = store.readJson(FILE);
@@ -258,6 +259,7 @@ function separateMonths(ats) {
  *   order  symbols by the tested ranking, best first
  *   ret    Map symbol -> return over the horizon
  *   uni    the average stock's return over the same days
+ *   index  the S&P 500 fund's, or null: something one can actually buy instead
  * Returns null when no day can be scored.
  */
 function scoreBaskets(days) {
@@ -286,12 +288,13 @@ function scoreBaskets(days) {
     const keptRet = held(kept);
     if (topRet == null || keptRet == null) continue; // too many of its picks have no price to be judged
     // against the average stock before costs, and the share of the basket that was traded
-    out.push({ at: d.at, top, kept, over: topRet - d.uni, replaced, keptOver: keptRet - d.uni, bought, first: !before });
+    out.push({ at: d.at, top, kept, uni: d.uni, index: d.index ?? null, over: topRet - d.uni, replaced, keptOver: keptRet - d.uni, bought, first: !before });
   }
   if (!out.length) return null;
   const pct = (v) => +(v * 100).toFixed(2);
   const share = (a) => (a.length ? Math.round(avgOf(a) * 100) : null);
   const later = out.filter((o) => !o.first);
+  const priced = out.filter((o) => o.index != null);
   /** What depends on the cost of a trade, a side, as a share of the amount traded. */
   const figures = (cost) => {
     const xs = out.map((o) => o.over - o.replaced * 2 * cost);
@@ -304,6 +307,8 @@ function scoreBaskets(days) {
       excessPct: pct(avgOf(xs)), // a month against the average stock, after costs
       excessT: ts.length ? +avgOf(ts).toFixed(1) : null,
       beatPct: share(xs.map((x) => (x > 0 ? 1 : 0))),
+      // the same against the index fund, over the days it has a price for
+      indexExcessPct: priced.length ? pct(avgOf(priced.map((o) => o.over - o.replaced * 2 * cost + o.uni - o.index))) : null,
       keep: {
         top: BASKET_KEEP,
         excessPct: pct(avgOf(out.map((o) => o.keptOver - o.bought * 2 * cost))),
@@ -316,6 +321,8 @@ function scoreBaskets(days) {
     days: out.length,
     months: separateMonths(out.map((o) => o.at)),
     ...figures(BASKET_COST),
+    // how the average stock did against the fund: that part of the figure above is the list, not the picks
+    averageVsIndexPct: priced.length ? pct(avgOf(priced.map((o) => o.uni - o.index))) : null,
     turnoverPct: share(later.map((o) => o.replaced)),
     atCost: BASKET_OTHER_COSTS.map(figures),
   };
@@ -393,7 +400,7 @@ function summary(forwardReturn, calendar = null, symbols = null) {
     starts.push(at);
     // the basket is the tested ranking's, as on the page: before the live adjustment
     const order = S.picks.filter((p) => p.v != null).sort((x, y) => y.v - x.v).map((p) => p.sym);
-    if (order.length >= 2 * BASKET_N) baskets.push({ at, order, ret, uni: avgOf(rows.map((r) => r.ret)) });
+    if (order.length >= 2 * BASKET_N) baskets.push({ at, order, ret, uni: avgOf(rows.map((r) => r.ret)), index: forwardReturn(INDEX, S.date, !S.live) });
   }
 
   const pct = (x) => +(x * 100).toFixed(2);

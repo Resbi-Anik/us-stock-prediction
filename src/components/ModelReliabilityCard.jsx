@@ -109,11 +109,8 @@ export default function ModelReliabilityCard({ model, fresh, study, filings, tra
         )}
 
         <Typography sx={{ fontSize: "0.75rem", color: "text.secondary", mt: 1.3 }}>
-          Caveat: the universe is today's large companies, so past losers that shrank or vanished are missing. That flatters
-          any backtest, so treat these figures as an upper bound. The method was also chosen by looking at these same years. Tested on the
-          S&amp;P 500 as it really was, with the companies it later dropped, the top ten kept between a third and all of their advantage,
-          depending on how it was measured, and none of it could be told from luck: expect less
-          {track?.temporary ? "" : " and watch the live track record"}.
+          Caveat: these figures are for today's large companies, so past losers that shrank or vanished are missing, and the method was
+          chosen by looking at these same years. Treat them as an upper bound{track?.temporary ? "" : " and watch the live track record"}.
         </Typography>
 
         <More label="What was tested, and what is used">

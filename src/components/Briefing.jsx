@@ -1,6 +1,6 @@
 import Typography from "@mui/material/Typography";
 import Box from "@mui/material/Box";
-import { headline, patientOf } from "../basket.js";
+import { headline, patientOf, verdictOf } from "../basket.js";
 import { dateLabel } from "../format.js";
 import More from "./More.jsx";
 
@@ -34,12 +34,12 @@ export default function Briefing({ found, basket, onCost, filtered, look }) {
       {found ? (
         <>
           <Typography sx={{ fontSize: "1rem", color: "text.secondary", mt: 1.5, maxWidth: "62ch" }}>
-            Bought together in equal parts ({found.weight}% each) and held for a month, the top {found.picks.length} did this in a{" "}
-            {Math.round(basket.months / 12)}-year test, not real trading:
+            Bought together in equal parts ({found.weight}% each) and held for a month, the top {found.picks.length} did this in{" "}
+            {Math.round(basket.months / 12)}-year tests, not real trading:
           </Typography>
           <Box sx={{ display: "grid", gridTemplateColumns: { "@": "repeat(2, minmax(0, 1fr))", "@600": "repeat(5, minmax(0, 1fr))" }, columnGap: 2.5, rowGap: 2.2, mt: 3, maxWidth: 1100 }}>
-            <Stat first value={signed(basket.excessPct)} label="a month against the average stock" color={basket.excessPct > 0 ? "success.main" : "error.main"} />
-            <Stat value={`${basket.beatUniversePct}%`} label="of months it beat the average stock" />
+            <Stat first value={signed(basket.strictPct)} label="a month against the average stock, counting companies that later shrank or failed" color={basket.strictPct > 0 ? "success.main" : "error.main"} />
+            <Stat value={signed(basket.excessPct)} label="the same among today's largest companies only, which is hindsight" />
             <Stat value={`${basket.lossMonthsPct}%`} label="of months it lost money" />
             <Stat value={`${basket.worstMonthPct}%`} label="in its worst month" color="error.main" />
             {basket.pickLostPct != null && <Stat value={`${basket.pickLostPct}%`} label="of months a single pick lost money" />}
@@ -61,15 +61,18 @@ export default function Briefing({ found, basket, onCost, filtered, look }) {
               </Box>{" "}
               of the amount, each time you buy or sell: the fee, the gap between buying and selling price, and any currency
               exchange together. The figures here are counted with it.
-              {basket.breakEvenCostPct > 0 && <> At {basket.breakEvenCostPct}% nothing was left of the advantage.</>}
+              {" "}At {basket.strict.breakEvenCostPct}% nothing was left of the first lead{basket.breakEvenCostPct > 0 && <>, at {basket.breakEvenCostPct}% of the second</>}.
             </Typography>
           )}
-          <Typography sx={{ ...small, mt: basket.costs?.length > 1 ? 0.6 : 2.2 }}>
-            {basket.excessPct <= 0
-              ? "At this cost the picks did not beat the average stock."
-              : basket.excessT >= 2
-                ? "The advantage is statistically visible."
-                : "The advantage is not statistically conclusive."}
+          <Typography sx={{ ...small, mt: basket.costs?.length > 1 ? 0.6 : 2.2, maxWidth: "80ch" }}>
+            {verdictOf(basket)}
+            {basket.momentumPct > basket.excessPct && (
+              <>
+                {" "}Among the same large companies, simply buying the {basket.n} that rose most in a year did {signed(basket.momentumPct)}
+                {basket.wildPct > basket.excessPct && <> and the {basket.n} most volatile {signed(basket.wildPct)}</>}: hindsight flatters any such
+                list, and this ranking did no better than those.
+              </>
+            )}
             {patient && (
               <> A pick need not be sold the moment it leaves the top {basket.n}: kept until it left the top {patient.top}, the basket did {signed(patient.excessPct)} with fewer trades.</>
             )}
@@ -90,8 +93,10 @@ export default function Briefing({ found, basket, onCost, filtered, look }) {
           <More label="How this was tested" sx={{ mt: 0.6 }}>
             <Typography sx={{ ...small, maxWidth: "80ch" }}>
               Walk-forward test over {basket.months} months, re-formed monthly, after {basket.costBps / 100}% trading costs per trade:
-              the basket averaged <b>{signed(basket.avgPct)}</b> a month against <b>{signed(basket.universeAvgPct)}</b> for the average
-              stock and <b>{signed(basket.marketAvgPct)}</b> for the S&amp;P 500. Its months swung more (typically ±{basket.volPct}% vs ±
+              among today&apos;s largest companies the basket averaged <b>{signed(basket.avgPct)}</b> a month against <b>{signed(basket.universeAvgPct)}</b> for the average
+              stock and <b>{signed(basket.marketAvgPct)}</b> for the S&amp;P 500, and beat the average stock in {basket.beatUniversePct}% of
+              months. For each 1% that its months swung it returned {basket.perSwing}%, the average stock {basket.universePerSwing}%, the
+              S&amp;P 500 {basket.marketPerSwing}%. Its months swung more (typically ±{basket.volPct}% vs ±
               {basket.universeVolPct}%), and its deepest fall from a peak averaged <b>{basket.maxDrawdownPct}%</b> (average stock{" "}
               {basket.universeMaxDrawdownPct}%)
               {basket.worstDrawdownPct < basket.maxDrawdownPct && <>, and <b>{basket.worstDrawdownPct}%</b> from the unluckiest start day</>}.
@@ -100,8 +105,9 @@ export default function Briefing({ found, basket, onCost, filtered, look }) {
               waiting two months or more did worse, and so did selling a pick early because it had fallen.
               {basket.keep && <> Kept until they left the top {basket.keep.top}, {basket.keep.turnoverPct}% changed.</>}
               {basket.late && <> Bought a day late, at the next close, the advantage was <b>{signed(basket.late.excessPct)}</b>.</>} Taxes
-              are not counted. The basket and average-stock returns are flattered by testing on today&apos;s
-              surviving large companies. Sectors now: {found.sectors.map(([name, n]) => `${n} ${name}`).join(", ")}.
+              are not counted. The first figure at the top was measured once, in {basket.strict.measured}, over {basket.strict.years} years on the
+              S&amp;P 500 as it was on each day. Some of the companies it dropped have no prices left, so even that is kinder than the
+              truth; ranked with this app&apos;s own weights the lead there was larger (+0.99% before costs, t 1.3), and still not beyond luck. Sectors now: {found.sectors.map(([name, n]) => `${n} ${name}`).join(", ")}.
             </Typography>
           </More>
         </>

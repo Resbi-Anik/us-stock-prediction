@@ -38,7 +38,7 @@ import { saved } from "./saved.js";
 import More from "./components/More.jsx";
 import AccountMenu from "./components/AccountMenu.jsx";
 import Holdings from "./components/Holdings.jsx";
-import { getHoldings, saveHoldings, plan } from "./holdings.js";
+import { getHoldings, saveHoldings, saveTrades, plan } from "./holdings.js";
 
 const AUTO_REFRESH_SECONDS = 5 * 60;
 // side by side only where there is room for it, in both directions
@@ -205,38 +205,47 @@ export default function App({ mode, onToggleMode, user, onSignOut, onSignedOut }
   }, [load, madeAt, error]);
 
   // what the reader holds is kept with the account; its returns move with the prices, so it is read again with each scan
-  const [holdings, setHoldings] = useState(null); // null until the server has answered
+  const [book, setBook] = useState(null); // { holdings, sold, risk }, null until the server has answered
+  const holdings = book?.holdings;
+  const empty = !!book && !book.holdings.length && !book.sold.length;
   const noneHeld = holdings?.length === 0;
-  const holdingsAsked = useRef(0); // only the answer to the latest request counts: a change is not undone by an older reading
+  const booksAsked = useRef(0); // only the answer to the latest request counts: a change is not undone by an older reading
   useEffect(() => {
-    if (!madeAt || noneHeld) return;
-    const mine = ++holdingsAsked.current;
-    getHoldings().then((list) => mine === holdingsAsked.current && setHoldings(list), (e) => e.signedOut && onSignedOut());
-  }, [madeAt, noneHeld, onSignedOut]);
-  const changeHoldings = useCallback(async (next) => {
-    const mine = ++holdingsAsked.current;
+    if (!madeAt || empty) return;
+    const mine = ++booksAsked.current;
+    getHoldings().then((b) => mine === booksAsked.current && setBook(b), (e) => e.signedOut && onSignedOut());
+  }, [madeAt, empty, onSignedOut]);
+  /** Runs a change (saveHoldings or saveTrades) and shows what the server made of it. */
+  const change = useCallback(async (request) => {
+    const mine = ++booksAsked.current;
     try {
-      const list = await saveHoldings(next);
-      if (mine === holdingsAsked.current) setHoldings(list);
+      const b = await request;
+      if (mine === booksAsked.current) setBook(b);
     } catch (e) {
       if (e.signedOut) onSignedOut();
       throw e; // shown where the change was asked for
     }
   }, [onSignedOut]);
   const held = useMemo(() => new Set(holdings?.map((h) => h.symbol)), [holdings]);
-  // a change made in the list itself: what it says afterwards, { error } or { text, back: the list before, for Undo }
+  // a change made in the list itself: what it says afterwards, { error } or { text, back: both lists before, for Undo }
   const [listNote, setListNote] = useState(null);
   const [listBusy, setListBusy] = useState(false);
-  const changeInList = async (next, text) => {
-    const back = holdings;
+  /** The same, with an Undo; a failure is shown above the list. */
+  const changeInList = async (request, text) => {
+    const back = book;
     setListBusy(true);
     try {
-      await changeHoldings(next);
+      await change(request);
       setListNote(text ? { text, back } : null);
     } catch (e) {
       setListNote({ error: e.message });
     }
     setListBusy(false);
+  };
+  /** ... or in the form it was asked for in. */
+  const changeInForm = (request, text) => {
+    const back = book;
+    return change(request).then(() => setListNote({ text, back }));
   };
 
   // an open detail is a step in the browser history, so Back closes it
@@ -296,6 +305,16 @@ export default function App({ mode, onToggleMode, user, onSignOut, onSignedOut }
     [holdings, ranked, rule?.horizon, rule?.keepTop],
   );
 
+  // a look day is noticed from another tab as well
+  const toSell = holdingPlan?.sell.length || 0;
+  useEffect(() => {
+    document.title = (toSell ? `(${toSell}) ` : "") + "Stock Radar";
+  }, [toSell]);
+  const stockOf = useMemo(() => {
+    const by = new Map(data?.stocks.map((s) => [s.symbol, s]));
+    return (symbol) => by.get(symbol);
+  }, [data]);
+
   const failed = !!error || (!!data?.stale && data.staleReason !== "refreshing");
   const old = data && (failed || Date.now() - Date.parse(data.generatedAt) > LIVE_FOR_MS);
   const live = data?.marketState === "open" && !old;
@@ -339,6 +358,7 @@ export default function App({ mode, onToggleMode, user, onSignOut, onSignedOut }
     if (e.key === "Escape" && inPane && e.target.tagName !== "INPUT") closeDetail();
   };
 
+  const priceDay = data && (data.liveBar ? "price during trading" : `close of ${dayLabel(data.asOf)}`);
   const detail = selectedStock && (
     <StockDialog
       inline={panes}
@@ -347,14 +367,15 @@ export default function App({ mode, onToggleMode, user, onSignOut, onSignedOut }
       fresh={data.freshInfo}
       stalePrice={data.stalePrices?.includes(selectedStock.symbol)}
       leftOut={!data.stocks.some((s) => s.symbol === selectedStock.symbol)}
-      priceDay={data.liveBar ? "price during trading" : `close of ${dayLabel(data.asOf)}`}
+      priceDay={priceDay}
       hold={holdings && {
         holding: holdingPlan.rows.find((h) => h.symbol === selectedStock.symbol) || null,
         rule,
         asOf: data.asOf,
         // a change made here leaves nothing in the list to take back
-        onSave: (day, price) => changeHoldings([...holdings.filter((h) => h.symbol !== selectedStock.symbol), { symbol: selectedStock.symbol, day, price }]).then(() => setListNote(null)),
-        onRemove: () => changeHoldings(holdings.filter((h) => h.symbol !== selectedStock.symbol)).then(() => setListNote(null)),
+        onSave: (day, price, shares) =>
+          change(saveHoldings({ holdings: [...holdings.filter((h) => h.symbol !== selectedStock.symbol), { symbol: selectedStock.symbol, day, price, shares }] })).then(() => setListNote(null)),
+        onRemove: () => change(saveHoldings({ holdings: holdings.filter((h) => h.symbol !== selectedStock.symbol) })).then(() => setListNote(null)),
       }}
       onClose={closeDetail}
     />
@@ -474,19 +495,31 @@ export default function App({ mode, onToggleMode, user, onSignOut, onSignedOut }
       <Briefing found={found} basket={basket} onCost={chooseCost} filtered={shariahOnly} look={data.reviewDay && { buyDay: data.buyDay, reviewDay: data.reviewDay, days: data.horizonDays }} />
       <Holdings
         plan={holdingPlan}
+        sold={book?.sold || []}
+        risk={book?.risk}
         rule={rule}
         total={ranked.length}
         filtered={shariahOnly}
+        stockOf={stockOf}
+        orders={found && { picks: found.picks.map(({ symbol, price }) => ({ symbol, price })), costBps: basket.costBps, priceDay: data.liveBar ? "the prices on this page" : `the ${priceDay}` }}
+        asOf={data.asOf}
+        live={data.liveBar}
         error={listNote?.error}
         busy={listBusy}
-        undo={listNote?.back && { text: listNote.text, run: () => changeInList(listNote.back) }}
+        undo={listNote?.back && { text: listNote.text, run: () => changeInList(saveHoldings(listNote.back)) }}
         buyAll={found && noneHeld && {
           n: found.picks.length,
           day: data.asOf,
-          run: () => changeInList(found.picks.map((s) => ({ symbol: s.symbol, day: data.asOf, price: null })), `${found.picks.length} stocks marked as bought.`),
+          run: () => changeInList(saveTrades({ buy: found.picks.map((s) => ({ symbol: s.symbol, day: data.asOf })) }), `${found.picks.length} stocks marked as bought.`),
         }}
         onOpen={openDetail}
-        onSold={(h) => changeInList(holdings.filter((x) => x.symbol !== h.symbol), `${h.symbol} taken off the list.`)}
+        onSell={(h, sale) => changeInForm(saveTrades({ sell: [{ symbol: h.symbol, ...sale }] }), `Sale of ${h.symbol} recorded.`)}
+        onDrop={(h) => changeInForm(saveHoldings({ holdings: holdings.filter((x) => x.symbol !== h.symbol) }), `${h.symbol} taken off the list.`)}
+        onPlaced={(list) => {
+          const of = (side) => list.filter((o) => o.side === side).map(({ symbol, shares, price }) => ({ symbol, day: data.asOf, price, shares }));
+          changeInList(saveTrades({ sell: of("Sell"), buy: of("Buy") }), `${list.length} orders recorded at the prices shown. If you got other prices, choose Undo and enter each one yourself.`);
+        }}
+        onForget={(i) => changeInList(saveHoldings({ holdings, sold: book.sold.filter((_, j) => j !== i) }), "Sale removed from the record.")}
       />
       {/* beside the page on wide screens */}
       {!panes && found && (

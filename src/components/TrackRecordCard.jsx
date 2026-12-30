@@ -63,6 +63,12 @@ export default function TrackRecordCard({ track, horizonDays = 21 }) {
               <Typography sx={{ fontSize: "0.75rem", color: "text.secondary", mt: 1 }}>
                 The top {basket.n} as on this page: the tested ranking, in equal parts, after {basket.costBps / 100}% a trade. Kept
                 until they left the top {basket.keep.top}, they did <b>{fmt(basket.keep.excessPct)}</b>.{" "}
+                {basket.indexExcessPct != null && (
+                  <>
+                    Against an S&amp;P 500 fund: <b>{fmt(basket.indexExcessPct)}</b>, of which {fmt(basket.averageVsIndexPct)} is the list of
+                    stocks and not the picking.{" "}
+                  </>
+                )}
                 {basket.excessT == null
                   ? "Too few months yet to tell this from luck."
                   : basket.excessT >= 2

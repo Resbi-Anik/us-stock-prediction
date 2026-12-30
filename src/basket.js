@@ -50,9 +50,20 @@ export function headline(found, basket) {
     const who = crowded.n === picks.length ? `All ${word(picks.length)}` : `${n[0].toUpperCase()}${n.slice(1)} of the ${word(picks.length)}`;
     return `${who} top picks are ${crowded.sector}, so they tend to fall together`;
   }
-  return basket.excessPct > 0
+  if (!(basket.excessPct > 0)) return "In the test, the top picks did not beat the average stock";
+  return basket.excessT >= 2
     ? "In the test, the top picks beat the average stock only as a group"
-    : "In the test, the top picks did not beat the average stock";
+    : "In the test, the top picks' lead was small enough to be luck";
+}
+
+/** Whether the test's leads can be told from luck, at the chosen cost, in a sentence. */
+export function verdictOf(basket) {
+  const { strictPct, strict, excessPct, excessT } = basket;
+  if (strictPct <= 0 && excessPct <= 0) return "At this cost nothing is left of either lead.";
+  if (strictPct <= 0) return "At this cost nothing is left of the lead once companies that later failed are counted.";
+  if (strict.t >= 2 && excessT >= 2) return "Both leads are statistically visible.";
+  if (strict.t < 2 && excessT < 2) return `Neither lead can be told from luck (t ${strict.t} before costs, and ${excessT}; 2 is the usual bar).`;
+  return `Only ${strict.t >= 2 ? "the first" : "the second"} lead can be told from luck.`;
 }
 
 /** Whether the risk tier differs between these stocks, so each row should name its own. */

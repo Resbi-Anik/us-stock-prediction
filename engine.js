@@ -71,6 +71,15 @@ const DIP_THRESHOLD = 0.03; // a "dip after buying" = 3% below the entry price
 const BASKET_N = 10; // size of the back-tested top-picks basket
 const BASKET_COST = 0.001; // trading cost per side on the names replaced each month
 const BASKET_OTHER_COSTS = [0.0025, 0.005, 0.01, 0.02]; // the basket test is also worked out at these
+/**
+ * The top-10 basket on the S&P 500 as it really was: each day's own members,
+ * companies dropped since included where a price history is left (README, "A
+ * second round"). Measured once, by hand, because the app's own data has only
+ * today's companies; not worked out again when the model retrains. It is the
+ * basket's lead over the average stock, before costs, and the share of it that
+ * was traded a month (0.45% before costs of 0.1% a trade and 0.27% after).
+ */
+const STRICT_TEST = { grossPct: 0.45, traded: 0.9, t: 0.8, years: 7, measured: "December 2026" };
 const BASKET_KEEP = 30; // the patient basket keeps a pick while it ranks this high
 const VOL_WINDOWS = [5, 20, 60, 120, 250]; // days of history the volatility forecast reads
 const VOL_D = VOL_WINDOWS.length + 2; // + a constant + how stressed the market is
@@ -912,8 +921,8 @@ const lowAdj = (s, j) => {
   return lo > 0 && lo <= s.closes[j] ? (lo * s.adj[j]) / s.closes[j] : s.adj[j];
 };
 
-/** Score one out-of-sample day for one ranking: IC, quintiles, calibration. */
-function tallyDay(tally, t, fold, sc, lab, uniPath) {
+/** Score one out-of-sample day for one ranking: IC, quintiles, calibration. `simple`: see simpleBaskets. */
+function tallyDay(tally, t, fold, sc, lab, uniPath, simple) {
   const pr = rankNorm(sc); // -0.5 .. 0.5 score percentile
   const order = lab.map((_, q) => q).sort((a, b) => sc[a] - sc[b]);
   const per = order.length / 5;
@@ -944,6 +953,7 @@ function tallyDay(tally, t, fold, sc, lab, uniPath) {
     // day-by-day value of both while held, for the true depth of a fall
     topPath: heldPath(top.map((q) => lab[q])),
     uniPath,
+    simple,
     uni: mean(lab.map((e) => e.fwd)),
     ic: spearman(sc, lab.map((e) => e.rel)),
     sRaw: qs[4] / qc[4] - qs[0] / qc[0],
@@ -958,6 +968,21 @@ function tallyDay(tally, t, fold, sc, lab, uniPath) {
     tally.sxx += x * x; tally.sxRet += x * lab[q].vsMkt; tally.sxHit += x * (hit - 0.5);
     tally.n++;
   }
+}
+
+/**
+ * What two lists anyone can make without a model did from the same day: the
+ * BASKET_N stocks that had risen most in a year (before the latest month), and
+ * the BASKET_N most volatile. The test's stocks are today's largest companies,
+ * which is hindsight, and it flatters exactly such lists: a basket that does
+ * no better than these has shown no skill on this list of stocks.
+ */
+function simpleBaskets(lab, momentumOf) {
+  const best = (score) => {
+    const picks = lab.map((e, q) => [score(e, q), e]).sort((a, b) => b[0] - a[0]).slice(0, BASKET_N).map((x) => x[1]);
+    return { syms: picks.map((e) => e.m.stock.symbol), ret: mean(picks.map((e) => e.fwd)) };
+  };
+  return { momentum: best(momentumOf), wild: best((e) => e.sig || 0) };
 }
 
 const FIT_CHUNK_DAYS = 10;
@@ -1097,13 +1122,14 @@ function* fitSteps(ctx) {
         predictVols(volW, lab, pageMarket, tl).forEach((v, q) => (lab[q].sig = v));
         const sigmaOf = (e) => e.sig;
         const tierOf = riskTierer(lab.map(sigmaOf).filter((v) => v > 0));
-        tallyDay(tModel, t, fold, sc, lab, uniPath);
+        const simple = simpleBaskets(lab, (e) => cs.Z[e.r][F.mom12_1]);
+        tallyDay(tModel, t, fold, sc, lab, uniPath, simple);
         if (tBlend) {
           const pm = rankNorm(sc);
           tallyDay(
             tBlend, t, fold,
             lab.map((e, q) => (1 - ANALYST_BLEND) * pm[q] + ANALYST_BLEND * cs.A[e.r]),
-            lab, uniPath
+            lab, uniPath, simple
           );
         }
         for (const e of lab) {
@@ -1362,7 +1388,7 @@ function summariseBasket(tally, market) {
   const turn = [];
   const keepTurn = [];
   for (let ph = 0; ph < HORIZON; ph++) {
-    const run = { top: [], replaced: [], paths: [], u: [], s: [], uPaths: [], sPaths: [], late: [], kept: [], bought: [] };
+    const run = { top: [], replaced: [], paths: [], u: [], s: [], uPaths: [], sPaths: [], late: [], kept: [], bought: [], momentum: [], wild: [] };
     let prev = null;
     let kept = []; // what the patient basket holds
     for (let q = ph; q < days.length; q += HORIZON) {
@@ -1373,6 +1399,11 @@ function summariseBasket(tally, market) {
         turn.push(replaced);
       }
       prev = new Set(d.top);
+      for (const k of ["momentum", "wild"]) {
+        const now = d.simple[k];
+        const was = q >= HORIZON ? days[q - HORIZON].simple[k].syms : null;
+        run[k].push({ ret: now.ret, replaced: was ? now.syms.filter((x) => !was.includes(x)).length / now.syms.length : 1 });
+      }
       // the same basket bought at the next close
       if (d.topRetLate != null) run.late.push({ ret: d.topRetLate, replaced, u: d.uniLate });
       // patient: what is still ranked high stays, the best of the rest fill the gaps
@@ -1425,8 +1456,15 @@ function summariseBasket(tally, market) {
         if (tx != null) to.ts.push(tx);
       }
     }
+    const simple = (k) => pctOf(mean(runs.flatMap((r) => r[k].map((m, i) => m.ret - m.replaced * 2 * cost - r.u[i]))));
     return {
       costBps: Math.round(cost * 1e4),
+      // the figure to go by: the same basket among companies that later failed or shrank as well
+      strictPct: roundTo(STRICT_TEST.grossPct - 2 * STRICT_TEST.traded * cost * 100) + 0, // + 0: never "-0"
+      // two lists that take no model, on the same stocks and days
+      momentumPct: simple("momentum"),
+      wildPct: simple("wild"),
+      perSwing: roundTo(mean(b) / sd(b)), // return for each 1% its months swing
       avgPct: pctOf(mean(b)),
       excessPct: pctOf(mean(x)), // vs simply owning every stock equally
       excessT: roundTo(mean(ts), 1),
@@ -1460,6 +1498,9 @@ function summariseBasket(tally, market) {
     n: BASKET_N,
     months: runs[0].top.length, // non-overlapping months per start day
     ...figures(BASKET_COST),
+    strict: { t: STRICT_TEST.t, years: STRICT_TEST.years, measured: STRICT_TEST.measured, breakEvenCostPct: roundTo(STRICT_TEST.grossPct / (2 * STRICT_TEST.traded)) },
+    universePerSwing: roundTo(mean(u) / sd(u)),
+    marketPerSwing: roundTo(mean(s) / sd(s)),
     universeAvgPct: pctOf(mean(u)),
     marketAvgPct: pctOf(mean(s)),
     universeLossMonthsPct: share(u, (v) => v < 0),
@@ -1607,6 +1648,7 @@ module.exports = {
   BASKET_KEEP,
   BASKET_COST,
   BASKET_OTHER_COSTS,
+  STRICT_TEST,
   RANKING_ID,
   VOL_WINDOWS,
 };

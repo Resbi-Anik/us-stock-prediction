@@ -401,18 +401,18 @@ function createAuth({ required = true, secret, users, googleClientId = null, fet
   }
 
   // --- HTTP ---
-  function readJson(req) {
+  function readJson(req, limit = BODY_LIMIT) {
     return new Promise((resolve, reject) => {
-      if (+req.headers["content-length"] > BODY_LIMIT) return reject(fail(413, "That is too much to send."));
+      if (+req.headers["content-length"] > limit) return reject(fail(413, "That is too much to send."));
       const chunks = [];
       let size = 0;
       req.on("data", (c) => {
         size += c.length;
-        if (size <= BODY_LIMIT) chunks.push(c);
+        if (size <= limit) chunks.push(c);
       });
       req.on("error", reject);
       req.on("end", () => {
-        if (size > BODY_LIMIT) return reject(fail(413, "That is too much to send."));
+        if (size > limit) return reject(fail(413, "That is too much to send."));
         try {
           const body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
           if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("not an object");
