@@ -1,10 +1,16 @@
+import { useState } from "react";
 import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
 import Button from "@mui/material/Button";
 import ButtonBase from "@mui/material/ButtonBase";
 import { useTheme } from "@mui/material/styles";
 import More from "./More.jsx";
-import { dateLabel, fmtPct, fmtPrice } from "../format.js";
+import Orders from "./Orders.jsx";
+import SoldForm from "./SoldForm.jsx";
+import { mainSector, soldTotals, totals } from "../holdings.js";
+import { calendarFile, eventsOf } from "../calendar.js";
+import { download } from "../download.js";
+import { dateLabel, fmtDollars, fmtPct, fmtPrice, fmtShares } from "../format.js";
 import { deltaColor } from "../theme.js";
 
 const small = { fontSize: "0.85rem", color: "text.secondary" };
@@ -15,30 +21,131 @@ function verdict(r, rule, total) {
   const rank = r.place ? `Tested rank ${r.place} of ${total}` : "Not ranked today";
   switch (r.act) {
     case "sell":
-      return { head: "Sell and replace", color: "warning.main", why: `${rank}: out of the top ${rule.keepTop}, and the month is up` };
+      return { head: "Routine: sell and replace", color: "warning.main", why: `${rank}: out of the top ${rule.keepTop}, and the month is up` };
     case "keep":
-      return { head: "Keep", why: `${rank} · look again ${dateLabel(r.reviewDay)}` };
+      return { head: "Routine: keep", why: `${rank} · look again ${dateLabel(r.reviewDay)}` };
     case "wait":
-      return { head: `Hold until ${dateLabel(r.reviewDay)}`, why: `${rank} · ${r.held} of ${rule.horizon} trading days held` };
+      return { head: `Nothing to do until ${dateLabel(r.reviewDay)}`, why: `${rank} · ${r.held} of ${rule.horizon} trading days held` };
     default:
       return { head: "Nothing to say", why: r.place ? rank : "Not among the stocks ranked here today" };
   }
 }
 
+/** What is held, in money, and how rough a month all of it together may have. */
+function Overview({ rows, risk, sectorOf }) {
+  const theme = useTheme();
+  const sum = totals(rows);
+  const main = mainSector(rows, sectorOf);
+  const strong = { color: "text.primary" };
+  return (
+    <Box sx={{ ...small, maxWidth: "80ch", display: "grid", gap: 0.6, mt: 1 }}>
+      {sum && (
+        <div>
+          Worth <Box component="b" sx={strong}>{fmtDollars(sum.value)}</Box>,{" "}
+          <Box component="b" sx={{ color: deltaColor(theme, sum.gain) }}>{fmtDollars(sum.gain, true)}</Box> since bought
+          {sum.average != null && <>; the same money in the average stock: {fmtDollars(sum.average, true)}</>}.
+          {sum.missing > 0 && <> Without {sum.missing} whose number of shares is not entered.</>}
+        </div>
+      )}
+      {risk && (
+        <div>
+          {rows.length > 1 ? "Together they" : "It"} typically move{rows.length > 1 ? "" : "s"}{" "}
+          <Box component="b" sx={strong}>
+            ±{risk.swingPct}%{sum && !sum.missing && ` (${fmtDollars((sum.value * risk.swingPct) / 100)})`}
+          </Box>{" "}
+          in a month, and one month in three more than that. If the S&amp;P 500 fell 10%, expect about{" "}
+          <Box component="b" sx={strong}>{risk.beta > 0 ? "-" : "+"}{Math.abs(risk.beta * 10).toFixed(0)}%</Box>.
+          {main && rows.length > 1 && main.pct >= 40 && <> {main.pct}% is in {main.sector}, which tends to fall together.</>}
+          {risk.largest && rows.length > 1 && risk.largest.pct >= 20 && <> {risk.largest.symbol} alone is {risk.largest.pct}%.</>}
+          {risk.leftOut.length > 0 && <> Without {risk.leftOut.join(", ")}: too little to go by.</>}
+        </div>
+      )}
+    </Box>
+  );
+}
+
+/** What was sold, and what it came to. */
+function Sold({ sold, busy, onRemove }) {
+  const theme = useTheme();
+  const sum = soldTotals(sold);
+  return (
+    <More label={`Sold so far: ${sold.length}`} sx={{ mt: 0.8 }}>
+      {sum && (
+        <Typography sx={{ ...small, maxWidth: "80ch" }}>
+          {sum.gain != null && (
+            <>
+              Together <Box component="b" sx={{ color: deltaColor(theme, sum.gain) }}>{fmtDollars(sum.gain, true)}</Box>
+              {sum.missing > 0 && `, without ${sum.missing} whose number of shares is not known`}.{" "}
+            </>
+          )}
+          {sum.judged > 0 && (
+            <>
+              A sale made {fmtPct(sum.retPct)} on average, the average stock {fmtPct(sum.avgPct)} over the same days. {sum.beat} of{" "}
+              {sum.judged} did better than it{sum.judged < 30 && ": too few to tell skill from luck"}.
+            </>
+          )}
+        </Typography>
+      )}
+      <Box sx={{ mt: 0.8, fontVariantNumeric: "tabular-nums" }}>
+        {sold.map((x, i) => [x, i]).reverse().map(([x, i]) => (
+          <Box key={i} sx={{ display: "flex", alignItems: "center", gap: 2, py: 0.6, borderBottom: 1, borderColor: "divider" }}>
+            <Box sx={{ flex: 1, minWidth: 0 }}>
+              <Box component="b" sx={{ fontSize: "0.88rem", fontWeight: 650 }}>{x.symbol}</Box>
+              <Box sx={note}>
+                {dateLabel(x.day)}{x.price != null && ` at $${fmtPrice(x.price)}`} to {dateLabel(x.soldDay)} at ${fmtPrice(x.soldPrice)}
+                {x.shares != null && ` · ${fmtShares(x.shares)} share${x.shares === 1 ? "" : "s"}`}
+              </Box>
+            </Box>
+            <Box sx={{ textAlign: "right" }}>
+              <Box sx={{ fontSize: "0.88rem", fontWeight: 600, color: deltaColor(theme, x.retPct) }}>
+                {fmtPct(x.retPct)}{x.gain != null && ` (${fmtDollars(x.gain, true)})`}
+              </Box>
+              {x.avgPct != null && <Box sx={note}>average {fmtPct(x.avgPct)}</Box>}
+            </Box>
+            <Button size="small" color="inherit" disabled={busy} onClick={() => onRemove(i)} aria-label={`${x.symbol}, sold ${dateLabel(x.soldDay)}: remove this record`} sx={{ minWidth: 0, color: "text.secondary" }}>
+              Remove
+            </Button>
+          </Box>
+        ))}
+      </Box>
+    </More>
+  );
+}
+
 /**
  * The stocks this person marked as bought: what each has done since, and what
- * the tested routine says to do with it today (plan, in holdings.js).
+ * the tested routine does with it today (plan, in holdings.js); what they add
+ * up to; the trades that follow from it; and what was sold.
  *
- *   plan     the holdings with their advice, or null until the server has answered: nothing is shown then
- *   rule     { horizon, keepTop } of the routine
- *   total    how many stocks are ranked
- *   undo     { text, run } after a change that can be taken back
- *   buyAll   { n, day, run } while nothing is held: marks today's picks as bought
+ *   plan      the holdings with their advice, or null until the server has answered: nothing is shown then
+ *   sold      what was sold, oldest first
+ *   risk      of the whole (risk.js on the server), or null
+ *   rule      { horizon, keepTop } of the routine
+ *   total     how many stocks are ranked
+ *   stockOf   (symbol) -> the stock as it is ranked today, if it is
+ *   orders    { picks, costBps, priceDay } for the list of trades, or null when there is no tested routine
+ *   live      whether the market is trading, so that the prices shown can be had
+ *   undo      { text, run } after a change that can be taken back
+ *   buyAll    { n, day, run } while nothing is held: marks today's picks as bought
+ *   onSell(holding, { day, price, shares }), onDrop(holding)  each a promise that fails with the message to show
+ *   onPlaced(orders), onForget(i)  records trades; removes a sale from the record
  */
-export default function Holdings({ plan, rule, total, filtered, error, busy, undo, buyAll, onOpen, onSold }) {
+export default function Holdings({ plan, sold, risk, rule, total, filtered, stockOf, orders, asOf, live, error, busy, undo, buyAll, onOpen, onSell, onDrop, onPlaced, onForget }) {
+  const [selling, setSelling] = useState(null); // the symbol whose sale is being entered
   const theme = useTheme();
   if (!plan) return null;
   const { rows } = plan;
+  const results = rows
+    .map((r) => stockOf(r.symbol))
+    .filter((x) => x?.earningsDate && x.earningsInDays != null)
+    .map((x) => ({ symbol: x.symbol, day: x.earningsDate, estimated: x.earningsEstimated, soon: x.earningsInDays <= 14 }));
+  const soon = results.filter((x) => x.soon).sort((a, b) => a.day.localeCompare(b.day));
+  const events = eventsOf(rows, results);
+  const priced = (symbols) => symbols.map(stockOf).filter(Boolean).map(({ symbol, price }) => ({ symbol, price }));
+  // to replace what is to be sold, or the picks to begin with
+  const sell = rows.filter((r) => r.act === "sell").map((r) => ({ symbol: r.symbol, shares: r.sharesNow ?? null, price: stockOf(r.symbol)?.price }));
+  // one replacement for each sale that can be counted: the others pay for nothing yet
+  const buy = rows.length ? priced(plan.replacements.slice(0, sell.filter((x) => x.shares).length)) : orders?.picks || [];
   return (
     <Box component="section" sx={{ mt: 4 }}>
       <Typography variant="h2" sx={{ mb: 0.6 }}>
@@ -51,8 +158,8 @@ export default function Holdings({ plan, rule, total, filtered, error, busy, und
       )}
       {rows.length === 0 && (
         <Typography sx={{ ...small, maxWidth: "80ch" }}>
-          Nothing yet. Open a stock and choose <b>I bought this</b>: it is then listed here with the day to look at it again, and
-          whether to keep or sell it on that day.
+          Nothing yet. Open a stock and choose <b>I bought this</b>: it is then listed here with what it has done since, the day to look
+          at it again, and what the tested routine does with it then.
           {buyAll && (
             <Button size="small" onClick={buyAll.run} disabled={busy} sx={{ ml: 0.5, verticalAlign: "baseline" }}>
               I bought all {buyAll.n} picks on {dateLabel(buyAll.day)}
@@ -83,7 +190,14 @@ export default function Holdings({ plan, rule, total, filtered, error, busy, und
             ) : (
               "The routine has nothing to say about these today."
             )}
+            {soon.length > 0 && <> Results due soon: {soon.map((x) => `${x.symbol} ${x.estimated ? "about " : ""}${dateLabel(x.day)}`).join(", ")}.</>}
+            {events.length > 0 && (
+              <Button size="small" onClick={() => download("stock-radar.ics", "text/calendar", calendarFile(events))} sx={{ ml: 0.5, verticalAlign: "baseline" }}>
+                Add these days to my calendar
+              </Button>
+            )}
           </Typography>
+          <Overview rows={rows} risk={risk} sectorOf={(symbol) => stockOf(symbol)?.sector} />
           <Box sx={{ mt: 1, borderTop: 1, borderColor: "divider", fontVariantNumeric: "tabular-nums" }}>
             {rows.map((r) => {
               const v = verdict(r, rule, total);
@@ -92,7 +206,7 @@ export default function Holdings({ plan, rule, total, filtered, error, busy, und
                   key={r.symbol}
                   sx={{
                     display: "grid", alignItems: "center", columnGap: 2, rowGap: 0.5, py: 1, borderBottom: 1, borderColor: "divider",
-                    gridTemplateColumns: { "@": "minmax(0, 1fr) auto", "@640": "minmax(0, 1fr) 124px minmax(0, 1.5fr) auto" },
+                    gridTemplateColumns: { "@": "minmax(0, 1fr) auto", "@640": "minmax(0, 1.2fr) 140px minmax(0, 1.4fr) auto" },
                     gridTemplateAreas: { "@": '"name ret" "act sold"', "@640": '"name ret act sold"' },
                   }}
                 >
@@ -107,6 +221,7 @@ export default function Holdings({ plan, rule, total, filtered, error, busy, und
                     <Box sx={note}>
                       Bought {dateLabel(r.day)}
                       {r.price != null && ` at $${fmtPrice(r.price)}`}
+                      {r.value != null && ` · ${fmtShares(r.sharesNow)} share${r.sharesNow === 1 ? "" : "s"}, ${fmtDollars(r.value)}`}
                       {r.priceFar && (
                         <Box component="span" sx={{ color: "warning.main" }}>
                           {" "}
@@ -116,16 +231,26 @@ export default function Holdings({ plan, rule, total, filtered, error, busy, und
                     </Box>
                   </ButtonBase>
                   <Box sx={{ gridArea: "ret", textAlign: "right" }}>
-                    <Box sx={{ fontSize: "0.92rem", fontWeight: 600, color: deltaColor(theme, r.retPct) }}>{fmtPct(r.retPct)}</Box>
+                    <Box sx={{ fontSize: "0.92rem", fontWeight: 600, color: deltaColor(theme, r.retPct) }}>{fmtPct(r.retPct)}{r.gain != null && <Box component="span" sx={{ fontSize: "0.8rem" }}> {fmtDollars(r.gain, true)}</Box>}</Box>
                     <Box sx={note}>{r.retPct == null ? "no prices" : r.avgPct == null ? "since bought" : `average ${fmtPct(r.avgPct)}`}</Box>
                   </Box>
                   <Box sx={{ gridArea: "act", minWidth: 0 }}>
                     <Box sx={{ fontSize: "0.9rem", fontWeight: 650, color: v.color }}>{v.head}</Box>
                     <Box sx={note}>{v.why}</Box>
                   </Box>
-                  <Button size="small" color="inherit" onClick={() => onSold(r)} disabled={busy} aria-label={`${r.symbol}: sold, remove it from this list`} sx={{ gridArea: "sold", minWidth: 0, color: "text.secondary" }}>
+                  <Button size="small" color="inherit" onClick={() => setSelling(selling === r.symbol ? null : r.symbol)} disabled={busy} aria-expanded={selling === r.symbol} aria-label={`${r.symbol}: record a sale`} sx={{ gridArea: "sold", minWidth: 0, color: "text.secondary" }}>
                     Sold
                   </Button>
+                  {selling === r.symbol && (
+                    <SoldForm
+                      holding={r}
+                      asOf={asOf}
+                      live={live}
+                      onSave={(sale) => onSell(r, sale).then(() => setSelling(null))}
+                      onRemove={() => onDrop(r).then(() => setSelling(null))}
+                      onCancel={() => setSelling(null)}
+                    />
+                  )}
                 </Box>
               );
             })}
@@ -134,11 +259,18 @@ export default function Holdings({ plan, rule, total, filtered, error, busy, und
             <Typography sx={{ ...small, maxWidth: "80ch" }}>
               Since the day you bought, with dividends: from the price you entered, or else from that day&apos;s close. Beside it,
               what the average ranked stock did over the same days. Taxes and fees are not counted, and the rank knows nothing
-              about your purchase: a stock you hold is ranked like any other.
+              about your purchase: a stock you hold is ranked like any other. In money, the gain is that return on what you paid,
+              with dividends counted as put back in. How much it all moves comes from each stock&apos;s own forecast and from how
+              they moved together over the past year. Tried on random groups of stocks over seven past years, with a simpler forecast of
+              each, 71% of months stayed within it.
             </Typography>
           </More>
         </>
       )}
+      {orders && (rows.length === 0 ? buy.length > 0 : sell.length > 0) && (
+        <Orders sell={sell} buy={buy} costBps={orders.costBps} priceDay={orders.priceDay} filtered={filtered} busy={busy} onPlaced={live ? onPlaced : null} />
+      )}
+      {sold.length > 0 && <Sold sold={sold} busy={busy} onRemove={onForget} />}
       {undo && (
         <Typography role="status" sx={{ ...small, mt: 0.8 }}>
           {undo.text}

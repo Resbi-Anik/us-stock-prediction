@@ -1,0 +1,35 @@
+# Twice each trading day: is the live app up, with current prices, and is its
+# track record being saved? If not, one issue is opened (GitHub emails whoever
+# watches the repository) and closed again once all is well.
+name: Watch the live app
+
+on:
+  schedule:
+    - cron: "23 15,19 * * 1-5" # UTC: both within the US session, summer and winter
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency: watchdog
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - name: Ask the app, and open or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: The live app needs a look
+        run: |
+          found="$(node .github/watchdog.mjs https://stock-radar-us.onrender.com/api/health)"
+          open="$(gh issue list --state open --limit 200 --json number,title,author --jq "[.[] | select(.title == \"$TITLE\" and .author.is_bot)][0].number // empty")"
+          echo "${found:-all is well}"
+          if [ -n "$found" ] && [ -z "$open" ]; then
+            printf '%s\n' "$found" | gh issue create --title "$TITLE" --body-file -
+          elif [ -z "$found" ] && [ -n "$open" ]; then
+            gh issue close "$open" --comment "All is well again."
+          fi

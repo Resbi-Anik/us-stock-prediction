@@ -14,25 +14,79 @@ async function ask(options) {
     throw new Error(UNREACHABLE);
   }
   const body = await res.json().catch(() => null);
-  if (res.ok && Array.isArray(body?.holdings)) return body.holdings;
+  if (res.ok && Array.isArray(body?.holdings)) return { sold: [], risk: null, ...body };
   // the session ran out, or was ended elsewhere: the page goes back to the sign-in
   throw Object.assign(new Error(body?.error || UNREACHABLE), { signedOut: res.status === 401 });
 }
 
+const put = (body) => ask({ method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
 /**
- * [{ symbol, day, price, held, reviewDay, retPct, avgPct, priceFar }]: all but
- * the first three only once the server has prices. A failure is an Error with
- * the message to show, and `signedOut` when the session is over.
+ * { holdings, sold, risk }, as holdings.js and risk.js on the server describe
+ * them. A failure is an Error with the message to show, and `signedOut` when
+ * the session is over.
  */
 export const getHoldings = () => ask();
 
-/** Replaces the whole list, and answers like getHoldings. */
-export const saveHoldings = (list) =>
-  ask({
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ holdings: list.map(({ symbol, day, price }) => ({ symbol, day, price: price ?? null })) }),
-  });
+/** Replaces what is held, and what was sold when it is given; answers like getHoldings. */
+export const saveHoldings = ({ holdings, sold }) =>
+  put({ holdings: holdings.map(({ symbol, day, price, shares }) => ({ symbol, day, price: price ?? null, shares: shares ?? null })), sold });
+
+/** Records trades, { sell, buy }: what is sold is kept with what it came to. Answers like getHoldings. */
+export const saveTrades = (trade) => put({ trade });
+
+/**
+ * What is held, in money, over the holdings whose number of shares is known:
+ * { n, missing, cost, value, gain, average }, or null without any. `average` is
+ * what the same money in the average stock would have made over the same days.
+ */
+export function totals(rows) {
+  const known = rows.filter((r) => r.value != null);
+  if (!known.length) return null;
+  const sum = (f) => known.reduce((a, r) => a + f(r), 0);
+  return {
+    n: known.length,
+    missing: rows.length - known.length,
+    cost: sum((r) => r.cost),
+    value: sum((r) => r.value),
+    gain: sum((r) => r.gain),
+    average: known.every((r) => r.avgPct != null) ? sum((r) => (r.cost * r.avgPct) / 100) : null,
+  };
+}
+
+/** What the sales came to: { n, retPct, avgPct, beat, judged, gain, missing }, or null without one that can be measured. */
+export function soldTotals(sold) {
+  const judged = sold.filter((x) => x.retPct != null && x.avgPct != null);
+  const money = sold.filter((x) => x.gain != null);
+  if (!judged.length && !money.length) return null;
+  const mean = (f) => (judged.length ? judged.reduce((a, x) => a + f(x), 0) / judged.length : null);
+  return {
+    n: sold.length,
+    judged: judged.length,
+    retPct: mean((x) => x.retPct),
+    avgPct: mean((x) => x.avgPct),
+    beat: judged.filter((x) => x.retPct > x.avgPct).length,
+    gain: money.length ? money.reduce((a, x) => a + x.gain, 0) : null,
+    missing: sold.length - money.length,
+  };
+}
+
+/** The sector most of it is in: { sector, pct, n }, by value when every holding has one, else by their number. */
+export function mainSector(rows, sectorOf) {
+  const known = rows.filter((r) => sectorOf(r.symbol));
+  if (!known.length) return null;
+  const byValue = known.every((r) => r.value > 0);
+  const by = new Map();
+  let all = 0;
+  for (const r of known) {
+    const w = byValue ? r.value : 1;
+    const e = by.get(sectorOf(r.symbol)) || { w: 0, n: 0 };
+    by.set(sectorOf(r.symbol), { w: e.w + w, n: e.n + 1 });
+    all += w;
+  }
+  const [sector, top] = [...by].sort((a, b) => b[1].w - a[1].w)[0];
+  return { sector, pct: Math.round((top.w / all) * 100), n: top.n };
+}
 
 /**
  * The tested routine, applied to what is held: look a month after buying, keep

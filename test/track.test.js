@@ -332,3 +332,19 @@ test("only the days ranked as now, from nearly the same stocks, are scored", () 
   assert.deepEqual(T.summary(ret, CALENDAR, names(100, 140)), { snapshots: 0, matured: 0, open: 0, leftOut: 5 });
   assert.equal(onDisk().length, 5);
 });
+
+test("the basket is also set against the index fund, with the part of it that is only the list of stocks", () => {
+  const syms = Array.from({ length: 40 }, (_, i) => "S" + i);
+  // the ten best make 5%, the others 1%: the average stock makes 2%, the fund 0.5%
+  const day = (at, index) => ({ at, order: syms, ret: new Map(syms.map((s, i) => [s, i < 10 ? 0.05 : 0.01])), uni: 0.02, index });
+  const b = T.scoreBaskets([day(100, 0.005), day(121, 0.005)]);
+  // costs: all ten bought the first month, none the second
+  assert.equal(b.excessPct, 2.9);
+  assert.equal(b.indexExcessPct, 4.4);
+  assert.equal(b.averageVsIndexPct, 1.5);
+  assert.equal(b.atCost.find((c) => c.costBps === 100).indexExcessPct, 3.5);
+  // no price for the fund on a day: that day is left out of this comparison alone
+  const gap = T.scoreBaskets([day(100, 0.005), day(121, null)]);
+  assert.deepEqual([gap.days, gap.indexExcessPct], [2, 4.3]);
+  assert.equal(T.scoreBaskets([day(100)]).indexExcessPct, null);
+});

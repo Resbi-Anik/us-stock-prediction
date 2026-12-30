@@ -68,10 +68,12 @@ const edgar = require("./edgar.js");
 const auth = require("./auth.js").fromEnv(store);
 const holdings = require("./holdings.js");
 const held = holdings.fromEnv(store);
+const { portfolioRisk } = require("./risk.js");
 
 const PORT = process.env.PORT || 3000;
 const CACHE_TTL_MS = 5 * 60 * 1000; // light refresh cadence
 const STALE_WAIT_MS = 4000; // how long a request waits for a refresh before being served the last good payload
+const OWN_SCAN_MS = 30 * 60 * 1000; // during trading hours, scanned this often with nobody looking
 const FULL_REFRESH_MS = 12 * 60 * 60 * 1000; // re-download full history
 const FULL_RETRY_MS = 30 * 60 * 1000; // ...sooner when most of it failed
 const RATINGS_USABLE_MS = 3 * 24 * 60 * 60 * 1000;
@@ -99,6 +101,7 @@ let data = null; // { at, series: {SYM: bars}, analyst: {fetchedAt, bySymbol}, n
 let trained = null; // { key, model, validation, at, analystCovered }
 let cache = { at: 0, payload: null };
 let inflight = null;
+let sigmaBySymbol = new Map(); // each stock's forecast volatility for a month, from the latest scan
 let lastError = null;
 let lastErrorAt = 0;
 
@@ -645,6 +648,7 @@ async function runScreen() {
     E.predictVols(model.volW, live.map((e) => ({ m: e.member, i: e.bar })), ctx.market, ctx.T - 1).map((v, q) => [live[q], v * sqrtH])
   );
   const sigmaOf = (e) => sigmas.get(e);
+  sigmaBySymbol = new Map(live.map((e) => [e.member.stock.symbol, sigmas.get(e)]));
   const tierOf = E.riskTierer(live.map(sigmaOf));
 
   // a day even the index has no price for still counts, so no change is shown across it
@@ -862,6 +866,21 @@ function refresh() {
 }
 
 /**
+ * Whether to scan although nobody asked. A day's ranking enters the track record
+ * only when it is made, and the last one made during the session is the one
+ * that counts: without this a day on which nobody opened the app would be
+ * missing, or be the ranking of whatever minute the server happened to start.
+ */
+const newYork = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", weekday: "short" });
+function scanDue(now, scannedAt) {
+  if (now - scannedAt < OWN_SCAN_MS) return false;
+  const p = Object.fromEntries(newYork.formatToParts(now).map((x) => [x.type, x.value]));
+  const minute = +p.hour * 60 + +p.minute;
+  // from ten minutes into the session until a little after its close
+  return !/Sat|Sun/.test(p.weekday) && !Y.isHoliday(`${p.year}-${p.month}-${p.day}`) && minute >= 9 * 60 + 40 && minute <= 16 * 60 + 15;
+}
+
+/**
  * Stale-while-revalidate: a fresh payload is returned as-is; an old one
  * triggers a refresh, and the request waits briefly for it. If the refresh is
  * slow (retraining, full re-download) or fails, the last good payload is
@@ -887,8 +906,12 @@ async function getScreen() {
 /**
  * /api/holdings, for whoever is signed in (where the app runs without sign-in,
  * for the one person at the computer):
- *   GET  the stocks they marked as bought, each with what it has done since
- *   PUT  { holdings: [{ symbol, day, price? }] } replaces the list
+ *   GET  { holdings, sold, risk }: the stocks they marked as bought, each with
+ *        what it has done since; what they sold; and how rough a month the
+ *        whole may have (risk.js), null when that cannot be said
+ *   PUT  { holdings: [{ symbol, day, price?, shares? }], sold?: [...] } replaces
+ *        the lists (without `sold`, what was sold stays as it is), or
+ *        { trade: { sell: [...], buy: [...] } } records trades (holdings.js)
  */
 const HOLDINGS_CHANGES = 60; // how often one person may change the list in ten minutes
 const changedBy = new Map(); // user id -> { n, until }
@@ -905,20 +928,25 @@ function changesTooOften(userId, now = Date.now()) {
 async function answerHoldings(req, send) {
   const user = auth.required ? auth.userOf(req) : { id: "local" };
   if (!user) return send(401, { error: "Sign in to keep what you hold.", signIn: true });
-  // before the first scan there are no prices: the list is shown without its returns
-  const shown = (list) => ({
-    holdings: data
-      ? holdings.describe(list, (sym) => (data.series[sym]?.disputed ? null : data.series[sym]), usableStocks(), { calendar: data.series.SPY?.dates, horizon: HORIZON, isHoliday: Y.isHoliday })
-      : list,
-  });
+  const seriesOf = (sym) => (!data || data.series[sym]?.disputed ? null : data.series[sym] || null);
+  // before the first scan there are no prices: the lists are shown without their returns
+  const shown = (state) => {
+    if (!data) return { ...state, risk: null };
+    const list = holdings.describe(state.holdings, seriesOf, usableStocks(), { calendar: data.series.SPY?.dates, horizon: HORIZON, isHoliday: Y.isHoliday });
+    return { holdings: list, sold: state.sold, risk: portfolioRisk(list, seriesOf, (sym) => sigmaBySymbol.get(sym), data.series.SPY) };
+  };
   try {
     if (req.method === "GET" || req.method === "HEAD") return send(200, shown(await held.get(user.id)));
     if (req.method !== "PUT") return send(405, { error: "use GET or PUT" }, { Allow: "GET, HEAD, PUT" });
     if (!auth.sentByApp(req)) return send(403, { error: "This request was not sent by the app." });
     if (changesTooOften(user.id)) return send(429, { error: "Too many changes just now. Try again in a few minutes." });
-    const list = holdings.clean((await auth.readJson(req)).holdings);
-    await held.put(user.id, list);
-    return send(200, shown(list));
+    const input = await auth.readJson(req, holdings.BODY_LIMIT);
+    const before = await held.get(user.id);
+    const next = input.trade
+      ? holdings.trade(before, input.trade, seriesOf, data ? usableStocks() : [])
+      : { holdings: holdings.clean(input.holdings, Date.now(), before.holdings), sold: input.sold === undefined ? before.sold : holdings.cleanSold(input.sold) };
+    await held.put(user.id, next);
+    return send(200, shown(next));
   } catch (e) {
     if (e.shown) return send(e.status, { error: e.message });
     console.error("holdings failed:", e.message);
@@ -1076,6 +1104,10 @@ if (require.main === module) {
     // warm the cache so the first visitor doesn't wait for the full download
     refresh().catch((e) => console.error("initial scan failed:", e.message));
     backup.check(); // so /api/health can tell whether it answers from this host
+    setInterval(() => {
+      // a failure counts as a look too, or it would be repeated every few minutes
+      if (!inflight && scanDue(Date.now(), Math.max(cache.at, lastErrorAt))) refresh().catch((e) => console.error("scan failed:", e.message));
+    }, 5 * 60 * 1000).unref();
   });
   // on a deploy, finish the answers in progress before leaving
   process.on("SIGTERM", () => {
@@ -1085,4 +1117,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { runScreen, getScreen, mergeRecent, sessionInfo, pctileBySym, attachFreshInfo, server, WATCHLIST };
+module.exports = { runScreen, getScreen, scanDue, mergeRecent, sessionInfo, pctileBySym, attachFreshInfo, server, WATCHLIST };

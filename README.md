@@ -262,6 +262,31 @@ from luck, and the page says so. One more caution: "the largest today" selects
 companies that did well, so the history flatters this list more than the old
 one (its average stock made 1.8% a month against 1.5%).
 
+**Two lists that take no model** (30 December 2026). On the same 250 stocks,
+days and costs, against the average stock a month:
+
+| Top 10 by | Lead | t | Return per 1% of swing | Changed a month |
+| --- | --- | --- | --- | --- |
+| The app's ranking | +0.65% | 0.8 | 0.24% | 77% |
+| Rise over 12 months, without the latest | +2.93% | 2.7 | 0.38% | 27% |
+| Forecast volatility, the wildest first | +4.26% | 3.1 | 0.38% | 23% |
+| (the average stock) | | | 0.33% | |
+| (S&P 500 fund) | | | 0.25% | |
+
+This is not a reason to rank by either. The list is today's largest companies,
+so whatever rose a lot, or could, is on it because it did; the companies that
+rose and then fell away are missing. On the S&P 500 with its dropped companies
+the wildest ten fell from +3.7% to +1.4% (*A second round*). It does mean that
+on this list the app's ranking has shown no skill beyond what such a list gives
+for free, and the page says so.
+
+**Smaller positions in wilder stocks: tried, not adopted.** Each pick sized by
+one over its forecast volatility instead of equal parts. The rule was set
+before looking: more return per unit of swing overall and in at least five of
+the seven years, and a t-value no lower. The months swung less (9.4% instead of
+10.3%), but the lead fell (+0.56% instead of +0.65%) and its t-value with it
+(0.79 instead of 0.82). So the picks stay in equal parts.
+
 **Memory.** Render's free plan stops a service above 512 MB, and 250 stocks
 did not fit as the code stood: in a container with that limit, with the
 12-hourly re-download forced every three minutes, it peaked at 471 MB with the
@@ -339,14 +364,18 @@ planted signal out-of-sample, and reports *no* edge on pure noise.
   the following month actually looked like after such readings.
 - **Briefing** — the first page: the top picks as one equally weighted basket, its sector
   mix (with a warning when most of it is one sector), and what that basket
-  did in the walk-forward test: advantage over the average stock, share of
-  winning and losing months, worst month and deepest fall, and how often one pick
-  on its own lost money. A stock that just fell 10% or more in a day or a week is
+  did in the tests. The first figure is its lead over the average stock with the
+  companies the S&P 500 later dropped counted (`STRICT_TEST` in `engine.js`:
+  measured once, see *A second round*); beside it the same among today's largest
+  companies, which is hindsight; then the share of losing months, the worst
+  month and how often one pick on its own lost money. It also says what two
+  lists that take no model did on the same stocks (see *Two lists that take no
+  model*). A stock that just fell 10% or more in a day or a week is
   marked ▼ in the list, the table and its details (a fall can lift the rank by
   itself, and the model cannot see the reason); one already up 10% or more is
   marked ▲. **What a trade costs you** can be set to 0.1% (as tested), 0.25%,
   0.5%, 1% or 2% of the amount: the test's figures, the live track record's
-  basket and the advice on what to keep are then counted with that cost, and
+  basket, the list of trades and the advice on what to keep are then counted with that cost, and
   the page says at what cost nothing was left of the advantage. The choice
   stays in the browser.
 - **What you hold** — the stocks you marked as bought (open a stock and choose
@@ -356,11 +385,28 @@ planted signal out-of-sample, and reports *no* edge on pure noise.
   trading days after buying, then keep it while it still ranks high enough, and
   sell and replace it when it does not. The model names no day to sell on; the
   day shown is that monthly look. Kept with your account (see *Sign-in*).
+  Enter the **number of shares** too and it is shown in money: what it is worth,
+  the gain, and what the same money in the average stock would have made.
+  *Sold* records a sale, of all or some of the shares, with what it came to;
+  *Sold so far* adds those up. Below the total: **how rough a month** the whole
+  may have, its swing in a month from each stock's volatility forecast and how
+  they moved together over the past year (`risk.js`; on 84 past months of
+  random baskets, with a plain volatility forecast, the actual move stayed within
+  it 71% to 73% of the time), what a
+  10% fall of the S&P 500 would likely do to it, and a sector or a stock that
+  is a large part of it. *Add these days to my calendar* makes a calendar file
+  with the look days and the results dates; the browser tab shows how many are to
+  be sold.
+- **What the routine would trade** — on a look day the sales and what their
+  money buys, or an amount spread over the picks to begin with: in shares, in
+  equal parts, with the cost you chose, for whole shares or parts of one. It can
+  be saved as a file and recorded with one button. Nothing is sent to a broker.
 - **Live track record** — the app's own daily rankings scored 21 trading days
   later from real prices. First the thing the page advises, measured the way the
   test measures it: the top 10 as one basket against the average stock, after
   costs, and the same basket with a pick kept while it ranks in the top 30. Then
-  the top fifth against the bottom fifth, with the same days re-scored *without*
+  the same against an S&P 500 fund, and how much of that is the list of stocks
+  and not the picking. Then the top fifth against the bottom fifth, with the same days re-scored *without*
   the live adjustment so you can see whether it earns its place. It says how
   many separate months the record covers: a ranking is saved every day, but days
   less than a month apart overlap and are not more evidence. Each day keeps the last
@@ -712,13 +758,15 @@ passwords close an address for 15 minutes, and new accounts are limited to 60
 an hour.
 
 **What a signed-in person can keep** (`holdings.js`). The stocks they marked
-as bought, each with the day and, if they gave it, the price a share: nothing
-else, no amounts and no number of shares. They are kept beside the accounts: in
-the same D1 database (a table `holdings`, one row a person, made on first use),
-or in `holdings.json` in the data directory. `/api/holdings` reads the list
-(`GET`) and replaces it (`PUT`), only for whoever is signed in and only from the
-app's own page, and answers each holding with what it has done since it was
-bought, dividends included, beside the average stock over the same days. To
+as bought, each with the day and, if they gave them, the price and the number
+of shares; and the sales they recorded, each with what it came to, worked out
+once when it is recorded. They are kept beside the accounts: in the same D1
+database (a table `holdings`, one row a person, the sales in its column `sold`,
+both made on first use), or in `holdings.json` in the data directory.
+`/api/holdings` reads both lists (`GET`), replaces them, or records trades
+(`PUT`), only for whoever is signed in and only from the app's own page, and
+answers each holding with what it has done since it was bought, dividends
+included, beside the average stock over the same days. To
 remove an account by hand, delete its row from `holdings` as well as from
 `users` (the `user_id` there is the `id` here).
 
@@ -730,14 +778,35 @@ the database by hand. And because a password account's address is unconfirmed,
 the first Google sign-in with that address takes the account over and removes
 its password: whoever registered someone else's address first gains nothing.
 
+## Going live, and staying up
+
+- **Tests before a deploy** (`.github/workflows/test.yml`). Every push and pull
+  request runs the tests and builds the page; Render puts a push to `main` live
+  only once both pass (`autoDeployTrigger: checksPass` in `render.yaml`). If the
+  service is not managed by the blueprint, set it by hand: *Settings →
+  Auto-Deploy → After CI Checks Pass*.
+- **It scans by itself** every half hour while the US market is open
+  (`scanDue` in `server.js`), so a day on which nobody opens the app is in the
+  live track record too, as long as the server is awake.
+- **Watching it** (`.github/workflows/watchdog.yml`). Twice each trading day a
+  job asks the live app whether it has current prices and is saving its track
+  record. If not, it opens an issue, and closes it once all is well.
+- **Node** is pinned in `.node-version`, for Render and for the tests.
+
+GitHub runs scheduled jobs late and leaves many out, so on Render's free plan
+the app still falls asleep at times, and a day it sleeps through is missing from
+the record. A paid plan does not sleep.
+
 ## Architecture
 
 - `server.js` — zero-dependency Node server: orchestrates refreshes, builds the
   per-stock payload, serves `/api/screen`, `/api/health` and the built app.
 - `auth.js` — sign-up, sign-in (password or Google), the session cookie, and
   the accounts in Cloudflare D1 or the data directory.
-- `holdings.js` — the stocks a signed-in person marked as bought: where they
-  are kept, and what each has done since against the average stock.
+- `holdings.js` — the stocks a signed-in person marked as bought or sold: where
+  they are kept, what each has done against the average stock, and what a sale
+  came to.
+- `risk.js` — how rough a month what someone holds may have, all together.
 - `engine.js` — the model, pure functions with no I/O: indicators, feature
   panel, point-in-time analyst features, ridge fit, walk-forward validation,
   calibration, live scoring. Training builds the features a year of days at a
@@ -758,7 +827,8 @@ its password: whoever registered someone else's address first gains nothing.
   page until someone is signed in), `App.jsx`, `components/`
   (SignIn, AccountMenu, Briefing, StockList, StockSearch, AllStocks, StockTable,
   NextRows, StockDialog, SummaryCard, NewsCard, ModelReliabilityCard, TrackRecordCard,
-  Sparkline), `session.js`, `basket.js`, `theme.js`, `format.js`, `summary.js`. Below 1000 px wide (or
+  Holdings, Hold, SoldForm, Orders, Sparkline), `session.js`, `basket.js`, `holdings.js`,
+  `orders.js` (the list of trades), `calendar.js`, `theme.js`, `format.js`, `summary.js`. Below 1000 px wide (or
   600 px high) it is one column with Briefing, Stocks and Compare pages, on a
   phone from a bar at the bottom; above that the list stays beside the briefing
   or a stock's details; from 1800 px all three show at once.

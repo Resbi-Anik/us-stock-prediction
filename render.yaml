@@ -9,7 +9,8 @@ services:
     # the free plan stops a service above 512 MB: have memory cleaned up early
     startCommand: node --max-old-space-size=224 --max-semi-space-size=8 server.js
     healthCheckPath: /api/health
-    autoDeploy: true
+    # a push to main goes live once the tests in .github/workflows/test.yml pass
+    autoDeployTrigger: checksPass
     envVars:
       # contact address the SEC requires on EDGAR requests; set it in the
       # Render dashboard (it is never stored in this repo)

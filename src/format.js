@@ -11,6 +11,16 @@ export function fmtPrice(v) {
   });
 }
 
+/** An amount of the reader's own money: $1,234, or with `sign` +$1,234 and -$1,234. Cents only below $100. */
+export function fmtDollars(v, sign = false) {
+  if (v == null) return "–";
+  const digits = Math.abs(v) < 100 ? 2 : 0;
+  return (v < 0 ? "-" : sign && v > 0 ? "+" : "") + "$" + Math.abs(v).toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+}
+
+/** A number of shares, with parts of one only when there are any. */
+export const fmtShares = (v) => (v == null ? "–" : v.toLocaleString("en-US", { maximumFractionDigits: 4 }));
+
 /** Compact dollar price for ranges: $1,234 above 1000, $12.3 below. */
 export function fmtPriceShort(v) {
   if (v == null) return "–";

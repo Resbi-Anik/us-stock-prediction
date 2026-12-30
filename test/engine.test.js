@@ -145,6 +145,12 @@ test("fit recovers a planted cross-sectional signal out-of-sample", () => {
   const b = v.basket;
   assert.equal(b.costBps, 10);
   assert.deepEqual(b.atCost.map((c) => c.costBps), [25, 50, 100, 200]);
+  // the figure measured with dropped companies, at each of those costs
+  assert.deepEqual([b.strictPct, ...b.atCost.map((c) => c.strictPct)], [0.27, 0, -0.45, -1.35, -3.15]);
+  assert.equal(b.strict.breakEvenCostPct, 0.25);
+  // two lists that take no model stand beside it, and cost something to trade as well
+  for (const f of ["momentumPct", "wildPct"]) assert.ok(b[f] > b.atCost.at(-1)[f], f);
+  assert.ok([b.perSwing, b.universePerSwing, b.marketPerSwing].every(Number.isFinite));
   const at = Object.fromEntries([b, ...b.atCost].map((c) => [c.costBps, c]));
   assert.ok(at[25].excessPct < b.excessPct && at[200].excessPct < at[100].excessPct);
   assert.ok(at[200].lossMonthsPct >= b.lossMonthsPct && at[200].maxDrawdownPct <= b.maxDrawdownPct);
