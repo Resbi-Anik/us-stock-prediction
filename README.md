@@ -1,8 +1,8 @@
 # 📈 Stock Radar
 
 A React + Material UI web app (responsive, installable as a home-screen PWA)
-that ranks **~126 liquid US large-caps across all 11 GICS sectors** for the
-next month and turns each rank into a **calibrated prediction built from real
+that ranks **the 250 largest S&P 500 companies, across all 11 GICS sectors,**
+for the next month and turns each rank into a **calibrated prediction built from real
 data**:
 
 - **expected 1-month return vs the average stock**, and the **odds of beating
@@ -22,7 +22,7 @@ Google (see *Sign-in*).
 
 > ⚠️ **Not financial advice, and deliberately honest about its limits.** The
 > measured edge is small and may partly be luck: the top-ranked fifth beat the
-> bottom fifth by a little under 1% a month in testing (t about 1.6), and even a
+> bottom fifth by a little under 1% a month in testing (t about 1.3), and even a
 > top-ranked stock has only about a 50% chance of beating the average stock (a
 > typical one: about 48%). Any single stock can land far from its
 > prediction. Past performance never guarantees future results.
@@ -40,8 +40,9 @@ fully matured before that year began.
 | **Price model** (this version) | 0.026 (t 1.8) | +0.81 %/mo (t 1.5) | 6 of 7 |
 | **Price model + analyst targets/ratings** (live rank) | 0.028 (t 1.9) | +0.94 %/mo (t 1.7) | 6 of 7 |
 
-(Figures as measured when this version shipped; the app recomputes and
-displays the current ones on every retrain. The t-values average all 21
+(Figures as measured when this version shipped, on the 126 stocks the app then
+ranked; *From 126 stocks to 250* has the ones for today's list. The app
+recomputes and displays the current ones on every retrain. The t-values average all 21
 possible start days of a monthly test; an earlier version used a single start
 day, which happened to look better, at 2.2 to 2.6. A value of 2 or more is
 usually taken as unlikely to be luck.)
@@ -235,6 +236,53 @@ do not sell a pick just because it fell. No stop-loss rule did better than
 none on any of the three data sets, because the stocks that drop are, more
 often than not, the ones that come back.
 
+### From 126 stocks to 250 (30 December 2026)
+
+The list grew from 126 hand-picked large companies to the 250 largest S&P 500
+companies by market value (one share class each; a company listed for under
+about a year cannot be ranked yet and waits). Everything above this section
+was measured on the 126. **More stocks made the list longer, not the ranking
+better**, as the wider tests above had warned:
+
+| The app's own 7-year test | 126 stocks | 250 stocks |
+| --- | --- | --- |
+| Rank IC | 0.029 (t 2.0) | 0.012 (t 0.7) |
+| Top 10 against the average stock, a month | +0.96% (t 1.8) | +0.65% (t 0.8) |
+| ...kept while in the top 30 | +1.06% (t 1.9) | +0.76% (t 1.0) |
+| Top 10's monthly swing | 7.5% | 10.3% |
+| Deepest fall of the top 10 | −35% | −51% |
+| Volatility forecast: typical miss (plain: 35.5%) | 33.5% | 33.6% |
+
+The 124 stocks that stayed still rank as before on their own (in-sector IC
+0.027, price model); the 126 added ones show no skill on their own (−0.004),
+and the top 10 now leans to the most volatile of them. Leaving out the dozen
+with under eight years of prices changed nothing. The risk figures (ranges,
+tiers) are as good on 250 as on 126; the ranking's edge on 250 cannot be told
+from luck, and the page says so. One more caution: "the largest today" selects
+companies that did well, so the history flatters this list more than the old
+one (its average stock made 1.8% a month against 1.5%).
+
+**Memory.** Render's free plan stops a service above 512 MB, and 250 stocks
+did not fit as the code stood: in a container with that limit, with the
+12-hourly re-download forced every three minutes, it peaked at 471 MB with the
+JavaScript heap at 215 of its 224 MB. Three changes brought that to 401 to
+416 MB and 177 to 192 MB over three runs:
+
+- **Training a year of days at a time** (`prepareLazy` and `pages` in
+  `engine.js`). The features of every stock for all ten years were the largest
+  thing the app ever held (86 MB); a page of them is a quarter of that. Each
+  page carries the bars before it that its first day's windows need and the
+  bars after it that its last day is judged against. On the real data the
+  ranking weights come out identical and the test results the same to the last
+  digit, with or without analyst data; a test holds that in place.
+- **A re-download replaces each stock's history as it arrives**, so the old and
+  the new history of every stock are never in memory together.
+- **One string per calendar day**, shared by every stock's history, where each
+  history used to keep its own copy of the same 2,500 dates.
+
+In the browser, the stock list and the Compare table draw 50 rows at a time and
+the rest as the reader scrolls to them (`NextRows.jsx`).
+
 ## Run it
 
 ```bash
@@ -303,7 +351,7 @@ planted signal out-of-sample, and reports *no* edge on pure noise.
   ranking made while the market was open. One first seen after the close is
   scored from the next day's close, the first price anyone could have paid.
 - **Stock list** — the top picks, or all stocks by rank in fifths (strongest or
-  weakest first). Each row has the price and day change, a sparkline, results
+  weakest first), drawn 50 rows at a time as you scroll. Each row has the price and day change, a sparkline, results
   due within two weeks, and a mark when the stock just fell or has already
   risen 10% or more. It stays beside the page on wide screens. One search
   narrows the list or the table, whichever is on screen.
@@ -657,7 +705,8 @@ its password: whoever registered someone else's address first gains nothing.
   the accounts in Cloudflare D1 or the data directory.
 - `engine.js` — the model, pure functions with no I/O: indicators, feature
   panel, point-in-time analyst features, ridge fit, walk-forward validation,
-  calibration, live scoring.
+  calibration, live scoring. Training builds the features a year of days at a
+  time (`prepareLazy`), not all ten years at once.
 - `cnbc.js` — backup prices for when Yahoo does not answer
 - `yahoo.js` — shared Yahoo client: retries with host failover, the
   cookie+crumb session, daily-bar history.
@@ -673,7 +722,7 @@ its password: whoever registered someone else's address first gains nothing.
 - `src/` — React app (Vite + Material UI): `Root.jsx` (theme, and the sign-in
   page until someone is signed in), `App.jsx`, `components/`
   (SignIn, AccountMenu, Briefing, StockList, StockSearch, AllStocks, StockTable,
-  StockDialog, SummaryCard, NewsCard, ModelReliabilityCard, TrackRecordCard,
+  NextRows, StockDialog, SummaryCard, NewsCard, ModelReliabilityCard, TrackRecordCard,
   Sparkline), `session.js`, `basket.js`, `theme.js`, `format.js`, `summary.js`. Below 1000 px wide (or
   600 px high) it is one column with Briefing, Stocks and Compare pages, on a
   phone from a bar at the bottom; above that the list stays beside the briefing
@@ -683,7 +732,8 @@ its password: whoever registered someone else's address first gains nothing.
 
 ## Customize
 
-- **Universe / sectors / Shariah tags:** edit `universe.js`.
+- **Universe / sectors / Shariah tags:** edit `universe.js`. More stocks need
+  more memory: see *From 126 stocks to 250* for what 250 take.
 - **Horizon, walk-forward folds, ridge strength, analyst blend weight:**
   constants at the top of `engine.js` (`HORIZON`, `FOLD_BARS`, `MAX_FOLDS`,
   `RIDGE_LAMBDA`, `ANALYST_BLEND`).
