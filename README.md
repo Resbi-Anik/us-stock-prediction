@@ -262,12 +262,22 @@ from luck, and the page says so. One more caution: "the largest today" selects
 companies that did well, so the history flatters this list more than the old
 one (its average stock made 1.8% a month against 1.5%).
 
+**What the live app shows is another figure.** The 250 column was measured on a
+computer that can get the analyst ratings, which Yahoo refuses to Render
+(*Datacenter-IP fallback*). The live app therefore ranks on the price model
+alone, and its page shows that ranking's own test: +1.11% a month (t 1.4), kept
+while in the top 30 +1.04% (t 1.2), a monthly swing of 10.2%, a deepest fall of
+−48%, and nothing left at a cost of 0.78% a trade. So on this list the ratings
+did not help the top 10, although they raised the rank IC a little; with t-values
+this low neither ranking can be told from the other, or from luck.
+
 **Two lists that take no model** (30 December 2026). On the same 250 stocks,
 days and costs, against the average stock a month:
 
 | Top 10 by | Lead | t | Return per 1% of swing | Changed a month |
 | --- | --- | --- | --- | --- |
-| The app's ranking | +0.65% | 0.8 | 0.24% | 77% |
+| The app's ranking, with analyst ratings | +0.65% | 0.8 | 0.24% | 77% |
+| The app's ranking, prices alone (the live app) | +1.11% | 1.4 | 0.28% | 82% |
 | Rise over 12 months, without the latest | +2.93% | 2.7 | 0.38% | 27% |
 | Forecast volatility, the wildest first | +4.26% | 3.1 | 0.38% | 23% |
 | (the average stock) | | | 0.33% | |
@@ -285,7 +295,8 @@ one over its forecast volatility instead of equal parts. The rule was set
 before looking: more return per unit of swing overall and in at least five of
 the seven years, and a t-value no lower. The months swung less (9.4% instead of
 10.3%), but the lead fell (+0.56% instead of +0.65%) and its t-value with it
-(0.79 instead of 0.82). So the picks stay in equal parts.
+(0.79 instead of 0.82). So the picks stay in equal parts. This was tried on the
+ranking with analyst ratings, not on the live app's.
 
 **Memory.** Render's free plan stops a service above 512 MB, and 250 stocks
 did not fit as the code stood: in a container with that limit, with the
