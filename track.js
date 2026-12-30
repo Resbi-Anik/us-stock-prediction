@@ -16,11 +16,15 @@
  * without the live tilt — which is the only way to learn whether the
  * un-back-testable live layer actually helps.
  *
- * Storage: one JSON file in the data directory (see store.js).
+ * Storage: one JSON file in the data directory (see store.js). A host whose
+ * disk is wiped at every restart can keep a copy in a Cloudflare D1 database
+ * as well (see cloudCopy): without it the record there never grows old enough
+ * to be scored.
  */
 
 const store = require("./store.js");
 const { spearman } = require("./engine.js");
+const { d1Client } = require("./auth.js");
 
 const FILE = "track.json";
 const MAX_SNAPSHOTS = 520; // ~2 years of daily snapshots
@@ -43,9 +47,12 @@ function keep(snapshots, snap) {
   return out.sort((a, b) => (a.date < b.date ? -1 : 1)).slice(-MAX_SNAPSHOTS);
 }
 
-/** Record the ranking for one trading day; `live` = its session is still open. */
+/**
+ * Record the ranking for one trading day; `live` = its session is still open.
+ * Returns the snapshot when it became the day's record, else null.
+ */
 function record(asOfDate, stocks, { live = false } = {}) {
-  if (!asOfDate || !stocks || !stocks.length) return;
+  if (!asOfDate || !stocks || !stocks.length) return null;
   const data = load();
   const snap = {
     date: asOfDate,
@@ -59,7 +66,131 @@ function record(asOfDate, stocks, { live = false } = {}) {
     })),
   };
   const snapshots = keep(data.snapshots, snap);
-  if (snapshots !== data.snapshots) store.writeJson(FILE, { ...data, snapshots });
+  if (snapshots === data.snapshots) return null;
+  store.writeJson(FILE, { ...data, snapshots });
+  return snap;
+}
+
+/**
+ * Snapshots kept elsewhere joined with the ones on disk. Where both have a
+ * day, the disk's counts, unless the other was taken during the session and
+ * the disk's was not (the rule of keep()). Returns how many there are now.
+ */
+function merge(others) {
+  const data = load();
+  const whole = (s) => s && typeof s.date === "string" && Array.isArray(s.picks) && s.picks.length > 0;
+  const byDay = new Map(others.filter(whole).map((s) => [s.date, s]));
+  let snapshots = [...byDay.values()].sort((a, b) => (a.date < b.date ? -1 : 1));
+  for (const s of data.snapshots) snapshots = keep(snapshots, s);
+  snapshots = snapshots.slice(-MAX_SNAPSHOTS);
+  if (snapshots.length !== data.snapshots.length || snapshots.some((s, i) => s !== data.snapshots[i])) {
+    store.writeJson(FILE, { ...data, snapshots });
+  }
+  return snapshots.length;
+}
+
+// ---------- a copy that outlives the disk ----------
+
+const CLOUD_TABLE = `CREATE TABLE IF NOT EXISTS track (
+  day TEXT PRIMARY KEY,
+  live INTEGER NOT NULL,
+  picks TEXT NOT NULL,
+  saved_at INTEGER NOT NULL
+)`;
+// a snapshot taken during the session is never replaced by one taken after it
+const CLOUD_SAVE = `INSERT INTO track (day, live, picks, saved_at) VALUES (?, CAST(? AS INTEGER), ?, CAST(? AS INTEGER))
+  ON CONFLICT(day) DO UPDATE SET live = excluded.live, picks = excluded.picks, saved_at = excluded.saved_at
+  WHERE excluded.live = 1 OR track.live = 0`;
+const CLOUD_PAGE = 100;
+const CLOUD_EVERY_MS = 5 * 60 * 1000; // while the market is open the day's snapshot changes every refresh
+
+/**
+ * The record kept in a database too, one row a day. `run(sql, params)` sends
+ * one statement and answers with its rows (auth.js d1Client).
+ *
+ *   restore()  brings the rows back into the file on disk; asked again until
+ *              it has worked once
+ *   save(snap) sends the day's snapshot, at most one every few minutes: a
+ *              newer one replaces one still waiting, a failed one is tried
+ *              again
+ */
+function cloudCopy(run, { now = Date.now, every = CLOUD_EVERY_MS, later = (fn, ms) => setTimeout(fn, ms).unref() } = {}) {
+  let table = null;
+  const ready = () =>
+    (table ||= run(CLOUD_TABLE).catch((e) => {
+      table = null; // ask again next time
+      throw e;
+    }));
+  const state = { restored: false, daysRestored: null, savedAt: null, error: null };
+
+  let restoring = null;
+  const restore = () =>
+    state.restored
+      ? Promise.resolve(state.daysRestored)
+      : (restoring ||= (async () => {
+          await ready();
+          const found = [];
+          let before = "9999";
+          while (found.length < MAX_SNAPSHOTS) {
+            const rows = await run("SELECT day, live, picks FROM track WHERE day < ? ORDER BY day DESC LIMIT " + CLOUD_PAGE, [before]);
+            for (const r of rows) {
+              try {
+                found.push({ date: r.day, ...(Number(r.live) ? { live: true } : {}), picks: JSON.parse(r.picks) });
+              } catch {
+                /* a damaged row is left out */
+              }
+            }
+            if (rows.length < CLOUD_PAGE) break;
+            before = rows[rows.length - 1].day;
+          }
+          state.daysRestored = merge(found);
+          state.restored = true;
+          state.error = null;
+          return state.daysRestored;
+        })()
+          .catch((e) => {
+            state.error = e.message;
+            throw e;
+          })
+          .finally(() => {
+            restoring = null;
+          }));
+
+  let waiting = null;
+  let timer = null;
+  let busy = false;
+  let sentAt = -Infinity;
+  const send = async () => {
+    timer = null;
+    const snap = waiting;
+    if (busy || !snap) return; // the one on its way arms the next
+    waiting = null;
+    busy = true;
+    try {
+      await ready();
+      await run(CLOUD_SAVE, [snap.date, snap.live ? 1 : 0, JSON.stringify(snap.picks), now()]);
+      state.savedAt = now();
+      state.error = null;
+    } catch (e) {
+      state.error = e.message;
+      waiting ||= snap; // unless a newer one came meanwhile
+    }
+    busy = false;
+    sentAt = now();
+    if (waiting) timer ||= later(send, every);
+  };
+  const save = (snap) => {
+    waiting = snap;
+    if (!busy) timer ||= later(send, Math.max(0, sentAt + every - now()));
+  };
+  return { kind: "cloudflare-d1", restore, save, status: () => ({ kept: "cloudflare-d1", ...state }) };
+}
+
+/** The copy in Cloudflare D1 when its three settings are there (the ones the accounts use), else null. */
+function cloudFromEnv(env = process.env) {
+  const { CLOUDFLARE_ACCOUNT_ID: accountId, CLOUDFLARE_D1_DATABASE_ID: databaseId, CLOUDFLARE_API_TOKEN: token } = env;
+  if (!accountId || !databaseId || !token) return null;
+  return cloudCopy(d1Client({ accountId, databaseId, token, what: "track record database" }));
 }
 
 /** Top-minus-bottom return and rank IC of one score over one matured snapshot. */
@@ -129,4 +260,4 @@ function summary(forwardReturn) {
   };
 }
 
-module.exports = { record, summary, scoreRanking, keep };
+module.exports = { record, summary, scoreRanking, keep, merge, cloudCopy, cloudFromEnv };

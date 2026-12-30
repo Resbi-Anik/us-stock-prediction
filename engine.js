@@ -70,6 +70,11 @@ const ANALYST_MIX = { upside: 0.7, consensus: 0.3 }; // inside the analyst perce
 const DIP_THRESHOLD = 0.03; // a "dip after buying" = 3% below the entry price
 const BASKET_N = 10; // size of the back-tested top-picks basket
 const BASKET_COST = 0.001; // trading cost per side on the names replaced each month
+const BASKET_KEEP = 30; // the patient basket keeps a pick while it ranks this high
+const VOL_WINDOWS = [5, 20, 60, 120, 250]; // days of history the volatility forecast reads
+const VOL_D = VOL_WINDOWS.length + 2; // + a constant + how stressed the market is
+const VOL_LAMBDA = 1e-6;
+const VOL_MIN_ROWS = 5000; // with fewer examples the plain average is used
 const REGIME_VOL_BARS = 20; // market volatility window for the risk gauge
 const REGIME_LOOKBACK = 252; // ... ranked against its own past year
 const VOL_FLOOR = 0.004; // daily-vol floor when risk-scaling the training target
@@ -331,12 +336,17 @@ function quantile(sorted, p) {
 // ---------- market context ----------
 
 function prepMarket(spy) {
+  const ret = logReturns(spy.adj);
+  const v20 = stdSeries(ret, 20);
+  const v250 = stdSeries(ret, 250);
   return {
     dates: spy.dates,
     adj: spy.adj,
     closes: spy.closes || spy.adj,
     lows: spy.lows || null,
-    ret: logReturns(spy.adj),
+    ret,
+    // the market's volatility this month against its own past year (log ratio)
+    stress: ret.map((_, i) => (v20[i] > 0 && v250[i] > 0 ? Math.log(v20[i] / v250[i]) : null)),
     idxByDate: new Map(spy.dates.map((d, i) => [d, i])),
     sma200: smaSeries(spy.adj, 200),
     mom20: pctSeries(spy.adj, 20),
@@ -444,7 +454,8 @@ function featureSeries(stock, market, { liveBar = false } = {}) {
     ok[i] = 1;
   }
   const f32 = (a) => Float32Array.from(a, (v) => (v == null ? NaN : v));
-  return { feat, ok, vol20: f32(vol20), vol60: f32(vol60), k, rsi14: f32(r14), mom5: f32(m5), mom20: f32(m20) };
+  const vols = VOL_WINDOWS.map((p) => f32(p === 20 ? vol20 : p === 60 ? vol60 : stdSeries(r, p)));
+  return { feat, ok, vol20: f32(vol20), vol60: f32(vol60), vols, k, rsi14: f32(r14), mom5: f32(m5), mom20: f32(m20) };
 }
 
 // ---------- point-in-time analyst features ----------
@@ -603,6 +614,7 @@ function prepare(stocks, market, analystBySym, sectorOf, opts = {}) {
       ok: f.ok,
       vol20: f.vol20,
       vol60: f.vol60,
+      vols: f.vols,
       rsi14: f.rsi14,
       mom5: f.mom5,
       mom20: f.mom20,
@@ -722,6 +734,67 @@ const dot = (w, z) => {
   return s;
 };
 
+// ---------- volatility forecast ----------
+
+/**
+ * What the volatility forecast reads for one stock on one day: a constant, the
+ * log of its daily volatility over each of VOL_WINDOWS, and how stressed the
+ * market is against its own past year. Null until every window is filled.
+ */
+function volInputs(m, i, market, t) {
+  const stress = market.stress[t];
+  if (stress == null) return null;
+  const x = new Float64Array(VOL_D);
+  x[0] = 1;
+  for (let k = 0; k < VOL_WINDOWS.length; k++) {
+    const v = m.vols[k][i];
+    if (!(v > 0)) return null;
+    x[k + 1] = Math.log(v);
+  }
+  x[VOL_D - 1] = stress;
+  return x;
+}
+
+/**
+ * Predicted daily volatility over the next HORIZON days, for every stock of
+ * one day: rows of { m: member, i: its bar }.
+ *
+ * The plain forecast is the average of the 20- and 60-day volatility. With
+ * fitted weights (see fitSteps) the ORDER of the day's stocks comes from a mix
+ * of short and long windows, which knows that a wild month fades towards the
+ * stock's usual level. The day's overall LEVEL stays the plain one: fitted
+ * levels missed less on average but made the price ranges hold in 75% of cases
+ * one year and 91% the next, where these hold in 77% to 84%.
+ */
+function predictVols(volW, rows, market, t) {
+  const plain = rows.map(({ m, i }) => 0.5 * (m.vol20[i] + m.vol60[i]));
+  if (!volW) return plain;
+  const fitted = rows.map(({ m, i }) => {
+    const x = m.vols ? volInputs(m, i, market, t) : null;
+    const v = x ? Math.exp(dot(volW, x)) : NaN;
+    return Number.isFinite(v) && v > 0 ? v : null;
+  });
+  let shift = 0, n = 0;
+  for (let q = 0; q < rows.length; q++) {
+    if (fitted[q] == null || !(plain[q] > 0)) continue;
+    shift += Math.log(plain[q] / fitted[q]);
+    n++;
+  }
+  if (n < MIN_NAMES) return plain; // too few to say where the day's level is
+  const k = Math.exp(shift / n);
+  return fitted.map((v, q) => (v == null ? plain[q] : v * k));
+}
+
+const newVolPairs = () => ({ n: 0, sx: 0, sy: 0, sxx: 0, syy: 0, sxy: 0, ratio: 0, absErr: 0 });
+/** One forecast against what happened, both as logs. */
+function addVolPair(p, pred, fut) {
+  const lx = Math.log(pred), ly = Math.log(fut);
+  p.n++; p.sx += lx; p.sy += ly;
+  p.sxx += lx * lx; p.syy += ly * ly; p.sxy += lx * ly;
+  p.ratio += fut / pred;
+  p.absErr += Math.abs(lx - ly);
+}
+
 // ---------- fit + walk-forward validation ----------
 
 function newTally() {
@@ -771,11 +844,19 @@ function tallyDay(tally, t, fold, sc, lab, uniPath) {
   });
   // the top-N basket, equal-weighted, and the average stock it is judged against
   const top = order.slice(-Math.min(BASKET_N, order.length));
+  const high = order.slice(-Math.min(BASKET_KEEP, order.length)).reverse(); // best first
+  const late = lab.every((e) => e.fwd1 != null); // false only on the very last test day
   tally.days.push({
     t,
     fold,
     top: top.map((q) => lab[q].m.stock.symbol),
     topRet: mean(top.map((q) => lab[q].fwd)),
+    // for the patient basket: the highest ranked names and what each went on to do
+    highSyms: high.map((q) => lab[q].m.stock.symbol),
+    highRet: Float32Array.from(high, (q) => lab[q].fwd),
+    // the same picks and the same average stock, bought at the NEXT close
+    topRetLate: late ? mean(top.map((q) => lab[q].fwd1)) : null,
+    uniLate: late ? mean(lab.map((e) => e.fwd1)) : null,
     topLost: top.filter((q) => lab[q].fwd < 0).length / top.length,
     topLost10: top.filter((q) => lab[q].fwd <= -0.1).length / top.length,
     // day-by-day value of both while held, for the true depth of a fall
@@ -858,10 +939,15 @@ function* fitSteps(ctx) {
 
   const acc = ridgeAccumulator(D);
   const foldW = [];
+  // the volatility forecast is trained and tested the same way, alongside
+  const volAcc = ridgeAccumulator(VOL_D);
+  const volFoldW = [];
+  const solveVol = () => (volAcc.rows >= VOL_MIN_ROWS ? volAcc.solve(VOL_LAMBDA) : null);
   const tModel = newTally();
   const tBlend = ctx.hasAnalyst ? newTally() : null;
   let upCount = 0, upN = 0;
-  const volPairs = { n: 0, sx: 0, sy: 0, sxx: 0, syy: 0, sxy: 0, ratio: 0 };
+  const volPairs = newVolPairs();
+  const volPlain = newVolPairs(); // the plain 20/60-day average on the same days, to compare
   const absZ = []; // {tier, z: |fwd| / predicted horizon sigma}, for range calibration
   // "I bought and it fell": the worst dip below the entry price during the
   // horizon, in units of predicted sigma, plus how often a dip still ended up
@@ -870,7 +956,10 @@ function* fitSteps(ctx) {
   for (let t = tStart; t < tLab; t++) {
     if (t % FIT_CHUNK_DAYS === 0) yield; // a safe place to pause
     // purge: weights for a test year use only labels realised before it starts
-    if (solveAt.has(t)) foldW[solveAt.get(t)] = acc.solve(RIDGE_LAMBDA);
+    if (solveAt.has(t)) {
+      foldW[solveAt.get(t)] = acc.solve(RIDGE_LAMBDA);
+      volFoldW[solveAt.get(t)] = solveVol();
+    }
     const cs = crossSection(ctx, t);
     if (!cs) continue;
 
@@ -880,7 +969,19 @@ function* fitSteps(ctx) {
       const m = members[cs.si[r]];
       const i = cs.bar[r];
       const a = m.stock.adj;
-      if (i + HORIZON < a.length) lab.push({ r, m, i, fwd: a[i + HORIZON] / a[i] - 1 });
+      if (i + HORIZON >= a.length) continue;
+      // how much it really moved from day to day over the horizon
+      let s = 0, s2 = 0;
+      for (let j = i + 1; j <= i + HORIZON; j++) {
+        const lr = Math.log(a[j] / a[j - 1]);
+        s += lr; s2 += lr * lr;
+      }
+      lab.push({
+        r, m, i,
+        fwd: a[i + HORIZON] / a[i] - 1,
+        fwd1: i + 1 + HORIZON < a.length ? a[i + 1 + HORIZON] / a[i + 1] - 1 : null, // bought a day late
+        fut: Math.sqrt(Math.max(0, s2 / HORIZON - (s / HORIZON) ** 2)),
+      });
     }
     if (lab.length < MIN_NAMES) continue;
     const mkt = mean(lab.map((e) => e.fwd));
@@ -903,7 +1004,9 @@ function* fitSteps(ctx) {
       const w = foldW[fold];
       const sc = lab.map((e) => dot(w, cs.Z[e.r]));
       const uniPath = heldPath(lab);
-      const sigmaOf = (e) => 0.5 * (e.m.vol20[e.i] + e.m.vol60[e.i]);
+      const volW = volFoldW[fold] || null;
+      predictVols(volW, lab, market, t).forEach((v, q) => (lab[q].sig = v));
+      const sigmaOf = (e) => e.sig;
       const tierOf = riskTierer(lab.map(sigmaOf).filter((v) => v > 0));
       tallyDay(tModel, t, fold, sc, lab, uniPath);
       if (tBlend) {
@@ -921,10 +1024,8 @@ function* fitSteps(ctx) {
         const pred = sigmaOf(e);
         if (!(pred > 0)) continue;
         const a = e.m.stock.adj;
-        let s = 0, s2 = 0, worst = 0;
+        let worst = 0;
         for (let j = e.i + 1; j <= e.i + HORIZON; j++) {
-          const lr = Math.log(a[j] / a[j - 1]);
-          s += lr; s2 += lr * lr;
           const below = lowAdj(e.m.stock, j) / a[e.i] - 1; // the day's low, not its close
           if (below < worst) worst = below;
         }
@@ -933,12 +1034,11 @@ function* fitSteps(ctx) {
           dips.dipped++;
           if (e.fwd > 0) dips.dippedUp++;
         }
-        const fut = Math.sqrt(Math.max(0, s2 / HORIZON - (s / HORIZON) ** 2));
+        const fut = e.fut;
         if (!(fut > 0)) continue;
-        const lx = Math.log(pred), ly = Math.log(fut);
-        volPairs.n++; volPairs.sx += lx; volPairs.sy += ly;
-        volPairs.sxx += lx * lx; volPairs.syy += ly * ly; volPairs.sxy += lx * ly;
-        volPairs.ratio += fut / pred;
+        addVolPair(volPairs, pred, fut);
+        const plain = 0.5 * (e.m.vol20[e.i] + e.m.vol60[e.i]);
+        if (plain > 0) addVolPair(volPlain, plain, fut);
         if (t % 3 === 0) {
           const tier = tierOf(pred);
           absZ.push({ tier, z: Math.abs(e.fwd) / (pred * Math.sqrt(HORIZON)) });
@@ -948,9 +1048,15 @@ function* fitSteps(ctx) {
     }
 
     for (let q = 0; q < lab.length; q++) acc.add(cs.Z[lab[q].r], yRank[q]);
+    for (const e of lab) {
+      if (!(e.fut > 0)) continue;
+      const x = volInputs(e.m, e.i, market, t);
+      if (x) volAcc.add(x, Math.log(e.fut));
+    }
   }
 
   const w = acc.solve(RIDGE_LAMBDA);
+  const volW = solveVol();
   const vModel = summarise(tModel, nFolds, market);
   const vBlend = tBlend ? summarise(tBlend, nFolds, market) : null;
   // adopt the analyst blend only if it ranked at least as well out-of-sample
@@ -963,6 +1069,7 @@ function* fitSteps(ctx) {
   return {
     model: {
       w,
+      volW, // weights of the volatility forecast (see predictVols), null when too little history
       features,
       analystBlend: adopt ? ANALYST_BLEND : 0,
       lambda: RIDGE_LAMBDA,
@@ -975,7 +1082,7 @@ function* fitSteps(ctx) {
       ranking: adopt ? "model+analyst" : "model",
       compare: { model: brief(vModel), blend: brief(vBlend), blendWeight: ANALYST_BLEND, adopted: adopt },
       baseRateUp: upN ? +((upCount / upN) * 100).toFixed(1) : null,
-      vol: summariseVol(volPairs, absZ),
+      vol: summariseVol(volPairs, absZ, volPlain),
       dip: summariseDips(dips),
       basket: summariseBasket(adopt ? tBlend : tModel, market),
       regime: regimeStats(market),
@@ -1069,14 +1176,17 @@ function summarise(tally, nFolds, market) {
   };
 }
 
-function summariseVol(v, absZ) {
-  let corr = null;
-  if (v.n > 30) {
-    const cov = v.sxy / v.n - (v.sx / v.n) * (v.sy / v.n);
-    const vx = v.sxx / v.n - (v.sx / v.n) ** 2;
-    const vy = v.syy / v.n - (v.sy / v.n) ** 2;
-    corr = vx > 0 && vy > 0 ? cov / Math.sqrt(vx * vy) : null;
-  }
+function summariseVol(v, absZ, plain = null) {
+  const corrOf = (p) => {
+    if (!p || p.n <= 30) return null;
+    const cov = p.sxy / p.n - (p.sx / p.n) * (p.sy / p.n);
+    const vx = p.sxx / p.n - (p.sx / p.n) ** 2;
+    const vy = p.syy / p.n - (p.sy / p.n) ** 2;
+    return vx > 0 && vy > 0 ? cov / Math.sqrt(vx * vy) : null;
+  };
+  // how far off a forecast typically was, as a percentage of the realised figure
+  const missOf = (p) => (p && p.n > 30 ? pctOf(Math.exp(p.absErr / p.n) - 1, 1) : null);
+  const corr = corrOf(v);
   const sorted = (rows) => rows.map((x) => x.z).sort((a, b) => a - b);
   const az = sorted(absZ);
   const byTier = {};
@@ -1090,6 +1200,10 @@ function summariseVol(v, absZ) {
     byTier,
     corr: roundTo(corr),
     r2: corr != null ? roundTo(corr * corr) : null,
+    missPct: missOf(v),
+    // the plain average of the 20- and 60-day volatility, on the same days
+    plainCorr: roundTo(corrOf(plain)),
+    plainMissPct: missOf(plain),
     // realised / predicted: >1 means the raw estimate under-forecasts
     scale: v.n ? roundTo(v.ratio / v.n, 3) : 1,
     // multiples of the raw horizon sigma that actually captured 68% / 80% of
@@ -1143,6 +1257,8 @@ function summariseBasket(tally, market) {
   const turn = [];
   const ts = [];
   let months = 0;
+  const late = { x: [], ts: [] }; // the same basket bought at the next close
+  const keep = { x: [], ts: [], turn: [] }; // picks kept while still in the top BASKET_KEEP
   // deepest fall from a peak on daily closes, not just at each month's end
   const drawdown = (held) => {
     let v = 1, peak = 1, worst = 0;
@@ -1160,6 +1276,8 @@ function summariseBasket(tally, market) {
     const b = [], u = [], s = [];
     const held = { b: [], u: [], s: [] };
     let prev = null;
+    const lateX = [], keepX = [];
+    let kept = []; // what the patient basket holds
     for (let q = ph; q < days.length; q += HORIZON) {
       const d = days[q];
       let replaced = 1; // the first month buys the whole basket
@@ -1168,6 +1286,18 @@ function summariseBasket(tally, market) {
         turn.push(replaced);
       }
       prev = new Set(d.top);
+      if (d.topRetLate != null) lateX.push(d.topRetLate - replaced * 2 * BASKET_COST - d.uniLate);
+      // patient: what is still ranked high stays, the best of the rest fill the gaps
+      const place = new Map(d.highSyms.map((sym, k) => [sym, k]));
+      const next = kept.filter((sym) => place.has(sym));
+      for (const sym of d.highSyms) {
+        if (next.length >= d.top.length) break;
+        if (!next.includes(sym)) next.push(sym);
+      }
+      const bought = next.filter((sym) => !kept.includes(sym)).length / next.length;
+      if (kept.length) keep.turn.push(bought);
+      kept = next;
+      keepX.push(mean(kept.map((sym) => d.highRet[place.get(sym)])) - bought * 2 * BASKET_COST - d.uni);
       b.push(d.topRet - replaced * 2 * BASKET_COST);
       u.push(d.uni);
       s.push(market.adj[d.t + HORIZON] / market.adj[d.t] - 1);
@@ -1180,6 +1310,11 @@ function summariseBasket(tally, market) {
     dd.b.push(drawdown(held.b)); dd.u.push(drawdown(held.u)); dd.s.push(drawdown(held.s));
     const t = tStat(b.map((r, i) => r - u[i]));
     if (t != null) ts.push(t);
+    for (const [to, x] of [[late, lateX], [keep, keepX]]) {
+      to.x.push(...x);
+      const tx = tStat(x);
+      if (tx != null) to.ts.push(tx);
+    }
   }
   const share = (a, f) => pctOf(a.filter(f).length / a.length, 0);
   const sd = (a) => {
@@ -1212,6 +1347,18 @@ function summariseBasket(tally, market) {
     universeMaxDrawdownPct: pctOf(mean(dd.u), 0),
     marketMaxDrawdownPct: pctOf(mean(dd.s), 0),
     turnoverPct: turn.length ? pctOf(mean(turn), 0) : null,
+    // bought one day late, at the next close: does the advantage survive a real order?
+    late: late.x.length ? { excessPct: pctOf(mean(late.x)), excessT: roundTo(mean(late.ts), 1) } : null,
+    // a pick kept until it leaves the top `top`, instead of sold as soon as it leaves the top n
+    keep: keep.x.length
+      ? {
+          top: BASKET_KEEP,
+          excessPct: pctOf(mean(keep.x)),
+          excessT: roundTo(mean(keep.ts), 1),
+          beatUniversePct: share(keep.x, (x) => x > 0),
+          turnoverPct: keep.turn.length ? pctOf(mean(keep.turn), 0) : null,
+        }
+      : null,
   };
 }
 
@@ -1339,7 +1486,9 @@ module.exports = {
   rankNorm, spearman, solve, tStat, quantile, isotonic, interpDeciles,
   // pipeline
   prepMarket, featureSeries, gradeScore, prepEvents, analystSnapshot,
-  prepare, crossSection, fit, scoreLive, sessionOpenMs,
+  prepare, crossSection, fit, scoreLive, sessionOpenMs, predictVols,
   marketRegime, regimeStats, riskTierer, monthlyStats,
   BASKET_N,
+  BASKET_KEEP,
+  VOL_WINDOWS,
 };

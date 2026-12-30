@@ -20,6 +20,8 @@ function Stat({ value, label, color, first }) {
  * stock is close to a coin flip.
  */
 export default function Briefing({ found, basket, filtered }) {
+  // holding on to a pick that slipped a little did at least as well in the test
+  const patient = basket?.keep?.excessPct >= basket?.excessPct ? basket.keep : null;
   return (
     <Box component="section">
       <Typography component="h2" sx={{ fontSize: { "@": "1.75rem", "@600": "2.2rem", "@900": "2.7rem" }, fontWeight: 680, lineHeight: 1.1, letterSpacing: "-0.035em", textWrap: "balance", maxWidth: "36ch" }}>
@@ -40,8 +42,16 @@ export default function Briefing({ found, basket, filtered }) {
           </Box>
           <Typography sx={{ ...small, mt: 2.2 }}>
             {basket.excessT >= 2 ? "The advantage is statistically visible." : "The advantage is not statistically conclusive."}
+            {patient && (
+              <> A pick need not be sold the moment it leaves the top {basket.n}: kept until it left the top {patient.top}, the basket did {signed(patient.excessPct)} with fewer trades.</>
+            )}
             {filtered && <b> These figures are for all the stocks, not for this filtered list.</b>}
           </Typography>
+          {patient && !filtered && found.kept.length > 0 && (
+            <Typography sx={{ ...small, mt: 0.6, maxWidth: "80ch" }}>
+              Ranked {basket.n + 1} to {patient.top} today, so kept if already held: {found.kept.map((s) => s.symbol).join(", ")}.
+            </Typography>
+          )}
           <More label="How this was tested" sx={{ mt: 0.6 }}>
             <Typography sx={{ ...small, maxWidth: "80ch" }}>
               Walk-forward test over {basket.months} months, re-formed monthly, after {basket.costBps / 100}% trading costs per trade:
@@ -51,7 +61,10 @@ export default function Briefing({ found, basket, filtered }) {
               {basket.universeMaxDrawdownPct}%)
               {basket.worstDrawdownPct < basket.maxDrawdownPct && <>, and <b>{basket.worstDrawdownPct}%</b> from the unluckiest start day</>}.
               {basket.pickLost10Pct != null && <> One pick on its own lost more than 10% in <b>{basket.pickLost10Pct}%</b> of months.</>}{" "}
-              About {basket.turnoverPct}% of the names changed each month; changing them every week was not tested and costs more. Taxes
+              About {basket.turnoverPct}% of the names changed each month. Changing them every week did no better after costs,
+              waiting two months or more did worse, and so did selling a pick early because it had fallen.
+              {basket.keep && <> Kept until they left the top {basket.keep.top}, {basket.keep.turnoverPct}% changed.</>}
+              {basket.late && <> Bought a day late, at the next close, the advantage was <b>{signed(basket.late.excessPct)}</b>.</>} Taxes
               and currency fees are not counted. The basket and average-stock returns are flattered by testing on today&apos;s
               surviving large companies. Sectors now: {found.sectors.map(([name, n]) => `${n} ${name}`).join(", ")}.
             </Typography>

@@ -1,0 +1,184 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+
+// the record is kept here: never in the real data directory
+const DIR = fs.mkdtempSync(path.join(os.tmpdir(), "stock-radar-track-"));
+process.env.DATA_DIR = DIR;
+test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+
+const store = require("../store.js");
+const T = require("../track.js");
+
+const stocks = (n, shift = 0) =>
+  Array.from({ length: n }, (_, i) => ({ symbol: "S" + i, price: 100 + i, verdict: "HOLD", compositeScore: (i + shift) % n, validatedPct: i }));
+const onDisk = () => store.readJson("track.json")?.snapshots || [];
+const forget = () => fs.rmSync(path.join(DIR, "track.json"), { force: true });
+
+/** A stand-in for the database: understands the three statements the copy sends. */
+function database() {
+  const rows = new Map();
+  const calls = [];
+  let down = false;
+  const run = async (sql, params = []) => {
+    calls.push(sql.split(/\s+/).slice(0, 2).join(" "));
+    if (down) throw new Error("track record database: HTTP 500");
+    if (/^CREATE TABLE IF NOT EXISTS track/.test(sql)) return [];
+    if (/^INSERT INTO track/.test(sql)) {
+      const [day, live, picks, savedAt] = params;
+      const old = rows.get(day);
+      // ... WHERE excluded.live = 1 OR track.live = 0
+      if (!old || Number(live) === 1 || old.live === 0) rows.set(day, { day, live: Number(live), picks, saved_at: Number(savedAt) });
+      return [];
+    }
+    if (/^SELECT day, live, picks FROM track WHERE day < \? ORDER BY day DESC LIMIT 100$/.test(sql)) {
+      return [...rows.values()].filter((r) => r.day < params[0]).sort((a, b) => (a.day < b.day ? 1 : -1)).slice(0, 100);
+    }
+    throw new Error("unexpected SQL: " + sql);
+  };
+  return { run, rows, calls, fail: (on) => (down = on) };
+}
+
+/** Timers by hand: `tick(ms)` moves the clock and runs what came due. */
+function clock() {
+  let t = 1_000_000;
+  let due = [];
+  return {
+    now: () => t,
+    later: (fn, ms) => due.push({ at: t + ms, fn }) && due.length,
+    async tick(ms) {
+      t += ms;
+      const ready = due.filter((d) => d.at <= t);
+      due = due.filter((d) => d.at > t);
+      for (const d of ready) await d.fn();
+    },
+  };
+}
+
+test("record says whether the snapshot became the day's record", () => {
+  forget();
+  const live = T.record("2026-03-02", stocks(12), { live: true });
+  assert.equal(live.date, "2026-03-02");
+  assert.equal(live.live, true);
+  // after the close the session's snapshot stays
+  assert.equal(T.record("2026-03-02", stocks(12, 3)), null);
+  assert.equal(onDisk().length, 1);
+  assert.equal(T.record("", stocks(12)), null);
+});
+
+test("the copy in the database: saved a day at a time, and brought back after the disk is wiped", async () => {
+  forget();
+  const db = database();
+  const c = clock();
+  const copy = T.cloudCopy(db.run, { now: c.now, later: c.later, every: 300_000 });
+
+  for (const day of ["2026-03-02", "2026-03-03"]) {
+    copy.save(T.record(day, stocks(12), { live: true }));
+    await c.tick(300_000);
+  }
+  assert.deepEqual([...db.rows.keys()], ["2026-03-02", "2026-03-03"]);
+  assert.equal(db.rows.get("2026-03-02").live, 1);
+  assert.equal(JSON.parse(db.rows.get("2026-03-03").picks).length, 12);
+  assert.equal(db.calls.filter((x) => x === "CREATE TABLE").length, 1, "the table is made once");
+
+  // a restart on a host that keeps no disk
+  forget();
+  const again = T.cloudCopy(db.run, { now: c.now, later: c.later });
+  assert.equal(again.status().restored, false);
+  assert.equal(await again.restore(), 2);
+  assert.deepEqual(onDisk().map((s) => s.date), ["2026-03-02", "2026-03-03"]);
+  assert.equal(onDisk()[0].live, true);
+  assert.deepEqual(onDisk()[1].picks[5], { sym: "S5", price: 105, verdict: "HOLD", c: 5, v: 5 });
+  assert.equal(again.status().restored, true);
+  // the record can be scored from it like any other
+  const s = T.summary(() => null);
+  assert.equal(s.snapshots, 2);
+  assert.equal(s.firstDate, "2026-03-02");
+});
+
+test("a snapshot taken during the session is not replaced by a later one, on disk or in the database", async () => {
+  forget();
+  const db = database();
+  const c = clock();
+  const copy = T.cloudCopy(db.run, { now: c.now, later: c.later });
+  copy.save(T.record("2026-03-04", stocks(12), { live: true }));
+  await c.tick(0);
+  const during = db.rows.get("2026-03-04").picks;
+
+  // restarted after the close, before the copy came back: the disk has only the late one
+  forget();
+  const late = T.record("2026-03-04", stocks(12, 5));
+  assert.ok(late && !late.live);
+  const restarted = T.cloudCopy(db.run, { now: c.now, later: c.later });
+  restarted.save(late);
+  await c.tick(0);
+  assert.equal(db.rows.get("2026-03-04").picks, during, "the database kept the session's");
+  await restarted.restore();
+  assert.equal(onDisk().length, 1);
+  assert.equal(onDisk()[0].live, true, "and the disk has it back");
+});
+
+test("the day's snapshot is sent at most once every few minutes, the newest one, and again after a failure", async () => {
+  forget();
+  const db = database();
+  const c = clock();
+  const copy = T.cloudCopy(db.run, { now: c.now, later: c.later, every: 300_000 });
+  const sent = () => db.calls.filter((x) => x === "INSERT INTO").length;
+
+  copy.save(T.record("2026-03-05", stocks(12, 1), { live: true }));
+  await c.tick(0);
+  assert.equal(sent(), 1);
+  for (const shift of [2, 3, 4]) copy.save(T.record("2026-03-05", stocks(12, shift), { live: true }));
+  await c.tick(60_000);
+  assert.equal(sent(), 1, "not yet");
+  await c.tick(240_000);
+  assert.equal(sent(), 2);
+  assert.equal(JSON.parse(db.rows.get("2026-03-05").picks)[0].c, 4, "the newest one went");
+
+  db.fail(true);
+  copy.save(T.record("2026-03-06", stocks(12), { live: true }));
+  await c.tick(300_000);
+  assert.equal(db.rows.has("2026-03-06"), false);
+  assert.match(copy.status().error, /HTTP 500/);
+  db.fail(false);
+  await c.tick(300_000);
+  assert.equal(db.rows.has("2026-03-06"), true, "tried again by itself");
+  assert.equal(copy.status().error, null);
+});
+
+test("a database that does not answer leaves the record on disk as it was, and is asked again", async () => {
+  forget();
+  T.record("2026-03-09", stocks(12), { live: true });
+  const db = database();
+  db.fail(true);
+  const copy = T.cloudCopy(db.run);
+  await assert.rejects(copy.restore(), /HTTP 500/);
+  assert.equal(copy.status().restored, false);
+  assert.equal(onDisk().length, 1);
+  db.fail(false);
+  db.rows.set("2026-03-06", { day: "2026-03-06", live: 1, picks: JSON.stringify(stocks(12).map((s) => ({ sym: s.symbol, price: s.price, c: 1, v: 1 }))), saved_at: 1 });
+  db.rows.set("2026-03-07", { day: "2026-03-07", live: 0, picks: "not json", saved_at: 1 });
+  assert.equal(await copy.restore(), 2, "the damaged row is left out");
+  assert.deepEqual(onDisk().map((s) => s.date), ["2026-03-06", "2026-03-09"]);
+});
+
+test("more days than one page are all brought back", async () => {
+  forget();
+  const db = database();
+  const picks = JSON.stringify([{ sym: "S0", price: 1, c: 1, v: 1 }]);
+  const day = (i) => new Date(Date.UTC(2025, 0, 1 + i)).toISOString().slice(0, 10);
+  for (let i = 0; i < 250; i++) db.rows.set(day(i), { day: day(i), live: 1, picks, saved_at: 1 });
+  const copy = T.cloudCopy(db.run);
+  assert.equal(await copy.restore(), 250);
+  assert.equal(onDisk()[0].date, day(0));
+  assert.equal(onDisk().at(-1).date, day(249));
+  assert.equal(db.calls.filter((x) => x === "SELECT day,").length, 3);
+});
+
+test("without the database settings there is no copy", () => {
+  assert.equal(T.cloudFromEnv({}), null);
+  assert.equal(T.cloudFromEnv({ CLOUDFLARE_ACCOUNT_ID: "a", CLOUDFLARE_D1_DATABASE_ID: "d" }), null);
+  assert.equal(T.cloudFromEnv({ CLOUDFLARE_ACCOUNT_ID: "a", CLOUDFLARE_D1_DATABASE_ID: "d", CLOUDFLARE_API_TOKEN: "t" }).kind, "cloudflare-d1");
+});

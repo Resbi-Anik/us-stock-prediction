@@ -3,7 +3,8 @@ import { riskMeta } from "./format.js";
 /** The top picks as they were tested: the ranking before the live adjustment, in equal parts. */
 export function basketPicks(stocks, basket) {
   if (!basket || !stocks?.length) return null;
-  const picks = [...stocks].sort((a, b) => b.validatedPct - a.validatedPct).slice(0, basket.n);
+  const order = [...stocks].sort((a, b) => b.validatedPct - a.validatedPct);
+  const picks = order.slice(0, basket.n);
   if (picks.length < 3) return null;
   const count = {};
   for (const s of picks) count[s.sector] = (count[s.sector] || 0) + 1;
@@ -11,6 +12,8 @@ export function basketPicks(stocks, basket) {
   const [sector, n] = sectors[0];
   return {
     picks,
+    // no longer a pick, but ranked high enough that the patient basket of the test keeps it
+    kept: basket.keep ? order.slice(basket.n, basket.keep.top) : [],
     sectors,
     weight: Math.round(100 / picks.length),
     crowded: n >= Math.ceil(picks.length * 0.4) ? { sector, n } : null,

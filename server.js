@@ -143,6 +143,9 @@ function manyFromYahoo(symbols, range, limit) {
 const NO_RATINGS = { fetchedAt: 0, bySymbol: {} };
 const DISK_LASTS = !process.env.RENDER || !!process.env.DATA_DIR; // Render wipes the disk on every restart
 
+// where the disk is wiped, the track record is kept in the accounts' database as well
+const trackCloud = DISK_LASTS ? null : track.cloudFromEnv(process.env);
+
 function savePrices() {
   if (!DISK_LASTS) return;
   const series = {};
@@ -619,7 +622,11 @@ async function runScreen() {
   const vol = validation.vol;
   const dip = validation.dip || {};
   const sqrtH = Math.sqrt(HORIZON);
-  const sigmaOf = (e) => 0.5 * (e.member.vol20[e.bar] + e.member.vol60[e.bar]) * sqrtH;
+  // raw 1-month sigma of each stock; `live` is sorted below, so they are kept by stock
+  const sigmas = new Map(
+    E.predictVols(model.volW, live.map((e) => ({ m: e.member, i: e.bar })), ctx.market, ctx.T - 1).map((v, q) => [live[q], v * sqrtH])
+  );
+  const sigmaOf = (e) => sigmas.get(e);
   const tierOf = E.riskTierer(live.map(sigmaOf));
 
   // a day even the index has no price for still counts, so no change is shown across it
@@ -725,10 +732,15 @@ async function runScreen() {
   // 5) forward track record: snapshot today's ranking, score matured ones
   // a scan still waiting for its live inputs is not the ranking to be judged
   // nor is one built without dividends
-  if (!freshInfo.loading && !data.noDividends) track.record(sess.asOf, analyzed, { live: sess.liveBar });
+  if (!freshInfo.loading && !data.noDividends) {
+    const snap = track.record(sess.asOf, analyzed, { live: sess.liveBar });
+    if (snap && trackCloud) trackCloud.save(snap);
+  }
+  if (trackCloud && !trackCloud.status().restored) trackCloud.restore().catch(() => {}); // asked again until it answers
   const trackRecord = track.summary(forwardReturnFn(sess.liveBar));
-  // Render wipes the disk on every restart unless one is attached (DATA_DIR)
-  trackRecord.temporary = !!process.env.RENDER && !process.env.DATA_DIR;
+  // Render wipes the disk on every restart unless one is attached (DATA_DIR):
+  // the record then lasts only when its copy in the database came back
+  trackRecord.temporary = !DISK_LASTS && !trackCloud?.status().restored;
 
   const scored = new Set(analyzed.map((s) => s.symbol));
   const k = market.adj.length - 1;
@@ -940,6 +952,7 @@ async function handle(req, res) {
         ? { enabled: cache.payload.filings.enabled, covered: cache.payload.filings.covered }
         : null,
       signIn: auth.status(),
+      trackRecord: trackCloud ? trackCloud.status() : { kept: DISK_LASTS ? "file" : "memory" },
     });
     return;
   }
@@ -987,6 +1000,8 @@ async function handle(req, res) {
 if (require.main === module) {
   server.listen(PORT, () => {
     console.log(`Stock Radar running at http://localhost:${PORT}`);
+    // the track record first: it comes back long before the prices are in
+    if (trackCloud) trackCloud.restore().catch((e) => console.error("track record not restored:", e.message));
     // warm the cache so the first visitor doesn't wait for the full download
     refresh().catch((e) => console.error("initial scan failed:", e.message));
     backup.check(); // so /api/health can tell whether it answers from this host

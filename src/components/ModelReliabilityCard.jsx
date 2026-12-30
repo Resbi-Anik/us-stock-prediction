@@ -110,8 +110,10 @@ export default function ModelReliabilityCard({ model, fresh, study, filings, tra
 
         <Typography sx={{ fontSize: "0.75rem", color: "text.secondary", mt: 1.3 }}>
           Caveat: the universe is today's large companies, so past losers that shrank or vanished are missing. That flatters
-          any backtest, so treat these figures as an upper bound. The method was also chosen by looking at these same years, and it was weaker
-          on a wider list of about 450 stocks, so expect less{track?.temporary ? "" : " and watch the live track record"}.
+          any backtest, so treat these figures as an upper bound. The method was also chosen by looking at these same years. Tested on the
+          S&amp;P 500 as it really was, with the companies it later dropped, the top ten kept between a third and all of their advantage,
+          depending on how it was measured, and none of it could be told from luck: expect less
+          {track?.temporary ? "" : " and watch the live track record"}.
         </Typography>
 
         <More label="What was tested, and what is used">
@@ -127,7 +129,7 @@ export default function ModelReliabilityCard({ model, fresh, study, filings, tra
               label="Risk / range forecast"
               value={`R² ${model.vol.r2} · reliable`}
               color={good}
-              help={`Volatility is far more predictable than direction (corr ${model.vol.corr}). The 80% price range is sized so it actually held 80% of the time in the test.`}
+              help={`Volatility is far more predictable than direction (corr ${model.vol.corr}${model.vol.missPct != null ? `; a forecast was typically ${model.vol.missPct}% off` : ""}). The 80% price range is sized so it actually held 80% of the time in the test.`}
             />
           )}
           {cmp?.blend && (

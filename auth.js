@@ -170,10 +170,14 @@ const D1_TABLE = `CREATE TABLE IF NOT EXISTS users (
   created_at INTEGER NOT NULL
 )`;
 
-/** A Cloudflare D1 database, over Cloudflare's HTTPS API. The table is made on first use. */
-function d1Users({ accountId, databaseId, token, fetchImpl = fetch }) {
+/**
+ * A Cloudflare D1 database, over Cloudflare's HTTPS API: gives back a function
+ * that sends one statement and answers with its rows. `what` names the
+ * database in error messages.
+ */
+function d1Client({ accountId, databaseId, token, fetchImpl = fetch, what = "accounts database" }) {
   const url = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/d1/database/${encodeURIComponent(databaseId)}/query`;
-  const run = async (sql, params = []) => {
+  return async (sql, params = []) => {
     const res = await fetchImpl(url, {
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
@@ -184,10 +188,15 @@ function d1Users({ accountId, databaseId, token, fetchImpl = fetch }) {
     const body = await res.json().catch(() => null);
     if (!res.ok || !body?.success) {
       const why = body?.errors?.[0]?.message || `HTTP ${res.status}`;
-      throw Object.assign(new Error(`accounts database: ${why}`), { taken: /UNIQUE constraint/i.test(why) });
+      throw Object.assign(new Error(`${what}: ${why}`), { taken: /UNIQUE constraint/i.test(why) });
     }
     return body.result?.[0]?.results || [];
   };
+}
+
+/** The accounts in a Cloudflare D1 database. The table is made on first use. */
+function d1Users(options) {
+  const run = d1Client(options);
   let table = null;
   const ready = () =>
     (table ||= run(D1_TABLE).catch((e) => {
@@ -500,4 +509,4 @@ function fromEnv(files, env = process.env) {
   return createAuth({ required, secret, users, googleClientId: env.GOOGLE_CLIENT_ID || null });
 }
 
-module.exports = { createAuth, fromEnv, fileUsers, d1Users, googleVerifier, hashPassword, verifyPassword, cleanEmail, COOKIE, SESSION_MS };
+module.exports = { createAuth, fromEnv, fileUsers, d1Users, d1Client, googleVerifier, hashPassword, verifyPassword, cleanEmail, COOKIE, SESSION_MS };

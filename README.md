@@ -107,8 +107,133 @@ What did hold up, and was added:
 **Known limitation — survivorship.** Because the universe is today's large
 companies, past losers that shrank or were delisted are missing from the
 history. That flatters any backtest (especially of volatile names), so treat
-the numbers above as an upper bound. The live track record exists precisely
-to measure the real thing going forward.
+the numbers above as an upper bound. The next section puts a number on it. The
+live track record exists precisely to measure the real thing going forward.
+
+### A second round: harder tests, and what they changed (December 2026)
+
+The question was whether the ranking could be made more accurate. Three
+harder yardsticks were built first, because on 126 stocks and seven test years
+almost any idea can look good by luck:
+
+- **The same stocks since 2000**: 24 test years instead of 7.
+- **374 other S&P 500 stocks**, which the model was never designed on.
+- **The S&P 500 as it really was**: membership rebuilt day by day from the
+  published list of index changes, so a stock counts only while it was in the
+  index. 93 of the 210 companies dropped since mid-2016 still have a price
+  history and are included; the other 117 were mostly taken over or went
+  bankrupt and have none, so even this is kinder than the truth.
+
+What the yardsticks say about the model as it stood (top-10 basket against the
+average stock, a month):
+
+| Test | Rank IC within sectors | Top 10, before costs | After costs |
+| --- | --- | --- | --- |
+| The app's 126 stocks, 7 years (price model alone) | 0.027 (t 1.9) | +0.92% (t 1.8) | +0.76% |
+| The same stocks, 24 years | 0.016 (t 2.1) | +0.76% (t 3.1) | +0.63% |
+| … of which 2003–2010 | 0.015 (t 1.1) | +0.47% (t 1.2) | |
+| … of which 2011–2019 | 0.012 (t 0.9) | +0.69% (t 2.2) | |
+| S&P 500 with dropped companies, 7 years | 0.011 (t 0.7) | +0.45% (t 0.8) | +0.27% |
+| … ranked with the app's own weights | 0.011 (t 0.8) | +0.99% (t 1.3) | |
+
+So the edge is real enough to show up in 22 of 25 calendar years on the app's
+own stocks, and it points the same way on a universe it never saw. But once
+dropped companies are counted it is a half to a third of the headline figure
+and cannot be told from luck. How much survivorship flatters volatile names
+can be seen directly: simply buying the ten most volatile of today's other
+S&P 500 stocks "earned" +3.7% a month in the test; with the dropped companies
+back in, +1.4% (t 1.2).
+
+**Tried on the ranking, and not adopted.** Each was measured on the app's
+stocks first and then on the yardsticks above:
+
+| Idea | What happened |
+| --- | --- |
+| Stronger smoothing of the weights (ridge 0.01 to 1) | basket fell from +0.96% to about +0.5% |
+| Letting recent years count for more (half-life 1.5 to 8 years) | +1.10% on 10 years, but worse on 24 years (rank IC 0.027 → 0.012–0.025) |
+| Training on 15 to 25 years instead of 10 | the picks only leaned further towards volatile stocks; against stocks of the same risk they did no better (+0.50% → +0.3–0.4%) |
+| 17 more price and volume signals (1-, 3-, 10-day and 12-month returns, the same month a year ago, share of up days, distance from the 52-week low, downside volatility, skew, worst day, price-volume link, place in the 20-day range, close above the day's low, 5-day volatility and its change) | none moved the basket by more than 0.07%; the best one failed on the other S&P 500 stocks |
+| Momentum per unit of risk (6 and 12 months), the month's and the week's move that the market does not explain, the week against the sector | none carried anything alone (rank IC within ±0.01 on four data sets); together they lowered the basket (+0.92% → +0.75%) |
+| Squares and products of the signals | no change, or worse (rank IC 0.031 → 0.021) |
+| Ranking every signal inside its sector | basket +0.37% instead of +0.92% |
+| Judging over 10, 42 or 63 days instead of 21 | weaker each way (t 1.9, 0.8, 0.0): the signal is gone after about a month |
+| Averaging the score over the last 3 to 21 days | no gain; 21 days hurt |
+| At most 2 or 3 picks from one sector | lower on every data set |
+| Weights learned on the whole S&P 500 with dropped companies | worse on the app's stocks (+0.27%) |
+| Shrinking the "expected edge" shown per stock | right on 10 years, wrong on 24: left alone |
+| A target whose extremes count more (the rank cubed), since only the top ten are bought | the top ten earned more on all four data sets (+0.92% → +1.00% here), but only by being more volatile stocks (lean 0.59 → 0.67): against stocks of the same risk +0.48% → +0.44%, and the gain itself has t 0.3 |
+| A target that only asks "in the best fifth or not" | the ranking fell apart (rank IC 0.027 → 0.006) |
+| What the stock did in the same month of the last five years | carried nothing on any data set (rank IC 0.003) |
+| Leaning towards the sectors that did best lately (1 week to 12 months) | sectors that led did not keep leading: rank IC between −0.05 and +0.03, none with t above 1.2, on 24 years and on the whole S&P 500 |
+| A results announcement expected in the coming month, read from volume spikes that recur each quarter | the strongest single signal of all from 2001 to 2017 (rank IC 0.03 to 0.06, t up to 4.0), then gone: 0.005 in 2017–2019, −0.003 since 2023, and in 2020–2022 it cut the basket from +1.23% to +0.62% |
+
+**What held on all three yardsticks, and was added:**
+
+- **A better volatility forecast.** A fitted mix of five windows (1 week to
+  1 year) plus how stressed the market is, trained and tested walk-forward
+  like the ranking, now decides how a stock's volatility compares with the
+  others that day. The long window gets the largest weight: after a wild month
+  a stock drifts back to its usual level. The day's overall level is still the
+  plain average of 1- and 3-month volatility. A forecast now misses the
+  realised figure by typically 33.5% instead of 35.5% (24 years: 31.3% instead
+  of 33.7%; S&P 500 with dropped companies: 33.4% instead of 35.8%), the risk
+  tier is the right one 60% of the time instead of 58%, and a "Low risk" stock
+  ends among the wildest third 7.3% of the time instead of 8.3%. Every price
+  range, risk tier and "expect a dip" figure is built on it.
+
+  Taking the level from the fit as well looked better still (32.2%) and was
+  **rejected** by a check on what the page actually shows: with range
+  multipliers set on earlier years, its "80% range" held in 75% of cases in one
+  year and 91% in another. With the level left alone the ranges hold in 77% to
+  84% of cases each year, as before (24 years: 74% to 87%). Letting the VIX
+  move the level failed the same check: 65% to 90% of cases a year.
+- **A patient basket.** A pick is kept until it leaves the top 30, instead of
+  being replaced the moment it leaves the top 10. After costs: +1.06% a month
+  instead of +0.96%, with 57% of the names replaced each month instead of 79%
+  (24 years: +0.76% instead of +0.63%, 33% instead of 65%; S&P 500 with dropped
+  companies: no difference). The page reports both.
+- **Bought a day late.** The test assumed buying at the very close the ranking
+  was made from, which nobody can do. Bought at the next close instead, the
+  basket did +0.97% against +0.96%: nothing is lost by acting the next day.
+
+**How to handle the basket.** Simulated day by day from the out-of-sample
+scores, top 10 in equal parts, 0.1% a trade, against the average stock:
+
+| A month, after costs | App's stocks, 7 years | Same stocks, 24 years | S&P 500 with dropped companies |
+| --- | --- | --- | --- |
+| Re-formed every week | +0.92% | +0.67% | +0.64% |
+| Every two weeks | +0.97% | +0.77% | +0.45% |
+| **Every month** | +0.91% | +0.76% | +0.31% |
+| Every two months | +0.54% | +0.59% | −0.03% |
+| Every three months | +0.67% | +0.47% | −0.09% |
+| Every month, a pick kept while in the top 30 | +1.05% | +0.81% | +0.30% |
+| … and sold once 8% below its buying price, kept as cash | +0.31% | +0.13% | −0.14% |
+| … sold at −12%, cash | +0.60% | +0.39% | −0.05% |
+| … sold at −20%, cash | +0.88% | +0.64% | +0.04% |
+| … sold at −8%, the next best pick bought instead | +0.93% | +0.60% | +0.11% |
+| … sold at −12%, next best bought | +1.03% | +0.73% | +0.15% |
+| … sold 15% below its peak, next best bought | +0.87% | +0.74% | +0.21% |
+
+How many of the picks to buy (before costs, against the average stock):
+
+| Bought | App's stocks, 7 years | Same stocks, 24 years | Its months swing by | One month in ten is worse than |
+| --- | --- | --- | --- | --- |
+| The top 1 | +1.86% (t 1.3) | +1.70% (t 2.4) | ±13.1% | −11.4% |
+| The top 3 | +1.43% (t 1.6) | +1.27% (t 3.0) | ±7.9% | −7.2% |
+| The top 5 | +1.17% (t 1.7) | +1.12% (t 3.3) | ±6.4% | −5.8% |
+| **The top 10** | +0.92% (t 1.8) | +0.76% (t 3.1) | ±4.6% | −4.2% |
+| The top 20 | +0.64% (t 1.8) | +0.54% (t 3.1) | ±3.3% | −3.1% |
+| The top 30 | +0.48% (t 1.7) | +0.42% (t 3.1) | ±2.6% | −2.6% |
+
+(The swings are of the advantage over the average stock, on the app's stocks.)
+Fewer picks earned more on average and swung far more; the advantage per unit
+of swing is about the same from five picks to thirty, so ten stays.
+
+So: look again about once a month (more often adds trades, not return; the
+ranking is stale after two months), keep what still ranks in the top 30, and
+do not sell a pick just because it fell. No stop-loss rule did better than
+none on any of the three data sets, because the stocks that drop are, more
+often than not, the ones that come back.
 
 ## Run it
 
@@ -374,8 +499,13 @@ RSI, far above its 20-day average, big 1-month gain) was tested as a warning
 signal and did **not** predict worse returns here, so no such penalty is
 applied.
 
-**Risk and range.** Predicted volatility is the average of 1- and 3-month
-realised volatility (out-of-sample R² ≈ 0.38). Because returns are fat-tailed,
+**Risk and range.** Predicted volatility starts from the average of 1- and
+3-month realised volatility, which sets the day's overall level. How one stock
+compares with the others comes from a fitted mix of its volatility over
+1 week, 1, 3 and 6 months and 1 year, plus how stressed the market is
+(`predictVols` in `engine.js`; out-of-sample R² ≈ 0.38, typically 33.5% off the
+realised figure, against 35.5% for the plain average alone, which is also the
+fallback when history is short). Because returns are fat-tailed,
 the "typical move" and the 80% price range use multipliers measured in the
 test so they cover the stated share of outcomes, separately for low, medium and
 high-risk stocks, rather than assuming a normal distribution.
@@ -444,9 +574,14 @@ estimated results dates still work there.
 
 **Persistence.** The track record and analyst-history cache live in `data/`
 (git-ignored), or in `DATA_DIR` if set. On hosts with an ephemeral filesystem
-(Render's free plan) that directory is wiped on every restart, so the live
-track record will not accumulate there, and the app says so — attach a persistent disk and point
-`DATA_DIR` at it, or run the app somewhere with a real disk.
+(Render's free plan) that directory is wiped on every restart. There the
+track record is kept in the Cloudflare D1 database of the accounts as well (a
+table `track`, one row a trading day, see `cloudCopy` in `track.js`): each
+day's ranking is sent to it, and it is read back at every start, so the record
+grows old enough to be scored. `/api/health` says under `trackRecord` whether
+it came back. Without the three `CLOUDFLARE_…` settings the record does not
+accumulate on such a host, and the app says so — attach a persistent disk and
+point `DATA_DIR` at it, or run the app somewhere with a real disk.
 
 ## Sign-in
 
@@ -552,6 +687,8 @@ its password: whoever registered someone else's address first gains nothing.
 - **Horizon, walk-forward folds, ridge strength, analyst blend weight:**
   constants at the top of `engine.js` (`HORIZON`, `FOLD_BARS`, `MAX_FOLDS`,
   `RIDGE_LAMBDA`, `ANALYST_BLEND`).
+- **Basket size, how long a pick is kept, volatility windows:** `BASKET_N`,
+  `BASKET_KEEP`, `VOL_WINDOWS` in `engine.js`.
 - **Live-adjustment weight and group size:** `LIVE_TILT` (default 0.15; set 0 to rank
   on validated layers only) in `server.js`, and
   `TIER_QUANTILE` in both `server.js` and `src/summary.js`.

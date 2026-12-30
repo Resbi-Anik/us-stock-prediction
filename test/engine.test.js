@@ -77,7 +77,7 @@ test("analystSnapshot only sees events before the cutoff (no look-ahead)", () =>
 
 // ---- end-to-end on a synthetic market with a planted signal ----
 
-function synthetic({ nStocks = 40, nBars = 1500, planted = true } = {}) {
+function synthetic({ nStocks = 40, nBars = 1500, planted = true, volOf = null } = {}) {
   // mulberry32 — a deterministic PRNG that stays exact in 32-bit integer math
   let seed = 7;
   const rnd = () => {
@@ -99,7 +99,9 @@ function synthetic({ nStocks = 40, nBars = 1500, planted = true } = {}) {
   }
   const walk = (drift, vol, alphaOf) => {
     const c = [100];
-    for (let i = 1; i < nBars; i++) c.push(c[i - 1] * Math.exp(drift + (alphaOf ? alphaOf(i, c) : 0) + vol * gauss()));
+    for (let i = 1; i < nBars; i++) {
+      c.push(c[i - 1] * Math.exp(drift + (alphaOf ? alphaOf(i, c) : 0) + (typeof vol === "function" ? vol(i) : vol) * gauss()));
+    }
     return c;
   };
   const bars = (symbol, c) => ({ symbol, dates, closes: c, adj: c, volumes: c.map(() => 1e6 * (0.5 + rnd())), splits: [] });
@@ -110,7 +112,7 @@ function synthetic({ nStocks = 40, nBars = 1500, planted = true } = {}) {
     const alpha = planted
       ? (i, c) => (i > 60 ? (c[i - 1] < c[i - 61] ? 0.0012 : -0.0012) : 0)
       : null;
-    stocks.push(bars("S" + s, walk(0.0002, 0.015, alpha)));
+    stocks.push(bars("S" + s, walk(0.0002, volOf ? (i) => volOf(s, i) : 0.015, alpha)));
   }
   const sectors = Object.fromEntries(stocks.map((s, i) => [s.symbol, "Sec" + (i % 4)]));
   return { spy, stocks, sectors };
@@ -217,6 +219,55 @@ test("dips are measured on daily lows, and ranges per risk tier", () => {
   }
   const tier = E.riskTierer([1, 2, 3, 4, 5, 6, 7]);
   assert.deepEqual([1, 4, 7].map(tier), ["Low", "Medium", "High"]);
+});
+
+test("the volatility forecast learns that a burst fades, and is tested out-of-sample", () => {
+  // every stock has its own usual volatility, and now and then three wild weeks
+  const usual = (s) => 0.008 + 0.0005 * s;
+  const burst = (s, i) => (i + s * 37) % 190;
+  const volOf = (s, i) => usual(s) * (burst(s, i) < 15 ? 3 : 1);
+  const { spy, stocks, sectors } = synthetic({ planted: false, volOf });
+  const market = E.prepMarket(spy);
+  const ctx = E.prepare(stocks, market, null, sectors);
+  const { model, validation: v } = E.fit(ctx);
+  assert.equal(model.volW.length, E.VOL_WINDOWS.length + 2);
+  // the plain 20/60-day average still believes in a burst that is over
+  assert.ok(v.vol.missPct < v.vol.plainMissPct, `missed by ${v.vol.missPct}% against ${v.vol.plainMissPct}%`);
+  assert.ok(v.vol.corr > v.vol.plainCorr);
+  // the long window carries weight: that is what remembers the usual level
+  assert.ok(model.volW[E.VOL_WINDOWS.indexOf(250) + 1] > 0.2);
+
+  const rows = (i) => ctx.members.map((m) => ({ m, i }));
+  const plainOf = (r) => 0.5 * (r.m.vol20[r.i] + r.m.vol60[r.i]);
+  const meanLog = (a) => a.reduce((s, x) => s + Math.log(x), 0) / a.length;
+  let after = 0, lower = 0;
+  for (let i = 400; i < market.dates.length; i += 7) {
+    const fitted = E.predictVols(model.volW, rows(i), market, i);
+    const plain = rows(i).map(plainOf);
+    // the day's level is the plain one: only the order among the stocks is the fit's
+    near(meanLog(fitted), meanLog(plain), 1e-9);
+    ctx.members.forEach((m, s) => {
+      if (burst(s, i) < 20 || burst(s, i) > 30) return; // its burst ended one to three weeks ago
+      after++;
+      if (fitted[s] < plain[s]) lower++;
+    });
+  }
+  assert.ok(after > 50 && lower > after * 0.9, `${lower} of ${after}`);
+  // without weights, or before every window is filled, it is the plain average
+  assert.deepEqual(E.predictVols(null, rows(300), market, 300), rows(300).map(plainOf));
+  assert.deepEqual(E.predictVols(model.volW, rows(100), market, 100), rows(100).map(plainOf));
+});
+
+test("the basket is also measured bought a day late, and held with patience", () => {
+  const { spy, stocks, sectors } = synthetic();
+  const { validation: v } = E.fit(E.prepare(stocks, E.prepMarket(spy), null, sectors));
+  const b = v.basket;
+  // a planted three-month effect does not vanish overnight
+  assert.ok(b.late.excessPct > 0 && Math.abs(b.late.excessPct - b.excessPct) < 0.5, `${b.late.excessPct} vs ${b.excessPct}`);
+  // keeping what still ranks high replaces fewer names, and never more
+  assert.equal(b.keep.top, E.BASKET_KEEP);
+  assert.ok(b.keep.turnoverPct < b.turnoverPct, `${b.keep.turnoverPct}% vs ${b.turnoverPct}%`);
+  assert.ok(b.keep.excessPct > 0);
 });
 
 test("training in pieces gives the same model as training in one go", async () => {
