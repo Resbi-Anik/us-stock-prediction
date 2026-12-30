@@ -36,22 +36,23 @@
       <li>If you signed up with a password: a one-way scrambled form of it (a hash). The password itself is never stored and cannot be read back.</li>
       <li>If you signed in with Google: the name and email Google has for you, and Google's number for your account. The app never sees your Google password and asks Google for nothing else.</li>
       <li>The day your account was created.</li>
+      <li>The <strong>stocks you mark as bought</strong>, each with the day and, if you gave it, the price a share. No amounts, no number of shares and no broker: the app never asks for them.</li>
     </ul>
     <p>That is all. There are no adverts, no trackers and no analytics scripts.</p>
 
     <h2>What it is used for</h2>
-    <p>Only to let you sign in. Your email is not used for newsletters or marketing, and it is not sold or given to anyone.</p>
+    <p>Your email and name: only to let you sign in. Your email is not used for newsletters or marketing. The stocks you marked as bought: only to show you, when you are signed in, where each one ranks now and what it has done since. Nothing is sold or given to anyone.</p>
 
     <h2>Where it is kept</h2>
     <ul>
-      <li>Accounts are kept in the app's own database, at Cloudflare or on the app's server.</li>
+      <li>Accounts, and the stocks marked as bought, are kept in the app's own database, at Cloudflare or on the app's server.</li>
       <li>The app runs on Render, which keeps ordinary server logs (such as the address a request came from) for a short time.</li>
       <li>While you are signed in, your browser holds one cookie that says who you are. It lasts 30 days, or until you sign out.</li>
-      <li>Stocks you save and your light or dark setting stay in your own browser and are never sent to the server.</li>
+      <li>Your light or dark setting and the Shariah filter stay in your own browser and are never sent to the server.</li>
     </ul>
 
     <h2>Removing your account</h2>
-    <p>Ask on the project's <a href="https://github.com/Resbi-Anik/us-stock-prediction/issues" rel="noopener">issues page</a> and the account will be deleted. Do not post your password there. If you signed in with Google you can also cut the link yourself at any time, under <em>Third-party apps and services</em> in your Google account.</p>
+    <p>You can take a stock off your list yourself at any time, in the list or on the stock's own page: an empty list is deleted from the database. To remove the account itself, ask on the project's <a href="https://github.com/Resbi-Anik/us-stock-prediction/issues" rel="noopener">issues page</a> and it will be deleted, with anything still on your list. Do not post your password there. If you signed in with Google you can also cut the link yourself at any time, under <em>Third-party apps and services</em> in your Google account.</p>
 
     <h2>Terms</h2>
     <ul>

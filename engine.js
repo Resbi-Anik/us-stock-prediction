@@ -1568,5 +1568,6 @@ module.exports = {
   marketRegime, regimeStats, riskTierer, monthlyStats,
   BASKET_N,
   BASKET_KEEP,
+  BASKET_COST,
   VOL_WINDOWS,
 };

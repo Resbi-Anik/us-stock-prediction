@@ -1,6 +1,7 @@
 import Typography from "@mui/material/Typography";
 import Box from "@mui/material/Box";
-import { headline } from "../basket.js";
+import { headline, patientOf } from "../basket.js";
+import { dateLabel } from "../format.js";
 import More from "./More.jsx";
 
 const signed = (v) => (v == null ? "–" : (v > 0 ? "+" : "") + v + "%");
@@ -18,10 +19,11 @@ function Stat({ value, label, color, first }) {
 /**
  * Today's picks as ONE basket: the edge exists across the group, and a single
  * stock is close to a coin flip.
+ *   look  { buyDay, reviewDay, days }: the first day they can be bought, and the day the tested routine looks at them again
  */
-export default function Briefing({ found, basket, filtered }) {
+export default function Briefing({ found, basket, filtered, look }) {
   // holding on to a pick that slipped a little did at least as well in the test
-  const patient = basket?.keep?.excessPct >= basket?.excessPct ? basket.keep : null;
+  const patient = patientOf(basket);
   return (
     <Box component="section">
       <Typography component="h2" sx={{ fontSize: { "@": "1.75rem", "@600": "2.2rem", "@900": "2.7rem" }, fontWeight: 680, lineHeight: 1.1, letterSpacing: "-0.035em", textWrap: "balance", maxWidth: "36ch" }}>
@@ -47,6 +49,13 @@ export default function Briefing({ found, basket, filtered }) {
             )}
             {filtered && <b> These figures are for all the stocks, not for this filtered list.</b>}
           </Typography>
+          {look && (
+            <Typography sx={{ ...small, mt: 0.6, maxWidth: "80ch" }}>
+              <b>When to sell:</b> the model names no day. Bought on {dateLabel(look.buyDay)}, the picks are looked at again on{" "}
+              <b>{dateLabel(look.reviewDay)}</b>, {look.days} trading days later: one that still ranks in the top {patient ? patient.top : basket.n} is
+              kept for another month, one that does not is sold and replaced.
+            </Typography>
+          )}
           {patient && !filtered && found.kept.length > 0 && (
             <Typography sx={{ ...small, mt: 0.6, maxWidth: "80ch" }}>
               Ranked {basket.n + 1} to {patient.top} today, so kept if already held: {found.kept.map((s) => s.symbol).join(", ")}.

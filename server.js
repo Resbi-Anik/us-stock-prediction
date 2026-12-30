@@ -9,6 +9,7 @@
  *                       the real-world facts behind it.
  *   GET /api/health  -> liveness + data freshness.
  *   /api/auth/*      -> sign-up, sign-in (password or Google), sign-out.
+ *   /api/holdings    -> the stocks someone marked as bought (holdings.js).
  *
  * The ranking is served only to someone who is signed in (auth.js).
  *
@@ -65,6 +66,8 @@ const sources = require("./sources.js");
 const news = require("./news.js");
 const edgar = require("./edgar.js");
 const auth = require("./auth.js").fromEnv(store);
+const holdings = require("./holdings.js");
+const held = holdings.fromEnv(store);
 
 const PORT = process.env.PORT || 3000;
 const CACHE_TTL_MS = 5 * 60 * 1000; // light refresh cadence
@@ -752,7 +755,9 @@ async function runScreen() {
     if (snap && trackCloud) trackCloud.save(snap);
   }
   if (trackCloud && !trackCloud.status().restored) trackCloud.restore().catch(() => {}); // asked again until it answers
-  const trackRecord = track.summary(forwardReturnFn(sess.liveBar));
+  const trackRecord = track.summary(forwardReturnFn(sess.liveBar), spy.dates);
+  // while the market trades a pick can be bought today, otherwise on the next trading day
+  const nextLook = holdings.review(sess.liveBar ? sess.asOf : holdings.dayAfter(sess.asOf), spy.dates, HORIZON, Y.isHoliday);
   // Render wipes the disk on every restart unless one is attached (DATA_DIR):
   // the record then lasts only when its copy in the database came back
   trackRecord.temporary = !DISK_LASTS && !trackCloud?.status().restored;
@@ -779,6 +784,9 @@ async function runScreen() {
       return from.length || data.noDividends ? { source: backup.NAME, symbols: from, noDividends: !!data.noDividends } : null;
     })(),
     horizonDays: HORIZON,
+    // the first day a pick can be bought, and the day the tested routine looks at it again
+    buyDay: nextLook.start,
+    reviewDay: nextLook.reviewDay,
     horizonLabel: "~1 month (21 trading days)",
     model: {
       ...validation,
@@ -874,6 +882,50 @@ async function getScreen() {
   return quick || stale();
 }
 
+// ---------- what a person holds ----------
+
+/**
+ * /api/holdings, for whoever is signed in (where the app runs without sign-in,
+ * for the one person at the computer):
+ *   GET  the stocks they marked as bought, each with what it has done since
+ *   PUT  { holdings: [{ symbol, day, price? }] } replaces the list
+ */
+const HOLDINGS_CHANGES = 60; // how often one person may change the list in ten minutes
+const changedBy = new Map(); // user id -> { n, until }
+function changesTooOften(userId, now = Date.now()) {
+  if (changedBy.size > 5000) changedBy.clear();
+  const e = changedBy.get(userId);
+  if (!e || e.until <= now) {
+    changedBy.set(userId, { n: 1, until: now + 10 * 60 * 1000 });
+    return false;
+  }
+  return ++e.n > HOLDINGS_CHANGES;
+}
+
+async function answerHoldings(req, send) {
+  const user = auth.required ? auth.userOf(req) : { id: "local" };
+  if (!user) return send(401, { error: "Sign in to keep what you hold.", signIn: true });
+  // before the first scan there are no prices: the list is shown without its returns
+  const shown = (list) => ({
+    holdings: data
+      ? holdings.describe(list, (sym) => (data.series[sym]?.disputed ? null : data.series[sym]), usableStocks(), { calendar: data.series.SPY?.dates, horizon: HORIZON, isHoliday: Y.isHoliday })
+      : list,
+  });
+  try {
+    if (req.method === "GET" || req.method === "HEAD") return send(200, shown(await held.get(user.id)));
+    if (req.method !== "PUT") return send(405, { error: "use GET or PUT" }, { Allow: "GET, HEAD, PUT" });
+    if (!auth.sentByApp(req)) return send(403, { error: "This request was not sent by the app." });
+    if (changesTooOften(user.id)) return send(429, { error: "Too many changes just now. Try again in a few minutes." });
+    const list = holdings.clean((await auth.readJson(req)).holdings);
+    await held.put(user.id, list);
+    return send(200, shown(list));
+  } catch (e) {
+    if (e.shown) return send(e.status, { error: e.message });
+    console.error("holdings failed:", e.message);
+    return send(503, { error: "Your holdings cannot be reached just now. Try again in a minute." });
+  }
+}
+
 // ---------- HTTP server ----------
 
 const MIME = {
@@ -933,6 +985,10 @@ async function handle(req, res) {
   }
   if (pathname.startsWith("/api/auth/")) {
     await auth.handle(req, pathname, (status, obj, extra) => sendJson(req, res, status, obj, extra));
+    return;
+  }
+  if (pathname === "/api/holdings") {
+    await answerHoldings(req, (status, obj, extra) => sendJson(req, res, status, obj, extra));
     return;
   }
   if (req.method !== "GET" && req.method !== "HEAD") {

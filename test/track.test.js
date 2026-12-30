@@ -182,3 +182,83 @@ test("without the database settings there is no copy", () => {
   assert.equal(T.cloudFromEnv({ CLOUDFLARE_ACCOUNT_ID: "a", CLOUDFLARE_D1_DATABASE_ID: "d" }), null);
   assert.equal(T.cloudFromEnv({ CLOUDFLARE_ACCOUNT_ID: "a", CLOUDFLARE_D1_DATABASE_ID: "d", CLOUDFLARE_API_TOKEN: "t" }).kind, "cloudflare-d1");
 });
+
+// ---------- the top picks as a basket ----------
+
+/** Weekdays from 2 March 2026: a calendar with no holidays in it. */
+const CALENDAR = (() => {
+  const out = [];
+  for (let d = Date.UTC(2026, 2, 2); out.length < 120; d += 86400000) {
+    if (![0, 6].includes(new Date(d).getUTCDay())) out.push(new Date(d).toISOString().slice(0, 10));
+  }
+  return out;
+})();
+/** Stocks in the order given, best first. */
+const ranked = (syms) => syms.map((symbol, i) => ({ symbol, price: 100, verdict: "HOLD", compositeScore: syms.length - i, validatedPct: syms.length - i }));
+const names = (from, to) => Array.from({ length: to - from }, (_, i) => "S" + (from + i));
+const near = (got, want, what) => assert.ok(Math.abs(got - want) < 0.011, `${what}: ${got}, expected about ${want}`);
+
+test("the top picks are scored as a basket against the average stock, after costs, and as the patient basket", () => {
+  forget();
+  // month 1: S0..S9 lead. Month 2: S10..S19 lead and S0..S9 slip to places 11-20, still in the top 30
+  T.record(CALENDAR[0], ranked(names(0, 40)), { live: true });
+  T.record(CALENDAR[21], ranked([...names(10, 20), ...names(0, 10), ...names(20, 40)]), { live: true });
+  const returns = {
+    [CALENDAR[0]]: (i) => (i < 10 ? 0.05 : 0.01), // the average stock: 2%
+    [CALENDAR[21]]: (i) => (i < 10 ? 0.02 : i < 20 ? 0.031 : 0), // the average stock: 1.275%
+  };
+  const s = T.summary((sym, date) => returns[date](+sym.slice(1)), CALENDAR);
+  assert.equal(s.matured, 2);
+  assert.equal(s.months, 2);
+  const b = s.basket;
+  assert.equal(b.n, 10);
+  assert.equal(b.days, 2);
+  assert.equal(b.months, 2);
+  // month 1: 5% - 0.2% to buy all ten - 2% = 2.8%. Month 2: 3.1% - 0.2% to replace all ten - 1.275% = 1.625%
+  near(b.excessPct, 2.21, "the basket");
+  assert.equal(b.turnoverPct, 100);
+  assert.equal(b.beatPct, 100);
+  assert.equal(b.excessT, null, "two months are no sample");
+  // patient: the ten of month 1 are still in the top 30, so nothing is traded: 2% - 1.275% = 0.725%
+  assert.equal(b.keep.top, 30);
+  near(b.keep.excessPct, 1.76, "the patient basket");
+  assert.equal(b.keep.turnoverPct, 0);
+});
+
+test("days that overlap are not counted as separate months, and one seen after the close starts a day later", () => {
+  forget();
+  for (const i of [0, 1, 2]) T.record(CALENDAR[i], ranked(names(0, 40)), { live: true });
+  T.record(CALENDAR[20], ranked(names(0, 40))); // after the close: scored from day 21
+  const asked = [];
+  const s = T.summary((sym, date, late) => {
+    if (sym === "S0") asked.push([date, late]);
+    return sym === "S0" ? 0.1 : 0;
+  }, CALENDAR);
+  assert.equal(s.matured, 4);
+  assert.equal(s.months, 2, "days 0, 1 and 2 are one month; day 21 is the next");
+  assert.deepEqual(asked.at(-1), [CALENDAR[20], true]);
+  // each of the first three buys the whole basket; the fourth follows day 0 and replaces nothing
+  assert.equal(s.basket.days, 4);
+  assert.equal(s.basket.turnoverPct, 0);
+  // 1% for the ten - 0.25% for the average stock, less 0.2% on three of the four days
+  near(s.basket.excessPct, 0.6, "the basket");
+});
+
+test("a snapshot that has not matured, or a record without a calendar, scores no basket", () => {
+  forget();
+  T.record(CALENDAR[0], ranked(names(0, 40)), { live: true });
+  assert.equal(T.summary(() => null, CALENDAR).basket, null);
+  const s = T.summary(() => 0.01);
+  assert.equal(s.matured, 1);
+  assert.equal(s.months, null);
+  assert.equal(s.basket, null);
+});
+
+test("a basket most of whose picks have no price is left out rather than judged on the rest", () => {
+  forget();
+  T.record(CALENDAR[0], ranked(names(0, 40)), { live: true });
+  // six of the top ten are gone
+  const s = T.summary((sym) => (+sym.slice(1) < 6 ? null : 0.01), CALENDAR);
+  assert.equal(s.matured, 1);
+  assert.equal(s.basket, null);
+});

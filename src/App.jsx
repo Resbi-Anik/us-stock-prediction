@@ -32,11 +32,13 @@ import { MoveNotes } from "./components/MoveMarks.jsx";
 import NewsCard from "./components/NewsCard.jsx";
 import { dayLabel, marketStateLabel } from "./format.js";
 import StockSearch from "./components/StockSearch.jsx";
-import { basketPicks, mixedRisk, shared } from "./basket.js";
+import { basketPicks, mixedRisk, patientOf, shared, testedOrder } from "./basket.js";
 import { rankAndTier, buildSummary, searchStocks } from "./summary.js";
 import { saved } from "./saved.js";
 import More from "./components/More.jsx";
 import AccountMenu from "./components/AccountMenu.jsx";
+import Holdings from "./components/Holdings.jsx";
+import { getHoldings, saveHoldings, plan } from "./holdings.js";
 
 const AUTO_REFRESH_SECONDS = 5 * 60;
 // side by side only where there is room for it, in both directions
@@ -196,6 +198,41 @@ export default function App({ mode, onToggleMode, user, onSignOut, onSignedOut }
     };
   }, [load, madeAt, error]);
 
+  // what the reader holds is kept with the account; its returns move with the prices, so it is read again with each scan
+  const [holdings, setHoldings] = useState(null); // null until the server has answered
+  const noneHeld = holdings?.length === 0;
+  const holdingsAsked = useRef(0); // only the answer to the latest request counts: a change is not undone by an older reading
+  useEffect(() => {
+    if (!madeAt || noneHeld) return;
+    const mine = ++holdingsAsked.current;
+    getHoldings().then((list) => mine === holdingsAsked.current && setHoldings(list), (e) => e.signedOut && onSignedOut());
+  }, [madeAt, noneHeld, onSignedOut]);
+  const changeHoldings = useCallback(async (next) => {
+    const mine = ++holdingsAsked.current;
+    try {
+      const list = await saveHoldings(next);
+      if (mine === holdingsAsked.current) setHoldings(list);
+    } catch (e) {
+      if (e.signedOut) onSignedOut();
+      throw e; // shown where the change was asked for
+    }
+  }, [onSignedOut]);
+  const held = useMemo(() => new Set(holdings?.map((h) => h.symbol)), [holdings]);
+  // a change made in the list itself: what it says afterwards, { error } or { text, back: the list before, for Undo }
+  const [listNote, setListNote] = useState(null);
+  const [listBusy, setListBusy] = useState(false);
+  const changeInList = async (next, text) => {
+    const back = holdings;
+    setListBusy(true);
+    try {
+      await changeHoldings(next);
+      setListNote(text ? { text, back } : null);
+    } catch (e) {
+      setListNote({ error: e.message });
+    }
+    setListBusy(false);
+  };
+
   // an open detail is a step in the browser history, so Back closes it
   const closing = useRef(false); // going back takes a moment: a second tap must not go back twice
   useEffect(() => {
@@ -244,6 +281,14 @@ export default function App({ mode, onToggleMode, user, onSignOut, onSignedOut }
     window.history.replaceState(null, "");
     setSelected(null);
   }, [gone]);
+
+  // the tested routine, applied to what is held: looked at a month after buying, kept while it still ranks high
+  const basket = data?.model.basket;
+  const rule = basket ? { horizon: data.horizonDays, keepTop: patientOf(basket)?.top ?? basket.n } : null;
+  const holdingPlan = useMemo(
+    () => holdings && plan(holdings, testedOrder(ranked).map((s) => s.symbol), rule && { horizon: rule.horizon, keepTop: rule.keepTop }),
+    [holdings, ranked, rule?.horizon, rule?.keepTop],
+  );
 
   const failed = !!error || (!!data?.stale && data.staleReason !== "refreshing");
   const old = data && (failed || Date.now() - Date.parse(data.generatedAt) > LIVE_FOR_MS);
@@ -297,6 +342,14 @@ export default function App({ mode, onToggleMode, user, onSignOut, onSignedOut }
       stalePrice={data.stalePrices?.includes(selectedStock.symbol)}
       leftOut={!data.stocks.some((s) => s.symbol === selectedStock.symbol)}
       priceDay={data.liveBar ? "price during trading" : `close of ${dayLabel(data.asOf)}`}
+      hold={holdings && {
+        holding: holdingPlan.rows.find((h) => h.symbol === selectedStock.symbol) || null,
+        rule,
+        asOf: data.asOf,
+        // a change made here leaves nothing in the list to take back
+        onSave: (day, price) => changeHoldings([...holdings.filter((h) => h.symbol !== selectedStock.symbol), { symbol: selectedStock.symbol, day, price }]).then(() => setListNote(null)),
+        onRemove: () => changeHoldings(holdings.filter((h) => h.symbol !== selectedStock.symbol)).then(() => setListNote(null)),
+      }}
       onClose={closeDetail}
     />
   );
@@ -408,11 +461,27 @@ export default function App({ mode, onToggleMode, user, onSignOut, onSignedOut }
       </Box>
     </>
   );
-  const list = <StockList stocks={rows} selected={selectedStock?.symbol} onSelect={openDetail} ranks={!onlyPicks} groups={!onlyPicks && !typed} risk={onlyPicks && mixedRisk(rows)} />;
+  const list = <StockList stocks={rows} selected={selectedStock?.symbol} onSelect={openDetail} ranks={!onlyPicks} groups={!onlyPicks && !typed} risk={onlyPicks && mixedRisk(rows)} held={held} />;
 
   const briefing = data && (
     <>
-      <Briefing found={found} basket={data.model.basket} filtered={shariahOnly} />
+      <Briefing found={found} basket={data.model.basket} filtered={shariahOnly} look={data.reviewDay && { buyDay: data.buyDay, reviewDay: data.reviewDay, days: data.horizonDays }} />
+      <Holdings
+        plan={holdingPlan}
+        rule={rule}
+        total={ranked.length}
+        filtered={shariahOnly}
+        error={listNote?.error}
+        busy={listBusy}
+        undo={listNote?.back && { text: listNote.text, run: () => changeInList(listNote.back) }}
+        buyAll={found && noneHeld && {
+          n: found.picks.length,
+          day: data.asOf,
+          run: () => changeInList(found.picks.map((s) => ({ symbol: s.symbol, day: data.asOf, price: null })), `${found.picks.length} stocks marked as bought.`),
+        }}
+        onOpen={openDetail}
+        onSold={(h) => changeInList(holdings.filter((x) => x.symbol !== h.symbol), `${h.symbol} taken off the list.`)}
+      />
       {/* beside the page on wide screens */}
       {!panes && found && (
         <Box component="section" sx={{ mt: 4 }}>
@@ -422,7 +491,7 @@ export default function App({ mode, onToggleMode, user, onSignOut, onSignedOut }
             <MoveNotes stocks={found.picks} />
           </Box>
           <Box sx={{ mx: -2, mt: 1 }}>
-            <StockList stocks={found.picks} onSelect={openDetail} risk={mixedRisk(found.picks)} />
+            <StockList stocks={found.picks} onSelect={openDetail} risk={mixedRisk(found.picks)} held={held} />
           </Box>
         </Box>
       )}

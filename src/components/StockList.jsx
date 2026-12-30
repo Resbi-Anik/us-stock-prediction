@@ -11,10 +11,11 @@ import { deltaColor } from "../theme.js";
 const GROUPS = { BUY: "Top fifth", HOLD: "Middle", SELL: "Bottom fifth" };
 
 /**
- * The stocks as rows, the same on every screen. `ranks` adds the rank numbers, `groups` the fifths, `risk` each risk tier.
+ * The stocks as rows, the same on every screen. `ranks` adds the rank numbers, `groups` the fifths, `risk` each risk tier,
+ * `held` (a Set of symbols) a mark on the ones the reader holds.
  * A long list is drawn a batch at a time, the rest as the reader gets to it.
  */
-export default function StockList({ stocks: all, selected, onSelect, ranks, groups, risk }) {
+export default function StockList({ stocks: all, selected, onSelect, ranks, groups, risk, held }) {
   const theme = useTheme();
   const accent = theme.palette.primary.main;
   const { shown, left, more } = useBatch(all.length, selected ? all.findIndex((s) => s.symbol === selected) : -1);
@@ -36,7 +37,7 @@ export default function StockList({ stocks: all, selected, onSelect, ranks, grou
               data-row={s.symbol}
               onClick={() => onSelect(s.symbol)}
               aria-current={active ? "true" : undefined}
-              aria-label={`${s.symbol}, rank ${s.rank} of ${s.rankTotal}: open details`}
+              aria-label={`${s.symbol}, rank ${s.rank} of ${s.rankTotal}${held?.has(s.symbol) ? ", held" : ""}: open details`}
               sx={{
                 display: "grid", gridTemplateColumns: `${ranks ? "24px " : ""}minmax(0, 1fr) 56px 76px`, gap: 1.2, alignItems: "center", textAlign: "left",
                 px: 2, py: 1, minHeight: 56, fontVariantNumeric: "tabular-nums",
@@ -49,6 +50,7 @@ export default function StockList({ stocks: all, selected, onSelect, ranks, grou
               <Box sx={{ minWidth: 0 }}>
                 <Box sx={{ fontSize: "0.92rem", display: "flex", flexWrap: "wrap", columnGap: 0.8, alignItems: "baseline" }}>
                   <Box component="span" sx={{ fontWeight: 650 }}>{s.symbol}</Box>
+                  {held?.has(s.symbol) && <Box component="span" sx={{ fontSize: "0.75rem", fontWeight: 600, color: "primary.main" }}>held</Box>}
                   <MoveMarks stock={s} sx={{ fontSize: "0.75rem", fontWeight: 600 }} />
                 </Box>
                 <Box sx={{ fontSize: "0.78rem", color: "text.secondary", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
