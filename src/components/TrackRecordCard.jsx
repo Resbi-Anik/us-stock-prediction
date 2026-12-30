@@ -22,6 +22,7 @@ export default function TrackRecordCard({ track, horizonDays = 21 }) {
   const matured = track.matured > 0;
   const tiltHelps =
     track.untiltedSpread != null && track.avgSpread != null ? track.avgSpread - track.untiltedSpread : null;
+  const basket = track.basket;
 
   return (
     <Block title="Live track record">
@@ -30,14 +31,39 @@ export default function TrackRecordCard({ track, horizonDays = 21 }) {
           <>
             <Typography sx={{ fontSize: "0.8rem", color: "text.secondary", mb: 1 }}>
               The app's own past rankings, scored {horizonDays} trading days later from real prices. Forward, not
-              backtested. Since {track.firstDate} · {track.matured} day{track.matured === 1 ? "" : "s"} matured.
+              backtested. Since {track.firstDate} · {track.matured} day{track.matured === 1 ? "" : "s"} matured
+              {track.months != null && (
+                <>
+                  , which is <b>{track.months} separate month{track.months === 1 ? "" : "s"}</b>: the days in between overlap them
+                </>
+              )}
+              .
             </Typography>
             <Box sx={{ display: "grid", gridTemplateColumns: "repeat(2, 1fr)", gap: 0.8 }}>
-              <Tile value={fmt(track.avgSpread)} label="top − bottom / mo" color={tone(track.avgSpread)} />
+              {basket && (
+                <>
+                  <Tile value={fmt(basket.excessPct)} label={`top ${basket.n} vs the average stock / mo`} color={tone(basket.excessPct)} />
+                  <Tile value={basket.beatPct + "%"} label={`days the top ${basket.n} beat it`} />
+                </>
+              )}
+              <Tile value={fmt(track.avgSpread)} label="top − bottom fifth / mo" color={tone(track.avgSpread)} />
               <Tile value={track.winRate != null ? track.winRate + "%" : "–"} label="days top beat bottom" />
               <Tile value={fmt(track.avgTopReturn)} label="avg top-fifth return" color={tone(track.avgTopReturn)} />
               <Tile value={fmt(track.avgBottomReturn)} label="avg bottom-fifth return" color={tone(track.avgBottomReturn)} />
             </Box>
+            {basket && (
+              <Typography sx={{ fontSize: "0.75rem", color: "text.secondary", mt: 1 }}>
+                The top {basket.n} as on this page: the tested ranking, in equal parts, after {basket.costBps / 100}% a trade. Kept
+                until they left the top {basket.keep.top}, they did <b>{fmt(basket.keep.excessPct)}</b>.{" "}
+                {basket.excessT == null
+                  ? "Too few months yet to tell this from luck."
+                  : basket.excessT >= 2
+                    ? "So far the advantage is statistically visible."
+                    : basket.excessT <= -2
+                      ? "So far they did worse than the average stock by more than luck explains."
+                      : "So far this cannot be told from luck."}
+              </Typography>
+            )}
             {tiltHelps != null && (
               <Typography sx={{ fontSize: "0.75rem", color: "text.secondary", mt: 1 }}>
                 Without the live adjustment the same days would have scored <b>{fmt(track.untiltedSpread)}</b>, so it has so far{" "}

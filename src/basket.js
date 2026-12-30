@@ -1,9 +1,15 @@
 import { riskMeta } from "./format.js";
 
+/** The stocks by the ranking that was tested, best first: before the live adjustment. */
+export const testedOrder = (stocks) => [...stocks].sort((a, b) => b.validatedPct - a.validatedPct);
+
+/** The patient basket of the test, when keeping a pick that slipped a little did at least as well: { top, excessPct, ... }, or null. */
+export const patientOf = (basket) => (basket?.keep?.excessPct >= basket?.excessPct ? basket.keep : null);
+
 /** The top picks as they were tested: the ranking before the live adjustment, in equal parts. */
 export function basketPicks(stocks, basket) {
   if (!basket || !stocks?.length) return null;
-  const order = [...stocks].sort((a, b) => b.validatedPct - a.validatedPct);
+  const order = testedOrder(stocks);
   const picks = order.slice(0, basket.n);
   if (picks.length < 3) return null;
   const count = {};

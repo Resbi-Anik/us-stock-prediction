@@ -345,9 +345,21 @@ planted signal out-of-sample, and reports *no* edge on pure noise.
   marked ▼ in the list, the table and its details (a fall can lift the rank by
   itself, and the model cannot see the reason); one already up 10% or more is
   marked ▲.
+- **What you hold** — the stocks you marked as bought (open a stock and choose
+  *I bought this*, or mark all the picks at once), each with the day and price,
+  what it has done since beside the average stock, its place in the tested
+  ranking, and what the tested routine does with it: nothing until a month of
+  trading days after buying, then keep it while it still ranks high enough, and
+  sell and replace it when it does not. The model names no day to sell on; the
+  day shown is that monthly look. Kept with your account (see *Sign-in*).
 - **Live track record** — the app's own daily rankings scored 21 trading days
-  later from real prices, with the same days re-scored *without* the live
-  adjustment so you can see whether it earns its place. Each day keeps the last
+  later from real prices. First the thing the page advises, measured the way the
+  test measures it: the top 10 as one basket against the average stock, after
+  costs, and the same basket with a pick kept while it ranks in the top 30. Then
+  the top fifth against the bottom fifth, with the same days re-scored *without*
+  the live adjustment so you can see whether it earns its place. It says how
+  many separate months the record covers: a ranking is saved every day, but days
+  less than a month apart overlap and are not more evidence. Each day keeps the last
   ranking made while the market was open. One first seen after the close is
   scored from the next day's close, the first price anyone could have paid.
 - **Stock list** — the top picks, or all stocks by rank in fifths (strongest or
@@ -689,6 +701,17 @@ signature, was issued for this app, and names a confirmed address. Eight wrong
 passwords close an address for 15 minutes, and new accounts are limited to 60
 an hour.
 
+**What a signed-in person can keep** (`holdings.js`). The stocks they marked
+as bought, each with the day and, if they gave it, the price a share: nothing
+else, no amounts and no number of shares. They are kept beside the accounts: in
+the same D1 database (a table `holdings`, one row a person, made on first use),
+or in `holdings.json` in the data directory. `/api/holdings` reads the list
+(`GET`) and replaces it (`PUT`), only for whoever is signed in and only from the
+app's own page, and answers each holding with what it has done since it was
+bought, dividends included, beside the average stock over the same days. To
+remove an account by hand, delete its row from `holdings` as well as from
+`users` (the `user_id` there is the `id` here).
+
 **What it does not do.** The app sends no email, so an address is not
 confirmed at sign-up and **a forgotten password cannot be reset by email**.
 Two things follow. Someone who forgot a password can sign in with Google if
@@ -703,6 +726,8 @@ its password: whoever registered someone else's address first gains nothing.
   per-stock payload, serves `/api/screen`, `/api/health` and the built app.
 - `auth.js` — sign-up, sign-in (password or Google), the session cookie, and
   the accounts in Cloudflare D1 or the data directory.
+- `holdings.js` — the stocks a signed-in person marked as bought: where they
+  are kept, and what each has done since against the average stock.
 - `engine.js` — the model, pure functions with no I/O: indicators, feature
   panel, point-in-time analyst features, ridge fit, walk-forward validation,
   calibration, live scoring. Training builds the features a year of days at a

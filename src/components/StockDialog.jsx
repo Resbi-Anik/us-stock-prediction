@@ -16,6 +16,7 @@ import {
 } from "../format.js";
 import { deltaColor } from "../theme.js";
 import ToneMark from "./ToneMark.jsx";
+import Hold from "./Hold.jsx";
 
 function toneColor(theme, tone) {
   return tone > 0 ? deltaColor(theme, 1) : tone < 0 ? theme.palette.error.main : theme.palette.text.primary;
@@ -78,7 +79,7 @@ function Layer({ label, value, note, color }) {
 }
 
 /** Everything about one stock: over the page, or `inline` as part of it. */
-export default function StockDialog({ stock, model, fresh, stalePrice, leftOut, priceDay, onClose, inline }) {
+export default function StockDialog({ stock, model, fresh, stalePrice, leftOut, priceDay, hold, onClose, inline }) {
   const theme = useTheme();
   const fullScreen = useMediaQuery(theme.breakpoints.down("sm"));
   if (!stock) return null;
@@ -145,6 +146,12 @@ export default function StockDialog({ stock, model, fresh, stalePrice, leftOut, 
             </Tag>
           )}
         </Box>
+
+        {hold && (
+          <Box sx={{ mt: 1.5 }}>
+            <Hold key={stock.symbol} {...hold} />
+          </Box>
+        )}
 
         <Box sx={{ mt: 1.5 }}>
           <Sparkline values={stock.spark} width={520} height={96} fluid />

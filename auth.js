@@ -437,6 +437,9 @@ function createAuth({ required = true, secret, users, googleClientId = null, fet
     }
   }
 
+  /** Whether a request that changes something came from the app's own page: only that sends JSON from this site. */
+  const sentByApp = (req) => sameSite(req) && /^application\/json\b/i.test(req.headers["content-type"] || "");
+
   // the first address is whatever the visitor's side claims; good enough to slow down the careless
   const visitorOf = (req) => String(req.headers["x-forwarded-for"] || "").split(",")[0].trim() || req.socket?.remoteAddress || "?";
 
@@ -458,7 +461,7 @@ function createAuth({ required = true, secret, users, googleClientId = null, fet
     }
     if (!required || !["signup", "signin", "google", "signout"].includes(what)) return send(404, { error: "not found" });
     if (req.method !== "POST") return send(405, { error: "use POST" }, { Allow: "POST" });
-    if (!sameSite(req) || !/^application\/json\b/i.test(req.headers["content-type"] || "")) return send(403, { error: "This request was not sent by the app." });
+    if (!sentByApp(req)) return send(403, { error: "This request was not sent by the app." });
     try {
       if (what === "signout") return send(200, { user: null }, { "Set-Cookie": setCookie(req, "", 0) });
       const input = await readJson(req);
@@ -476,6 +479,9 @@ function createAuth({ required = true, secret, users, googleClientId = null, fet
     required,
     userOf,
     handle,
+    // for the app's other requests that change something (holdings.js)
+    sentByApp,
+    readJson,
     signUp,
     signIn,
     signInWithGoogle,

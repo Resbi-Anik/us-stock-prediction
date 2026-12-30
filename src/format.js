@@ -160,6 +160,10 @@ export function targetUpside(s) {
 export const dayLabel = (iso) =>
   new Date(iso + "T12:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
 
+/** "2026-12-22" -> "22 Dec", with the year when it is not this one. */
+export const dateLabel = (iso, now = new Date()) =>
+  dayLabel(iso) + (iso.slice(0, 4) === String(now.getFullYear()) ? "" : " " + iso.slice(0, 4));
+
 export function marketStateLabel(state, liveBar) {
   if (state === "open") return liveBar ? "Market open — live prices" : "Market open";
   if (state === "pre") return "Pre-market — last close";

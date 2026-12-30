@@ -23,7 +23,7 @@
  */
 
 const store = require("./store.js");
-const { spearman } = require("./engine.js");
+const { spearman, tStat, HORIZON, BASKET_N, BASKET_KEEP, BASKET_COST } = require("./engine.js");
 const { d1Client } = require("./auth.js");
 
 const FILE = "track.json";
@@ -210,24 +210,133 @@ function scoreRanking(rows, key) {
   };
 }
 
+const avgOf = (a) => a.reduce((s, v) => s + v, 0) / a.length;
+
+/** How many of these days, in order, start a month none of the earlier ones overlaps. */
+function separateMonths(ats) {
+  let n = 0;
+  let last = -Infinity;
+  for (const at of ats) {
+    if (at < last + HORIZON) continue;
+    n++;
+    last = at;
+  }
+  return n;
+}
+
+/**
+ * The top picks as ONE basket against the average stock: what the page
+ * advises, measured the way the walk-forward test measures it
+ * (summariseBasket in engine.js). The best BASKET_N by the tested ranking, in
+ * equal parts, held for the horizon; trading costs on the names that differ
+ * from the basket of a month before (all of them when there is none); and
+ * beside it the patient basket, which keeps a pick while it still ranks in the
+ * top BASKET_KEEP.
+ *
+ * days: one entry per matured snapshot, oldest first:
+ *   at     the trading day its returns start from (a position in the calendar)
+ *   order  symbols by the tested ranking, best first
+ *   ret    Map symbol -> return over the horizon
+ *   uni    the average stock's return over the same days
+ * Returns null when no day can be scored.
+ */
+function scoreBaskets(days) {
+  const out = [];
+  let j = -1; // the latest scored day at least a month before this one
+  for (const d of days) {
+    while (j + 1 < out.length && out[j + 1].at <= d.at - HORIZON) j++;
+    // after a gap of two months there was no basket to carry over
+    const before = j >= 0 && out[j].at >= d.at - 2 * HORIZON ? out[j] : null;
+    const held = (syms) => {
+      const got = syms.map((s) => d.ret.get(s)).filter((r) => r != null);
+      return got.length * 2 >= syms.length ? avgOf(got) : null;
+    };
+    const top = d.order.slice(0, BASKET_N);
+    const high = d.order.slice(0, BASKET_KEEP);
+    // patient: what still ranks high stays, the best of the rest fill the gaps
+    const kept = before ? before.kept.filter((s) => high.includes(s)) : [];
+    for (const s of high) {
+      if (kept.length >= top.length) break;
+      if (!kept.includes(s)) kept.push(s);
+    }
+    const changed = (now, was) => (was ? now.filter((s) => !was.includes(s)).length / now.length : 1);
+    const replaced = changed(top, before?.top);
+    const bought = changed(kept, before?.kept);
+    const topRet = held(top);
+    const keptRet = held(kept);
+    if (topRet == null || keptRet == null) continue; // too many of its picks have no price to be judged
+    out.push({
+      at: d.at,
+      top,
+      kept,
+      x: topRet - replaced * 2 * BASKET_COST - d.uni,
+      keepX: keptRet - bought * 2 * BASKET_COST - d.uni,
+      replaced: before ? replaced : null,
+      bought: before ? bought : null,
+    });
+  }
+  if (!out.length) return null;
+  const pct = (v) => +(v * 100).toFixed(2);
+  const share = (a) => (a.length ? Math.round(avgOf(a) * 100) : null);
+  const xs = out.map((o) => o.x);
+  // days a whole month apart do not overlap: a t-value from each such set, averaged
+  const sets = new Map();
+  for (const o of out) sets.set(o.at % HORIZON, [...(sets.get(o.at % HORIZON) || []), o.x]);
+  const ts = [...sets.values()].map(tStat).filter((t) => t != null);
+  return {
+    n: BASKET_N,
+    costBps: BASKET_COST * 1e4,
+    days: out.length,
+    months: separateMonths(out.map((o) => o.at)),
+    excessPct: pct(avgOf(xs)), // a month against the average stock, after costs
+    excessT: ts.length ? +avgOf(ts).toFixed(1) : null,
+    beatPct: share(xs.map((x) => (x > 0 ? 1 : 0))),
+    turnoverPct: share(out.map((o) => o.replaced).filter((r) => r != null)),
+    keep: {
+      top: BASKET_KEEP,
+      excessPct: pct(avgOf(out.map((o) => o.keepX))),
+      turnoverPct: share(out.map((o) => o.bought).filter((r) => r != null)),
+    },
+  };
+}
+
 /**
  * Aggregate realised forward performance across matured snapshots.
  * forwardReturn(symbol, date, late) -> the stock's return over the horizon
  * starting at that date's close (the next one when late), or null while it has
  * not matured.
+ * calendar: every trading day so far, oldest first. With it the record also
+ * says how many separate months it covers, and scores the top picks as a
+ * basket (which needs to know what was held a month before).
  */
-function summary(forwardReturn) {
+function summary(forwardReturn, calendar = null) {
   const snaps = load().snapshots;
   if (!snaps.length) return { snapshots: 0, matured: 0, open: 0 };
+  // where a snapshot's returns start: its own day, or the next when it was first seen after the close
+  const startOf = (S) => {
+    let lo = 0;
+    let hi = calendar.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (calendar[mid] < S.date) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo + (S.live ? 0 : 1);
+  };
 
   const shown = [];
   const untilted = [];
+  const starts = [];
+  const baskets = [];
   let open = 0;
   for (const S of snaps) {
     const rows = [];
+    const ret = new Map();
     for (const p of S.picks) {
-      const ret = forwardReturn(p.sym, S.date, !S.live);
-      if (ret != null) rows.push({ ret, c: p.c, v: p.v });
+      const r = forwardReturn(p.sym, S.date, !S.live);
+      if (r == null) continue;
+      rows.push({ ret: r, c: p.c, v: p.v });
+      ret.set(p.sym, r);
     }
     // older snapshots stored only the lean, not scores
     const a = rows.length >= 10 ? scoreRanking(rows, "c") : null;
@@ -238,6 +347,12 @@ function summary(forwardReturn) {
     shown.push(a);
     const b = scoreRanking(rows, "v");
     if (b) untilted.push(b);
+    if (!calendar?.length) continue;
+    const at = startOf(S);
+    starts.push(at);
+    // the basket is the tested ranking's, as on the page: before the live adjustment
+    const order = S.picks.filter((p) => p.v != null).sort((x, y) => y.v - x.v).map((p) => p.sym);
+    if (order.length >= 2 * BASKET_N) baskets.push({ at, order, ret, uni: avgOf(rows.map((r) => r.ret)) });
   }
 
   const pct = (x) => +(x * 100).toFixed(2);
@@ -248,6 +363,8 @@ function summary(forwardReturn) {
     lastDate: snaps[snaps.length - 1].date,
     snapshots: snaps.length,
     matured: n,
+    // matured days a month apart: the others overlap them, and are not more evidence
+    months: starts.length ? separateMonths(starts) : null,
     open,
     avgTopReturn: n ? pct(mean(shown, "top")) : null,
     avgBottomReturn: n ? pct(mean(shown, "bottom")) : null,
@@ -257,7 +374,9 @@ function summary(forwardReturn) {
     // same days, ranked without the live tilt — is the tilt earning its place?
     untiltedSpread: untilted.length ? pct(mean(untilted, "spread")) : null,
     untiltedIc: untilted.length ? +mean(untilted, "ic").toFixed(3) : null,
+    // the top picks as the basket the page advises, against the average stock
+    basket: scoreBaskets(baskets),
   };
 }
 
-module.exports = { record, summary, scoreRanking, keep, merge, cloudCopy, cloudFromEnv };
+module.exports = { record, summary, scoreRanking, scoreBaskets, separateMonths, keep, merge, cloudCopy, cloudFromEnv };
