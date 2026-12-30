@@ -15,7 +15,7 @@ function Tile({ value, label, color }) {
 
 export default function TrackRecordCard({ track, horizonDays = 21 }) {
   const theme = useTheme();
-  if (!track || !track.snapshots) return null;
+  if (!track || !(track.snapshots || track.leftOut)) return null;
 
   const fmt = (v) => (v == null ? "–" : (v > 0 ? "+" : "") + v + "%");
   const tone = (v) => (v == null ? undefined : v >= 0 ? deltaColor(theme, 1) : theme.palette.error.main);
@@ -23,6 +23,14 @@ export default function TrackRecordCard({ track, horizonDays = 21 }) {
   const tiltHelps =
     track.untiltedSpread != null && track.avgSpread != null ? track.avgSpread - track.untiltedSpread : null;
   const basket = track.basket;
+  // days on file that the ranking of today did not make: they are not this record
+  const leftOut = track.leftOut > 0 && (
+    <>
+      {" "}
+      {track.leftOut} other day{track.leftOut === 1 ? " is" : "s are"} left out: ranked differently, or from a different list
+      of stocks.
+    </>
+  );
 
   return (
     <Block title="Live track record">
@@ -37,7 +45,7 @@ export default function TrackRecordCard({ track, horizonDays = 21 }) {
                   , which is <b>{track.months} separate month{track.months === 1 ? "" : "s"}</b>: the days in between overlap them
                 </>
               )}
-              .
+              .{leftOut}
             </Typography>
             <Box sx={{ display: "grid", gridTemplateColumns: "repeat(2, 1fr)", gap: 0.8 }}>
               {basket && (
@@ -74,6 +82,11 @@ export default function TrackRecordCard({ track, horizonDays = 21 }) {
               </Typography>
             )}
           </>
+        ) : !track.snapshots ? (
+          <Typography sx={{ fontSize: "0.8rem", color: "text.secondary" }}>
+            <b>Starting again.</b> No day has been saved yet with today&apos;s ranking and list of stocks: the first is saved on
+            the next trading day.{leftOut}
+          </Typography>
         ) : track.temporary ? (
           <Typography sx={{ fontSize: "0.8rem", color: "text.secondary" }}>
             <b>Not building up on this site.</b> Scoring a ranking takes {horizonDays} trading days, but this server&apos;s
@@ -86,6 +99,7 @@ export default function TrackRecordCard({ track, horizonDays = 21 }) {
             {track.snapshots === 1 ? "" : "s"} saved. Each one is scored from real prices once{" "}
             <b>{horizonDays} trading days</b> have passed, so the first result appears about a month after the first
             snapshot. It also scores the ranking with and without the live adjustment, to show whether it earns its place.
+            {leftOut}
           </Typography>
         )}
       </Block>

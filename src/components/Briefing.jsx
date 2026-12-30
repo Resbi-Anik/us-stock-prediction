@@ -19,9 +19,11 @@ function Stat({ value, label, color, first }) {
 /**
  * Today's picks as ONE basket: the edge exists across the group, and a single
  * stock is close to a coin flip.
+ *   basket  the basket test at the cost a trade the reader chose (atCost, in basket.js)
+ *   onCost(bps)  another cost is chosen
  *   look  { buyDay, reviewDay, days }: the first day they can be bought, and the day the tested routine looks at them again
  */
-export default function Briefing({ found, basket, filtered, look }) {
+export default function Briefing({ found, basket, onCost, filtered, look }) {
   // holding on to a pick that slipped a little did at least as well in the test
   const patient = patientOf(basket);
   return (
@@ -42,8 +44,32 @@ export default function Briefing({ found, basket, filtered, look }) {
             <Stat value={`${basket.worstMonthPct}%`} label="in its worst month" color="error.main" />
             {basket.pickLostPct != null && <Stat value={`${basket.pickLostPct}%`} label="of months a single pick lost money" />}
           </Box>
-          <Typography sx={{ ...small, mt: 2.2 }}>
-            {basket.excessT >= 2 ? "The advantage is statistically visible." : "The advantage is not statistically conclusive."}
+          {basket.costs?.length > 1 && (
+            <Typography component="label" sx={{ ...small, display: "block", mt: 2.2, maxWidth: "80ch" }}>
+              <b>What a trade costs you:</b>{" "}
+              <Box
+                component="select"
+                value={basket.costBps}
+                onChange={(e) => onCost(Number(e.target.value))}
+                sx={{ font: "inherit", fontWeight: 600, color: "text.primary", bgcolor: "transparent", border: 1, borderColor: "divider", borderRadius: "6px", px: 0.5, py: 0.2, mx: 0.3 }}
+              >
+                {basket.costs.map((bps) => (
+                  <option key={bps} value={bps}>
+                    {bps / 100}%{bps === basket.testedCostBps ? " (as tested)" : ""}
+                  </option>
+                ))}
+              </Box>{" "}
+              of the amount, each time you buy or sell: the fee, the gap between buying and selling price, and any currency
+              exchange together. The figures here are counted with it.
+              {basket.breakEvenCostPct > 0 && <> At {basket.breakEvenCostPct}% nothing was left of the advantage.</>}
+            </Typography>
+          )}
+          <Typography sx={{ ...small, mt: basket.costs?.length > 1 ? 0.6 : 2.2 }}>
+            {basket.excessPct <= 0
+              ? "At this cost the picks did not beat the average stock."
+              : basket.excessT >= 2
+                ? "The advantage is statistically visible."
+                : "The advantage is not statistically conclusive."}
             {patient && (
               <> A pick need not be sold the moment it leaves the top {basket.n}: kept until it left the top {patient.top}, the basket did {signed(patient.excessPct)} with fewer trades.</>
             )}
@@ -74,7 +100,7 @@ export default function Briefing({ found, basket, filtered, look }) {
               waiting two months or more did worse, and so did selling a pick early because it had fallen.
               {basket.keep && <> Kept until they left the top {basket.keep.top}, {basket.keep.turnoverPct}% changed.</>}
               {basket.late && <> Bought a day late, at the next close, the advantage was <b>{signed(basket.late.excessPct)}</b>.</>} Taxes
-              and currency fees are not counted. The basket and average-stock returns are flattered by testing on today&apos;s
+              are not counted. The basket and average-stock returns are flattered by testing on today&apos;s
               surviving large companies. Sectors now: {found.sectors.map(([name, n]) => `${n} ${name}`).join(", ")}.
             </Typography>
           </More>

@@ -755,7 +755,7 @@ async function runScreen() {
     if (snap && trackCloud) trackCloud.save(snap);
   }
   if (trackCloud && !trackCloud.status().restored) trackCloud.restore().catch(() => {}); // asked again until it answers
-  const trackRecord = track.summary(forwardReturnFn(sess.liveBar), spy.dates);
+  const trackRecord = track.summary(forwardReturnFn(sess.liveBar), spy.dates, analyzed.map((s) => s.symbol));
   // while the market trades a pick can be bought today, otherwise on the next trading day
   const nextLook = holdings.review(sess.liveBar ? sess.asOf : holdings.dayAfter(sess.asOf), spy.dates, HORIZON, Y.isHoliday);
   // Render wipes the disk on every restart unless one is attached (DATA_DIR):

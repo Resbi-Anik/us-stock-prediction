@@ -17,28 +17,42 @@ const stocks = (n, shift = 0) =>
 const onDisk = () => store.readJson("track.json")?.snapshots || [];
 const forget = () => fs.rmSync(path.join(DIR, "track.json"), { force: true });
 
-/** A stand-in for the database: understands the three statements the copy sends. */
-function database() {
+/**
+ * A stand-in for the database: understands the statements the copy sends.
+ * `old`: its table was made before snapshots said how they were ranked.
+ */
+function database({ old = false } = {}) {
   const rows = new Map();
   const calls = [];
   let down = false;
+  let hasModel = !old;
   const run = async (sql, params = []) => {
     calls.push(sql.split(/\s+/).slice(0, 2).join(" "));
     if (down) throw new Error("track record database: HTTP 500");
     if (/^CREATE TABLE IF NOT EXISTS track/.test(sql)) return [];
-    if (/^INSERT INTO track/.test(sql)) {
-      const [day, live, picks, savedAt] = params;
-      const old = rows.get(day);
-      // ... WHERE excluded.live = 1 OR track.live = 0
-      if (!old || Number(live) === 1 || old.live === 0) rows.set(day, { day, live: Number(live), picks, saved_at: Number(savedAt) });
+    if (sql === "SELECT model FROM track LIMIT 1") {
+      if (!hasModel) throw new Error("track record database: no such column: model");
       return [];
     }
-    if (/^SELECT day, live, picks FROM track WHERE day < \? ORDER BY day DESC LIMIT 100$/.test(sql)) {
+    if (sql === "ALTER TABLE track ADD COLUMN model TEXT") {
+      if (hasModel) throw new Error("track record database: duplicate column name: model");
+      hasModel = true;
+      return [];
+    }
+    if (!hasModel && /\bmodel\b/.test(sql)) throw new Error("track record database: no such column: model");
+    if (/^INSERT INTO track/.test(sql)) {
+      const [day, live, picks, savedAt, model] = params;
+      const before = rows.get(day);
+      // ... WHERE excluded.live = 1 OR track.live = 0
+      if (!before || Number(live) === 1 || before.live === 0) rows.set(day, { day, live: Number(live), picks, saved_at: Number(savedAt), model });
+      return [];
+    }
+    if (/^SELECT day, live, picks, model FROM track WHERE day < \? ORDER BY day DESC LIMIT 100$/.test(sql)) {
       return [...rows.values()].filter((r) => r.day < params[0]).sort((a, b) => (a.day < b.day ? 1 : -1)).slice(0, 100);
     }
     throw new Error("unexpected SQL: " + sql);
   };
-  return { run, rows, calls, fail: (on) => (down = on) };
+  return { run, rows, calls, fail: (on) => (down = on), hasModel: () => hasModel };
 }
 
 /** Timers by hand: `tick(ms)` moves the clock and runs what came due. */
@@ -177,6 +191,25 @@ test("more days than one page are all brought back", async () => {
   assert.equal(db.calls.filter((x) => x === "SELECT day,").length, 3);
 });
 
+test("how a day was ranked is kept in the database, and a table made before that gets a place for it", async () => {
+  forget();
+  const db = database({ old: true });
+  const c = clock();
+  const copy = T.cloudCopy(db.run, { now: c.now, later: c.later });
+  copy.save(T.record("2026-03-02", stocks(12), { live: true, model: "m1" }));
+  await c.tick(300_000);
+  assert.equal(db.hasModel(), true);
+  assert.equal(db.rows.get("2026-03-02").model, "m1");
+  // a row saved before the column existed comes back without one
+  db.rows.set("2026-02-27", { day: "2026-02-27", live: 1, picks: JSON.stringify(T.record("2026-02-27", stocks(12)).picks), saved_at: 1, model: null });
+
+  forget();
+  const again = T.cloudCopy(db.run, { now: c.now, later: c.later });
+  assert.equal(await again.restore(), 2);
+  assert.equal(db.calls.filter((x) => x === "ALTER TABLE").length, 1, "the column is added once");
+  assert.deepEqual(onDisk().map((s) => s.model), [undefined, "m1"]);
+});
+
 test("without the database settings there is no copy", () => {
   assert.equal(T.cloudFromEnv({}), null);
   assert.equal(T.cloudFromEnv({ CLOUDFLARE_ACCOUNT_ID: "a", CLOUDFLARE_D1_DATABASE_ID: "d" }), null);
@@ -223,6 +256,11 @@ test("the top picks are scored as a basket against the average stock, after cost
   assert.equal(b.keep.top, 30);
   near(b.keep.excessPct, 1.76, "the patient basket");
   assert.equal(b.keep.turnoverPct, 0);
+  // at 1% a trade: month 1 costs 2% to buy, month 2 another 2% for the basket re-formed and nothing for the patient one
+  const dear = b.atCost.find((c) => c.costBps === 100);
+  near(dear.excessPct, 0.41, "the basket at 1% a trade");
+  near(dear.keep.excessPct, 0.86, "the patient basket at 1% a trade");
+  assert.equal(dear.beatPct, 50);
 });
 
 test("days that overlap are not counted as separate months, and one seen after the close starts a day later", () => {
@@ -261,4 +299,36 @@ test("a basket most of whose picks have no price is left out rather than judged 
   const s = T.summary((sym) => (+sym.slice(1) < 6 ? null : 0.01), CALENDAR);
   assert.equal(s.matured, 1);
   assert.equal(s.basket, null);
+});
+
+// ---------- which days are scored ----------
+
+test("only the days ranked as now, from nearly the same stocks, are scored", () => {
+  forget();
+  const { RANKING_ID } = require("../engine.js");
+  const all = names(0, 40);
+  const ret = (sym) => (+sym.slice(1) < 10 ? 0.05 : 0.01);
+  T.record(CALENDAR[0], ranked(names(0, 20)), { live: true }); // half of today's stocks
+  T.record(CALENDAR[1], ranked(all), { live: true, model: "an earlier ranking" });
+  T.record(CALENDAR[2], ranked([...names(0, 38), "X1", "X2"]), { live: true }); // two stocks have changed since
+  T.record(CALENDAR[3], ranked(all), { live: true });
+  // a day saved before days said how they were ranked: judged by its stocks alone
+  const data = store.readJson("track.json");
+  data.snapshots.push({ date: CALENDAR[4], live: true, picks: data.snapshots[3].picks });
+  store.writeJson("track.json", data);
+  assert.equal(onDisk()[3].model, RANKING_ID);
+
+  const s = T.summary(ret, CALENDAR, all);
+  assert.equal(s.snapshots, 3);
+  assert.equal(s.leftOut, 2);
+  assert.equal(s.matured, 3);
+  assert.equal(s.firstDate, CALENDAR[2]);
+  assert.equal(s.lastDate, CALENDAR[4]);
+  assert.equal(s.basket.days, 3);
+
+  // without today's stocks, the latest day says which they are
+  assert.equal(T.summary(ret, CALENDAR).leftOut, 2);
+  // against other stocks altogether nothing is scored, and nothing is lost
+  assert.deepEqual(T.summary(ret, CALENDAR, names(100, 140)), { snapshots: 0, matured: 0, open: 0, leftOut: 5 });
+  assert.equal(onDisk().length, 5);
 });
