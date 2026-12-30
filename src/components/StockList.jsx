@@ -4,15 +4,21 @@ import ButtonBase from "@mui/material/ButtonBase";
 import { alpha, useTheme } from "@mui/material/styles";
 import Sparkline from "./Sparkline.jsx";
 import { MoveMarks } from "./MoveMarks.jsx";
+import NextRows, { useBatch } from "./NextRows.jsx";
 import { fmtPct, fmtPrice, riskMeta } from "../format.js";
 import { deltaColor } from "../theme.js";
 
 const GROUPS = { BUY: "Top fifth", HOLD: "Middle", SELL: "Bottom fifth" };
 
-/** The stocks as rows, the same on every screen. `ranks` adds the rank numbers, `groups` the fifths, `risk` each risk tier. */
-export default function StockList({ stocks, selected, onSelect, ranks, groups, risk }) {
+/**
+ * The stocks as rows, the same on every screen. `ranks` adds the rank numbers, `groups` the fifths, `risk` each risk tier.
+ * A long list is drawn a batch at a time, the rest as the reader gets to it.
+ */
+export default function StockList({ stocks: all, selected, onSelect, ranks, groups, risk }) {
   const theme = useTheme();
   const accent = theme.palette.primary.main;
+  const { shown, left, more } = useBatch(all.length, selected ? all.findIndex((s) => s.symbol === selected) : -1);
+  const stocks = left > 0 ? all.slice(0, shown) : all;
   return (
     <Box sx={{ display: "grid", gridTemplateColumns: { "@": "minmax(0, 1fr)", "@700": "repeat(2, minmax(0, 1fr))" }, columnGap: 4 }}>
       {stocks.map((s, i) => {
@@ -64,6 +70,7 @@ export default function StockList({ stocks, selected, onSelect, ranks, groups, r
           </Fragment>
         );
       })}
+      <NextRows left={left} onMore={more} sx={{ gridColumn: "1 / -1" }} />
     </Box>
   );
 }

@@ -125,14 +125,14 @@ async function askYahoo(range) {
 }
 
 /** Many stocks from Yahoo; gives up on the rest once it has clearly stopped answering. */
-function manyFromYahoo(symbols, range, limit) {
+function manyFromYahoo(symbols, range, limit, adopt) {
   let inARow = 0;
   return Y.mapWithConcurrency(symbols, limit, async (s) => {
     if (inARow >= YAHOO_GIVE_UP) throw new Error("Yahoo stopped answering");
     try {
       const h = await Y.fetchHistory(s, range);
       inARow = 0;
-      return h;
+      return adopt ? adopt(h) : h;
     } catch (e) {
       inARow++;
       throw e;
@@ -198,7 +198,17 @@ async function fullRefresh() {
   // the index first: without it nothing can be ranked, and yesterday's copy must not pass for today's
   const spy = await askYahoo(HISTORY_RANGE);
   if (!spy) return refreshWithoutYahoo(ratings);
-  const raw = await manyFromYahoo(WATCHLIST, HISTORY_RANGE, 6);
+  // With a good history already in hand, each stock's new one takes the place of
+  // its old one as it arrives: the old and the new history of every stock are
+  // never in memory together, which is what the memory limit could not take.
+  const held = data && !data.noDividends ? data.series : null;
+  const fresh = held && new Set();
+  const raw = await manyFromYahoo(WATCHLIST, HISTORY_RANGE, 6, held && ((h) => {
+    h.checkedAt = Date.now();
+    held[h.symbol] = h;
+    fresh.add(h.symbol);
+    return { symbol: h.symbol };
+  }));
   const got = raw.filter((r) => !r.error).length;
   if (got < WATCHLIST.length * MIN_COVERAGE && (!data || data.noDividends)) {
     yahooDownAt = Date.now();
@@ -206,11 +216,15 @@ async function fullRefresh() {
   }
   const analyst = await ratings;
   const now = Date.now();
-  const series = { SPY: { ...spy, checkedAt: now } };
-  for (const r of raw) {
-    // a failed download keeps the previous history; the next refresh tries again
-    if (!r.error) series[r.symbol] = { ...r, checkedAt: now };
-    else if (data?.series[r.symbol] && !data.noDividends) series[r.symbol] = data.series[r.symbol];
+  let series;
+  if (held) {
+    // a failed download has kept the previous history; the next refresh tries again
+    series = held;
+    series.SPY = { ...spy, checkedAt: now };
+    for (const sym of fresh) series[sym].checkedAt = now;
+  } else {
+    series = { SPY: { ...spy, checkedAt: now } };
+    for (const r of raw) if (!r.error) series[r.symbol] = { ...r, checkedAt: now };
   }
   // mostly failed: not a refresh, so come back for it soon
   const enough = got >= WATCHLIST.length * MIN_COVERAGE;
@@ -366,7 +380,8 @@ async function train(key) {
   const analyst = data.analyst;
   const stocks = usableStocks();
   const market = E.prepMarket(data.series.SPY);
-  const ctx = E.prepare(stocks, market, analyst.bySymbol, SECTOR_BY_SYMBOL);
+  // a year of days at a time: every stock's features for ten years at once is the most memory the app would hold
+  const ctx = E.prepareLazy(stocks, market, analyst.bySymbol, SECTOR_BY_SYMBOL);
   const { model, validation } = await E.fitAsync(ctx);
   trained = {
     key: analyst === data.analyst ? key : null, // ratings arrived meanwhile: train again next time

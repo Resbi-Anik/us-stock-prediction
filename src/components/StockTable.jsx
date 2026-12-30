@@ -13,6 +13,7 @@ import { alpha, useTheme } from "@mui/material/styles";
 import { fmtPct, fmtPrice, fmtPriceShort, riskMeta, analystMeta, newsMeta, estimatesMeta, targetUpside, runUp, fell } from "../format.js";
 import { deltaColor } from "../theme.js";
 import { MoveMarks } from "./MoveMarks.jsx";
+import NextRows, { useBatch } from "./NextRows.jsx";
 
 const num = { fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" };
 const wide = { display: { "@": "none", "@840": "table-cell" } }; // columns dropped where the table is narrow
@@ -109,6 +110,9 @@ export default function StockTable({ stocks, showShariah = true, selected, onSel
     });
   }, [stocks, sort]);
 
+  // drawn a batch at a time: every row of a long table at once is slow to sort and to scroll on a phone
+  const { shown, left, more } = useBatch(sorted.length, selected ? sorted.findIndex((s) => s.symbol === selected) : -1);
+
   const onSort = (col) =>
     setSort((s) => (s.key === col.key ? { key: col.key, dir: s.dir === "asc" ? "desc" : "asc" } : { key: col.key, dir: col.dir || "desc" }));
 
@@ -153,7 +157,7 @@ export default function StockTable({ stocks, showShariah = true, selected, onSel
           </TableRow>
         </TableHead>
         <TableBody>
-          {sorted.map((s) => (
+          {(left > 0 ? sorted.slice(0, shown) : sorted).map((s) => (
             <TableRow key={s.symbol} hover selected={s.symbol === selected} onClick={() => onSelect?.(s.symbol)} sx={{ cursor: "pointer", "&:last-child td": { border: 0 } }}>
               {columns.map((c) =>
                 c.key === "symbol" ? (
@@ -185,6 +189,13 @@ export default function StockTable({ stocks, showShariah = true, selected, onSel
               )}
             </TableRow>
           ))}
+          {left > 0 && (
+            <TableRow>
+              <TableCell colSpan={columns.length} sx={{ p: "0 !important", border: 0 }}>
+                <NextRows left={left} onMore={more} sx={{ position: "sticky", left: 0, width: "auto" }} />
+              </TableCell>
+            </TableRow>
+          )}
           {sorted.length === 0 && (
             <TableRow>
               <TableCell colSpan={columns.length} sx={{ color: "text.secondary", py: 3, textAlign: "center" }}>

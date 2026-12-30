@@ -165,7 +165,15 @@ async function quoteSummary(symbol, modules) {
 
 // ---------- price history ----------
 
-const isoDay = (tsSec) => new Date(tsSec * 1000).toISOString().slice(0, 10);
+// one string a day, shared by every stock's history: 250 ten-year histories would
+// otherwise each keep their own copy of the same 2,500 dates
+const DAY_NAMES = new Map();
+function isoDay(tsSec) {
+  const day = Math.floor(tsSec / 86400);
+  let name = DAY_NAMES.get(day);
+  if (!name) DAY_NAMES.set(day, (name = new Date(tsSec * 1000).toISOString().slice(0, 10)));
+  return name;
+}
 
 /**
  * Daily bars for one symbol.

@@ -275,3 +275,21 @@ test("training in pieces gives the same model as training in one go", async () =
   const ctx = () => E.prepare(stocks, E.prepMarket(spy), null, sectors);
   assert.equal(JSON.stringify(await E.fitAsync(ctx())), JSON.stringify(E.fit(ctx())));
 });
+
+test("training a year of days at a time gives the same model as holding every day at once", () => {
+  const { stocks, spy, sectors } = synthetic({ nBars: 1700 });
+  // real histories are ragged: one stock listed late, one that missed some days
+  const late = { ...stocks[3] };
+  for (const k of ["dates", "closes", "adj", "volumes"]) late[k] = late[k].slice(700);
+  const gappy = { ...stocks[5] };
+  for (const k of ["dates", "closes", "adj", "volumes"]) gappy[k] = gappy[k].filter((_, i) => i < 900 || i > 915);
+  const list = stocks.map((s, q) => (q === 3 ? late : q === 5 ? gappy : s));
+  const market = E.prepMarket(spy);
+  const whole = E.fit(E.prepare(list, market, null, sectors));
+  const paged = E.fit(E.prepareLazy(list, market, null, sectors));
+  assert.equal(paged.model.trainedRows, whole.model.trainedRows);
+  assert.equal(paged.model.trainedFrom, whole.model.trainedFrom);
+  paged.model.w.forEach((w, j) => assert.ok(Math.abs(w - whole.model.w[j]) < 1e-9, `weight ${j}: ${w} vs ${whole.model.w[j]}`));
+  paged.model.volW.forEach((w, j) => assert.ok(Math.abs(w - whole.model.volW[j]) < 1e-6, `volatility weight ${j}`));
+  assert.equal(JSON.stringify(paged.validation), JSON.stringify(whole.validation));
+});

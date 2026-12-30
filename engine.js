@@ -40,7 +40,7 @@
  *   Each of these is a standard "stronger" technique; none ranked better
  *   out-of-sample than the ridge above, so none is used:
  *    - gradient-boosted trees (depth 3-4, 100-150 trees): IC 0.000-0.009;
- *    - training on ~450 S&P 500 names instead of the 126 shown: IC 0.020;
+ *    - training on ~450 S&P 500 names instead of the 126 then shown: IC 0.020;
  *    - averaging models trained on 5/10/21/63-day horizons: IC 0.025;
  *    - market-regime interaction terms: IC up slightly, significance down;
  *    - post-earnings drift from ~40,000 dated EPS surprises and the price
@@ -75,6 +75,7 @@ const VOL_WINDOWS = [5, 20, 60, 120, 250]; // days of history the volatility for
 const VOL_D = VOL_WINDOWS.length + 2; // + a constant + how stressed the market is
 const VOL_LAMBDA = 1e-6;
 const VOL_MIN_ROWS = 5000; // with fewer examples the plain average is used
+const VOL_NOISE = 1e-7; // a daily volatility this small is arithmetic residue, not a measurement
 const REGIME_VOL_BARS = 20; // market volatility window for the risk gauge
 const REGIME_LOOKBACK = 252; // ... ranked against its own past year
 const VOL_FLOOR = 0.004; // daily-vol floor when risk-scaling the training target
@@ -619,12 +620,79 @@ function prepare(stocks, market, analystBySym, sectorOf, opts = {}) {
       mom5: f.mom5,
       mom20: f.mom20,
       barOfT,
-      evs: prepEvents(analystBySym ? analystBySym[s.symbol] : null, s.splits),
+      evs: opts.evsOf ? opts.evsOf(s.symbol) : prepEvents(analystBySym ? analystBySym[s.symbol] : null, s.splits),
     };
   });
   const covered = members.filter((m) => m.evs.length >= 10).length;
   const hasAnalyst = members.length > 0 && covered / members.length >= ANALYST_MIN_SHARE;
   return { members, market, T, features: TECH_FEATURES, hasAnalyst, analystCovered: covered };
+}
+
+/**
+ * The same inputs as prepare(), for training only, without building anything
+ * yet: fit() then builds the features one stretch of days at a time (see
+ * pages). Ten years of features for every stock at once is by far the most
+ * memory the app ever holds; a year at a time is a quarter of it, and the
+ * result is the same.
+ */
+function prepareLazy(stocks, market, analystBySym, sectorOf) {
+  const evs = new Map(stocks.map((s) => [s.symbol, prepEvents(analystBySym ? analystBySym[s.symbol] : null, s.splits)]));
+  const covered = stocks.filter((s) => evs.get(s.symbol).length >= 10).length;
+  return {
+    lazy: true, stocks, market, sectorOf, evs,
+    T: market.dates.length,
+    features: TECH_FEATURES,
+    hasAnalyst: stocks.length > 0 && covered / stocks.length >= ANALYST_MIN_SHARE,
+    analystCovered: covered,
+  };
+}
+
+/** First index of a sorted list that is not below x (the list's length when all are). */
+function lowerBound(sorted, x) {
+  let lo = 0, hi = sorted.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (sorted[mid] < x) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/**
+ * What fit() walks through: stretches of market days [from, to) of a prepared
+ * context whose day 0 is market day `off`. A context from prepare() is one
+ * stretch, the whole of it. One from prepareLazy() comes a page at a time: each
+ * stock cut to the page's days, the bars before them that the first day's
+ * features need, and the bars after them that the last day's outcome needs.
+ */
+function* pages(ctx, tEnd) {
+  if (!ctx.lazy) {
+    yield { ctx, off: 0, from: 0, to: tEnd };
+    return;
+  }
+  const { market, stocks } = ctx;
+  for (let g0 = 0; g0 < tEnd; g0 += PAGE_DAYS) {
+    const g1 = Math.min(tEnd, g0 + PAGE_DAYS);
+    const first = market.dates[g0], last = market.dates[g1 - 1];
+    let start = g0; // the earliest market day any stock's warm-up reaches back to
+    const cut = [];
+    for (const s of stocks) {
+      const a = lowerBound(s.dates, first);
+      let b = lowerBound(s.dates, last);
+      if (b < s.dates.length && s.dates[b] === last) b++;
+      if (a >= b) continue; // no bar of this stock in the page
+      const from = Math.max(0, a - PAGE_WARMUP);
+      const to = Math.min(s.dates.length, b + HORIZON + 1); // + what the last day is judged against, also bought a day late
+      start = Math.min(start, lowerBound(market.dates, s.dates[from]));
+      const part = (v) => v && v.slice(from, to);
+      cut.push({ ...s, dates: part(s.dates), closes: part(s.closes), adj: part(s.adj), lows: part(s.lows), volumes: part(s.volumes) });
+    }
+    const span = (v) => v && v.slice(start, g1);
+    const pageMarket = prepMarket({ dates: span(market.dates), adj: span(market.adj), closes: span(market.closes), lows: span(market.lows) });
+    const page = prepare(cut, pageMarket, null, ctx.sectorOf, { evsOf: (symbol) => ctx.evs.get(symbol) });
+    page.hasAnalyst = ctx.hasAnalyst; // decided once, over every stock
+    yield { ctx: page, off: start, from: g0 - start, to: g1 - start };
+  }
 }
 
 /** Start of the US regular session on an ISO date, in ms (13:30 UTC ≈ 9:30 ET). */
@@ -748,7 +816,8 @@ function volInputs(m, i, market, t) {
   x[0] = 1;
   for (let k = 0; k < VOL_WINDOWS.length; k++) {
     const v = m.vols[k][i];
-    if (!(v > 0)) return null;
+    // a week of unchanged prices leaves rounding noise, which is not a volatility
+    if (!(v > VOL_NOISE)) return null;
     x[k + 1] = Math.log(v);
   }
   x[VOL_D - 1] = stress;
@@ -879,6 +948,8 @@ function tallyDay(tally, t, fold, sc, lab, uniPath) {
 }
 
 const FIT_CHUNK_DAYS = 10;
+const PAGE_DAYS = 252; // paged training builds the features of this many days at a time
+const PAGE_WARMUP = 420; // bars before a page that its first day's features need (the longest window is ~273)
 
 /** Train and measure in one go (see fitSteps). */
 function fit(ctx) {
@@ -912,30 +983,22 @@ async function fitAsync(ctx) {
  * adopted for the live rank if it ranked at least as well out-of-sample.
  */
 function* fitSteps(ctx) {
-  const { members, market, T, features } = ctx;
+  const { market, T, features } = ctx;
   const D = features.length;
 
-  let tStart = -1;
-  for (let t = 0; t < T && tStart < 0; t++) {
-    let c = 0;
-    for (const m of members) {
-      const i = m.barOfT[t];
-      if (i >= 0 && m.ok[i]) c++;
-    }
-    if (c >= MIN_NAMES) tStart = t;
-  }
-  if (tStart < 0) throw new Error("not enough history to build features");
-
   const tLab = T - HORIZON; // days t < tLab have a realised forward return
-  const nFolds = Math.max(
-    0,
-    Math.min(MAX_FOLDS, Math.floor((tLab - tStart - MIN_TRAIN_BARS) / FOLD_BARS))
-  );
+  // the test years are laid out once the first day with enough stocks is known
+  let tStart = -1;
+  let nFolds = 0;
   const foldStart = (f) => tLab - (nFolds - f) * FOLD_BARS; // f = 0..nFolds-1
   const foldOf = (t) =>
     nFolds && t >= foldStart(0) && t < tLab ? Math.floor((t - foldStart(0)) / FOLD_BARS) : -1;
   const solveAt = new Map(); // market bar -> fold whose weights are solved there
-  for (let f = 0; f < nFolds; f++) solveAt.set(foldStart(f) - HORIZON, f);
+  const startAt = (t) => {
+    tStart = t;
+    nFolds = Math.max(0, Math.min(MAX_FOLDS, Math.floor((tLab - tStart - MIN_TRAIN_BARS) / FOLD_BARS)));
+    for (let f = 0; f < nFolds; f++) solveAt.set(foldStart(f) - HORIZON, f);
+  };
 
   const acc = ridgeAccumulator(D);
   const foldW = [];
@@ -953,107 +1016,122 @@ function* fitSteps(ctx) {
   // horizon, in units of predicted sigma, plus how often a dip still ended up
   const dips = { z: [], n: 0, dipped: 0, dippedUp: 0 };
 
-  for (let t = tStart; t < tLab; t++) {
-    if (t % FIT_CHUNK_DAYS === 0) yield; // a safe place to pause
-    // purge: weights for a test year use only labels realised before it starts
-    if (solveAt.has(t)) {
-      foldW[solveAt.get(t)] = acc.solve(RIDGE_LAMBDA);
-      volFoldW[solveAt.get(t)] = solveVol();
-    }
-    const cs = crossSection(ctx, t);
-    if (!cs) continue;
-
-    // forward returns + sector-relative / market-relative labels
-    const lab = []; // rows with a realised forward return
-    for (let r = 0; r < cs.si.length; r++) {
-      const m = members[cs.si[r]];
-      const i = cs.bar[r];
-      const a = m.stock.adj;
-      if (i + HORIZON >= a.length) continue;
-      // how much it really moved from day to day over the horizon
-      let s = 0, s2 = 0;
-      for (let j = i + 1; j <= i + HORIZON; j++) {
-        const lr = Math.log(a[j] / a[j - 1]);
-        s += lr; s2 += lr * lr;
+  // t is the market day; tl is the same day counted within the stretch in hand
+  for (const page of pages(ctx, tLab)) {
+    const { members, market: pageMarket } = page.ctx;
+    for (let tl = page.from; tl < page.to; tl++) {
+      const t = tl + page.off;
+      if (tStart < 0) {
+        let c = 0;
+        for (const m of members) {
+          const i = m.barOfT[tl];
+          if (i >= 0 && m.ok[i]) c++;
+        }
+        if (c < MIN_NAMES) continue;
+        startAt(t);
       }
-      lab.push({
-        r, m, i,
-        fwd: a[i + HORIZON] / a[i] - 1,
-        fwd1: i + 1 + HORIZON < a.length ? a[i + 1 + HORIZON] / a[i + 1] - 1 : null, // bought a day late
-        fut: Math.sqrt(Math.max(0, s2 / HORIZON - (s / HORIZON) ** 2)),
-      });
-    }
-    if (lab.length < MIN_NAMES) continue;
-    const mkt = mean(lab.map((e) => e.fwd));
-    const sSum = {}, sCnt = {};
-    for (const e of lab) {
-      sSum[e.m.sector] = (sSum[e.m.sector] || 0) + e.fwd;
-      sCnt[e.m.sector] = (sCnt[e.m.sector] || 0) + 1;
-    }
-    for (const e of lab) {
-      e.rel =
-        e.fwd - (sCnt[e.m.sector] >= MIN_SECTOR_PEERS ? sSum[e.m.sector] / sCnt[e.m.sector] : mkt);
-      e.vsMkt = e.fwd - mkt;
-    }
-    // Training target: rank of the sector-relative return PER UNIT OF RISK, so
-    // a volatile stock must out-earn a calm one proportionally to rank as high.
-    const yRank = rankNorm(lab.map((e) => e.rel / Math.max(VOL_FLOOR, e.m.vol60[e.i])));
+      if (t % FIT_CHUNK_DAYS === 0) yield; // a safe place to pause
+      // purge: weights for a test year use only labels realised before it starts
+      if (solveAt.has(t)) {
+        foldW[solveAt.get(t)] = acc.solve(RIDGE_LAMBDA);
+        volFoldW[solveAt.get(t)] = solveVol();
+      }
+      const cs = crossSection(page.ctx, tl);
+      if (!cs) continue;
 
-    const fold = foldOf(t);
-    if (fold >= 0 && foldW[fold]) {
-      const w = foldW[fold];
-      const sc = lab.map((e) => dot(w, cs.Z[e.r]));
-      const uniPath = heldPath(lab);
-      const volW = volFoldW[fold] || null;
-      predictVols(volW, lab, market, t).forEach((v, q) => (lab[q].sig = v));
-      const sigmaOf = (e) => e.sig;
-      const tierOf = riskTierer(lab.map(sigmaOf).filter((v) => v > 0));
-      tallyDay(tModel, t, fold, sc, lab, uniPath);
-      if (tBlend) {
-        const pm = rankNorm(sc);
-        tallyDay(
-          tBlend, t, fold,
-          lab.map((e, q) => (1 - ANALYST_BLEND) * pm[q] + ANALYST_BLEND * cs.A[e.r]),
-          lab, uniPath
-        );
+      // forward returns + sector-relative / market-relative labels
+      const lab = []; // rows with a realised forward return
+      for (let r = 0; r < cs.si.length; r++) {
+        const m = members[cs.si[r]];
+        const i = cs.bar[r];
+        const a = m.stock.adj;
+        if (i + HORIZON >= a.length) continue;
+        // how much it really moved from day to day over the horizon
+        let s = 0, s2 = 0;
+        for (let j = i + 1; j <= i + HORIZON; j++) {
+          const lr = Math.log(a[j] / a[j - 1]);
+          s += lr; s2 += lr * lr;
+        }
+        lab.push({
+          r, m, i,
+          fwd: a[i + HORIZON] / a[i] - 1,
+          fwd1: i + 1 + HORIZON < a.length ? a[i + 1 + HORIZON] / a[i + 1] - 1 : null, // bought a day late
+          fut: Math.sqrt(Math.max(0, s2 / HORIZON - (s / HORIZON) ** 2)),
+        });
+      }
+      if (lab.length < MIN_NAMES) continue;
+      const mkt = mean(lab.map((e) => e.fwd));
+      const sSum = {}, sCnt = {};
+      for (const e of lab) {
+        sSum[e.m.sector] = (sSum[e.m.sector] || 0) + e.fwd;
+        sCnt[e.m.sector] = (sCnt[e.m.sector] || 0) + 1;
       }
       for (const e of lab) {
-        upN++;
-        if (e.fwd > 0) upCount++;
-        // volatility forecast vs what actually happened next
-        const pred = sigmaOf(e);
-        if (!(pred > 0)) continue;
-        const a = e.m.stock.adj;
-        let worst = 0;
-        for (let j = e.i + 1; j <= e.i + HORIZON; j++) {
-          const below = lowAdj(e.m.stock, j) / a[e.i] - 1; // the day's low, not its close
-          if (below < worst) worst = below;
+        e.rel =
+          e.fwd - (sCnt[e.m.sector] >= MIN_SECTOR_PEERS ? sSum[e.m.sector] / sCnt[e.m.sector] : mkt);
+        e.vsMkt = e.fwd - mkt;
+      }
+      // Training target: rank of the sector-relative return PER UNIT OF RISK, so
+      // a volatile stock must out-earn a calm one proportionally to rank as high.
+      const yRank = rankNorm(lab.map((e) => e.rel / Math.max(VOL_FLOOR, e.m.vol60[e.i])));
+
+      const fold = foldOf(t);
+      if (fold >= 0 && foldW[fold]) {
+        const w = foldW[fold];
+        const sc = lab.map((e) => dot(w, cs.Z[e.r]));
+        const uniPath = heldPath(lab);
+        const volW = volFoldW[fold] || null;
+        predictVols(volW, lab, pageMarket, tl).forEach((v, q) => (lab[q].sig = v));
+        const sigmaOf = (e) => e.sig;
+        const tierOf = riskTierer(lab.map(sigmaOf).filter((v) => v > 0));
+        tallyDay(tModel, t, fold, sc, lab, uniPath);
+        if (tBlend) {
+          const pm = rankNorm(sc);
+          tallyDay(
+            tBlend, t, fold,
+            lab.map((e, q) => (1 - ANALYST_BLEND) * pm[q] + ANALYST_BLEND * cs.A[e.r]),
+            lab, uniPath
+          );
         }
-        dips.n++;
-        if (worst <= -DIP_THRESHOLD) {
-          dips.dipped++;
-          if (e.fwd > 0) dips.dippedUp++;
-        }
-        const fut = e.fut;
-        if (!(fut > 0)) continue;
-        addVolPair(volPairs, pred, fut);
-        const plain = 0.5 * (e.m.vol20[e.i] + e.m.vol60[e.i]);
-        if (plain > 0) addVolPair(volPlain, plain, fut);
-        if (t % 3 === 0) {
-          const tier = tierOf(pred);
-          absZ.push({ tier, z: Math.abs(e.fwd) / (pred * Math.sqrt(HORIZON)) });
-          dips.z.push({ tier, z: -worst / (pred * Math.sqrt(HORIZON)) });
+        for (const e of lab) {
+          upN++;
+          if (e.fwd > 0) upCount++;
+          // volatility forecast vs what actually happened next
+          const pred = sigmaOf(e);
+          if (!(pred > 0)) continue;
+          const a = e.m.stock.adj;
+          let worst = 0;
+          for (let j = e.i + 1; j <= e.i + HORIZON; j++) {
+            const below = lowAdj(e.m.stock, j) / a[e.i] - 1; // the day's low, not its close
+            if (below < worst) worst = below;
+          }
+          dips.n++;
+          if (worst <= -DIP_THRESHOLD) {
+            dips.dipped++;
+            if (e.fwd > 0) dips.dippedUp++;
+          }
+          const fut = e.fut;
+          if (!(fut > 0)) continue;
+          addVolPair(volPairs, pred, fut);
+          const plain = 0.5 * (e.m.vol20[e.i] + e.m.vol60[e.i]);
+          if (plain > 0) addVolPair(volPlain, plain, fut);
+          if (t % 3 === 0) {
+            const tier = tierOf(pred);
+            absZ.push({ tier, z: Math.abs(e.fwd) / (pred * Math.sqrt(HORIZON)) });
+            dips.z.push({ tier, z: -worst / (pred * Math.sqrt(HORIZON)) });
+          }
         }
       }
-    }
 
-    for (let q = 0; q < lab.length; q++) acc.add(cs.Z[lab[q].r], yRank[q]);
-    for (const e of lab) {
-      if (!(e.fut > 0)) continue;
-      const x = volInputs(e.m, e.i, market, t);
-      if (x) volAcc.add(x, Math.log(e.fut));
+      for (let q = 0; q < lab.length; q++) acc.add(cs.Z[lab[q].r], yRank[q]);
+      for (const e of lab) {
+        if (!(e.fut > 0)) continue;
+        const x = volInputs(e.m, e.i, pageMarket, tl);
+        if (x) volAcc.add(x, Math.log(e.fut));
+      }
     }
   }
+  if (tStart < 0) throw new Error("not enough history to build features");
 
   const w = acc.solve(RIDGE_LAMBDA);
   const volW = solveVol();
@@ -1486,7 +1564,7 @@ module.exports = {
   rankNorm, spearman, solve, tStat, quantile, isotonic, interpDeciles,
   // pipeline
   prepMarket, featureSeries, gradeScore, prepEvents, analystSnapshot,
-  prepare, crossSection, fit, scoreLive, sessionOpenMs, predictVols,
+  prepare, prepareLazy, crossSection, fit, scoreLive, sessionOpenMs, predictVols,
   marketRegime, regimeStats, riskTierer, monthlyStats,
   BASKET_N,
   BASKET_KEEP,
