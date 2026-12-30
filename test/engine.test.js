@@ -141,6 +141,18 @@ test("fit recovers a planted cross-sectional signal out-of-sample", () => {
   assert.ok(v.basket.pickLost10Pct <= v.basket.pickLostPct && v.basket.pickLostPct <= 100);
   assert.ok(v.basket.maxDrawdownPct <= 0 && v.basket.worstMonthPct <= v.basket.avgPct);
   assert.ok(v.basket.turnoverPct >= 0 && v.basket.turnoverPct <= 100);
+  // the same test at dearer trades: each step leaves less, in proportion to the cost, down to nothing at the break-even cost
+  const b = v.basket;
+  assert.equal(b.costBps, 10);
+  assert.deepEqual(b.atCost.map((c) => c.costBps), [25, 50, 100, 200]);
+  const at = Object.fromEntries([b, ...b.atCost].map((c) => [c.costBps, c]));
+  assert.ok(at[25].excessPct < b.excessPct && at[200].excessPct < at[100].excessPct);
+  assert.ok(at[200].lossMonthsPct >= b.lossMonthsPct && at[200].maxDrawdownPct <= b.maxDrawdownPct);
+  const perBp = (at[100].excessPct - at[200].excessPct) / 100;
+  assert.ok(Math.abs((b.excessPct - at[25].excessPct) / 15 - perBp) < 0.002, "the cost is taken off in proportion");
+  assert.ok(Math.abs(b.excessPct - perBp * (b.breakEvenCostPct * 100 - 10)) < 0.05, "nothing is left at the break-even cost");
+  // fewer trades: the patient basket loses less to a dearer trade
+  assert.ok(b.keep.excessPct - at[200].keep.excessPct < b.excessPct - at[200].excessPct);
   // market-risk gauge: three states that partition the history
   const shares = ["calm", "normal", "stressed"].map((r) => v.regime[r].sharePct);
   assert.ok(Math.abs(shares.reduce((a, b) => a + b, 0) - 100) <= 2);

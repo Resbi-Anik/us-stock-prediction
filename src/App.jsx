@@ -32,7 +32,7 @@ import { MoveNotes } from "./components/MoveMarks.jsx";
 import NewsCard from "./components/NewsCard.jsx";
 import { dayLabel, marketStateLabel } from "./format.js";
 import StockSearch from "./components/StockSearch.jsx";
-import { basketPicks, mixedRisk, patientOf, shared, testedOrder } from "./basket.js";
+import { atCost, basketPicks, mixedRisk, patientOf, shared, testedOrder } from "./basket.js";
 import { rankAndTier, buildSummary, searchStocks } from "./summary.js";
 import { saved } from "./saved.js";
 import More from "./components/More.jsx";
@@ -118,6 +118,12 @@ export default function App({ mode, onToggleMode, user, onSignOut, onSignedOut }
   const [shariahOnly, setShariahOnly] = useState(
     () => saved.get("shariahOnly") === "1",
   );
+  // what a trade costs this reader, in hundredths of a percent: the basket test is shown at it (null: as tested)
+  const [costBps, setCostBps] = useState(() => Number(saved.get("costBps")) || null);
+  const chooseCost = (bps) => {
+    saved.set("costBps", String(bps));
+    setCostBps(bps);
+  };
   const [selected, setSelected] = useState(() => window.history.state?.detail || null); // symbol shown in the detail dialog
   const [view, setView] = useState("picks"); // which stocks the side list shows: "picks" or "all"
   const [weakest, setWeakest] = useState(false); // the whole ranking from its other end
@@ -283,7 +289,7 @@ export default function App({ mode, onToggleMode, user, onSignOut, onSignedOut }
   }, [gone]);
 
   // the tested routine, applied to what is held: looked at a month after buying, kept while it still ranks high
-  const basket = data?.model.basket;
+  const basket = useMemo(() => atCost(data?.model.basket, costBps), [data?.model.basket, costBps]);
   const rule = basket ? { horizon: data.horizonDays, keepTop: patientOf(basket)?.top ?? basket.n } : null;
   const holdingPlan = useMemo(
     () => holdings && plan(holdings, testedOrder(ranked).map((s) => s.symbol), rule && { horizon: rule.horizon, keepTop: rule.keepTop }),
@@ -417,7 +423,7 @@ export default function App({ mode, onToggleMode, user, onSignOut, onSignedOut }
     </Typography>
   );
 
-  const found = data ? basketPicks(ranked, data.model.basket) : null;
+  const found = data ? basketPicks(ranked, basket) : null;
   const search = data && <StockSearch query={query} onQuery={setQuery} stocks={ranked} all={data.stocks} failed={data.failed} onSelect={openDetail} />;
   const shariahSwitch = (
     <Box component="label" sx={{ flex: "0 1 auto", minHeight: { xs: 44, md: comparing ? 44 : 36 }, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1, cursor: "pointer" }}>
@@ -465,7 +471,7 @@ export default function App({ mode, onToggleMode, user, onSignOut, onSignedOut }
 
   const briefing = data && (
     <>
-      <Briefing found={found} basket={data.model.basket} filtered={shariahOnly} look={data.reviewDay && { buyDay: data.buyDay, reviewDay: data.reviewDay, days: data.horizonDays }} />
+      <Briefing found={found} basket={basket} onCost={chooseCost} filtered={shariahOnly} look={data.reviewDay && { buyDay: data.buyDay, reviewDay: data.reviewDay, days: data.horizonDays }} />
       <Holdings
         plan={holdingPlan}
         rule={rule}
@@ -502,7 +508,7 @@ export default function App({ mode, onToggleMode, user, onSignOut, onSignedOut }
         </Box>
         <Box sx={{ gridColumn: { "@1400": "span 2" }, gridTemplateColumns: { "@1400": "repeat(2, minmax(0, 1fr))" }, columnGap: 5 }}>
           <ModelReliabilityCard model={data.model} fresh={data.freshInfo} study={data.news?.study} filings={data.filings} track={data.trackRecord} />
-          <TrackRecordCard track={data.trackRecord} horizonDays={data.horizonDays} />
+          <TrackRecordCard track={{ ...data.trackRecord, basket: atCost(data.trackRecord.basket, costBps) }} horizonDays={data.horizonDays} />
         </Box>
       </Box>
       {footer}

@@ -344,7 +344,11 @@ planted signal out-of-sample, and reports *no* edge on pure noise.
   on its own lost money. A stock that just fell 10% or more in a day or a week is
   marked ▼ in the list, the table and its details (a fall can lift the rank by
   itself, and the model cannot see the reason); one already up 10% or more is
-  marked ▲.
+  marked ▲. **What a trade costs you** can be set to 0.1% (as tested), 0.25%,
+  0.5%, 1% or 2% of the amount: the test's figures, the live track record's
+  basket and the advice on what to keep are then counted with that cost, and
+  the page says at what cost nothing was left of the advantage. The choice
+  stays in the browser.
 - **What you hold** — the stocks you marked as bought (open a stock and choose
   *I bought this*, or mark all the picks at once), each with the day and price,
   what it has done since beside the average stock, its place in the tested
@@ -362,6 +366,12 @@ planted signal out-of-sample, and reports *no* edge on pure noise.
   less than a month apart overlap and are not more evidence. Each day keeps the last
   ranking made while the market was open. One first seen after the close is
   scored from the next day's close, the first price anyone could have paid.
+  Each day also says how it was ranked. Only the days ranked as stocks are
+  ranked now, from nearly the same list of stocks (nine in ten shared), are
+  scored: change the list or the ranking and the record starts again, with the
+  other days counted as left out. The ranking is named by its features and
+  settings (`RANKING_ID` in `engine.js`); raise `RANKING_REVISION` there by
+  hand after a change those do not show.
 - **Stock list** — the top picks, or all stocks by rank in fifths (strongest or
   weakest first), drawn 50 rows at a time as you scroll. Each row has the price and day change, a sparkline, results
   due within two weeks, and a mark when the stock just fell or has already
@@ -763,7 +773,9 @@ its password: whoever registered someone else's address first gains nothing.
   constants at the top of `engine.js` (`HORIZON`, `FOLD_BARS`, `MAX_FOLDS`,
   `RIDGE_LAMBDA`, `ANALYST_BLEND`).
 - **Basket size, how long a pick is kept, volatility windows:** `BASKET_N`,
-  `BASKET_KEEP`, `VOL_WINDOWS` in `engine.js`.
+  `BASKET_KEEP`, `VOL_WINDOWS` in `engine.js`. The cost of a trade the test
+  uses is `BASKET_COST`, and the others a reader can choose are
+  `BASKET_OTHER_COSTS`.
 - **Live-adjustment weight and group size:** `LIVE_TILT` (default 0.15; set 0 to rank
   on validated layers only) in `server.js`, and
   `TIER_QUANTILE` in both `server.js` and `src/summary.js`.

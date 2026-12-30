@@ -70,6 +70,7 @@ const ANALYST_MIX = { upside: 0.7, consensus: 0.3 }; // inside the analyst perce
 const DIP_THRESHOLD = 0.03; // a "dip after buying" = 3% below the entry price
 const BASKET_N = 10; // size of the back-tested top-picks basket
 const BASKET_COST = 0.001; // trading cost per side on the names replaced each month
+const BASKET_OTHER_COSTS = [0.0025, 0.005, 0.01, 0.02]; // the basket test is also worked out at these
 const BASKET_KEEP = 30; // the patient basket keeps a pick while it ranks this high
 const VOL_WINDOWS = [5, 20, 60, 120, 250]; // days of history the volatility forecast reads
 const VOL_D = VOL_WINDOWS.length + 2; // + a constant + how stressed the market is
@@ -110,6 +111,18 @@ const TECH_FEATURES = [
   { key: "resMom", label: "Market-adjusted momentum", hi: "Stronger than the market explains, against peers", lo: "Weaker than the market explains, against peers" },
 ];
 const TECH_D = TECH_FEATURES.length;
+
+// Names the way stocks are ranked. The live track record (track.js) counts only
+// the days ranked this way, so a change to any of these starts that record
+// again. Raise the revision by hand when the ranking changes in a way the rest
+// does not show: a feature worked out differently, another live adjustment.
+const RANKING_REVISION = 1;
+const RANKING_ID = (() => {
+  const text = JSON.stringify([RANKING_REVISION, HORIZON, RIDGE_LAMBDA, ANALYST_BLEND, ANALYST_MIX, TECH_FEATURES.map((f) => f.key)]);
+  let h = 0x811c9dc5; // FNV-1a: short, and the same on every machine
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+  return (h >>> 0).toString(16).padStart(8, "0");
+})();
 const F = Object.fromEntries(TECH_FEATURES.map((f, i) => [f.key, i]));
 
 // ---------- indicator series (all O(n)) ----------
@@ -1330,13 +1343,6 @@ function summariseDips(d) {
 function summariseBasket(tally, market) {
   const days = tally.days;
   if (days.length < HORIZON * 12) return null;
-  const all = { b: [], u: [], s: [] };
-  const dd = { b: [], u: [], s: [] };
-  const turn = [];
-  const ts = [];
-  let months = 0;
-  const late = { x: [], ts: [] }; // the same basket bought at the next close
-  const keep = { x: [], ts: [], turn: [] }; // picks kept while still in the top BASKET_KEEP
   // deepest fall from a peak on daily closes, not just at each month's end
   const drawdown = (held) => {
     let v = 1, peak = 1, worst = 0;
@@ -1350,11 +1356,14 @@ function summariseBasket(tally, market) {
     }
     return worst;
   };
+  // one run per start day, each month before costs and with the share of the
+  // basket that was traded: what it comes to depends on what a trade costs
+  const runs = [];
+  const turn = [];
+  const keepTurn = [];
   for (let ph = 0; ph < HORIZON; ph++) {
-    const b = [], u = [], s = [];
-    const held = { b: [], u: [], s: [] };
+    const run = { top: [], replaced: [], paths: [], u: [], s: [], uPaths: [], sPaths: [], late: [], kept: [], bought: [] };
     let prev = null;
-    const lateX = [], keepX = [];
     let kept = []; // what the patient basket holds
     for (let q = ph; q < days.length; q += HORIZON) {
       const d = days[q];
@@ -1364,7 +1373,8 @@ function summariseBasket(tally, market) {
         turn.push(replaced);
       }
       prev = new Set(d.top);
-      if (d.topRetLate != null) lateX.push(d.topRetLate - replaced * 2 * BASKET_COST - d.uniLate);
+      // the same basket bought at the next close
+      if (d.topRetLate != null) run.late.push({ ret: d.topRetLate, replaced, u: d.uniLate });
       // patient: what is still ranked high stays, the best of the rest fill the gaps
       const place = new Map(d.highSyms.map((sym, k) => [sym, k]));
       const next = kept.filter((sym) => place.has(sym));
@@ -1373,70 +1383,97 @@ function summariseBasket(tally, market) {
         if (!next.includes(sym)) next.push(sym);
       }
       const bought = next.filter((sym) => !kept.includes(sym)).length / next.length;
-      if (kept.length) keep.turn.push(bought);
+      if (kept.length) keepTurn.push(bought);
       kept = next;
-      keepX.push(mean(kept.map((sym) => d.highRet[place.get(sym)])) - bought * 2 * BASKET_COST - d.uni);
-      b.push(d.topRet - replaced * 2 * BASKET_COST);
-      u.push(d.uni);
-      s.push(market.adj[d.t + HORIZON] / market.adj[d.t] - 1);
-      held.b.push({ path: d.topPath, cost: replaced * 2 * BASKET_COST });
-      held.u.push({ path: d.uniPath });
-      held.s.push({ path: Array.from({ length: HORIZON }, (_, k) => market.adj[d.t + k + 1] / market.adj[d.t] - 1) });
+      run.kept.push(mean(kept.map((sym) => d.highRet[place.get(sym)])));
+      run.bought.push(bought);
+      run.top.push(d.topRet);
+      run.replaced.push(replaced);
+      run.paths.push(d.topPath);
+      run.u.push(d.uni);
+      run.s.push(market.adj[d.t + HORIZON] / market.adj[d.t] - 1);
+      run.uPaths.push({ path: d.uniPath });
+      run.sPaths.push({ path: Array.from({ length: HORIZON }, (_, k) => market.adj[d.t + k + 1] / market.adj[d.t] - 1) });
     }
-    if (ph === 0) months = b.length;
-    all.b.push(...b); all.u.push(...u); all.s.push(...s);
-    dd.b.push(drawdown(held.b)); dd.u.push(drawdown(held.u)); dd.s.push(drawdown(held.s));
-    const t = tStat(b.map((r, i) => r - u[i]));
-    if (t != null) ts.push(t);
-    for (const [to, x] of [[late, lateX], [keep, keepX]]) {
-      to.x.push(...x);
-      const tx = tStat(x);
-      if (tx != null) to.ts.push(tx);
-    }
+    runs.push(run);
   }
   const share = (a, f) => pctOf(a.filter(f).length / a.length, 0);
   const sd = (a) => {
     const m = mean(a);
     return Math.sqrt(a.reduce((x, v) => x + (v - m) ** 2, 0) / Math.max(1, a.length - 1));
   };
-  const excess = all.b.map((r, i) => r - all.u[i]);
+  const u = runs.flatMap((r) => r.u);
+  const s = runs.flatMap((r) => r.s);
+  /** Everything that depends on what a trade costs, a side, as a share of the amount traded. */
+  const figures = (cost) => {
+    const b = [], x = [], ts = [], dd = [];
+    const late = { x: [], ts: [] };
+    const keep = { x: [], ts: [] };
+    for (const r of runs) {
+      const net = r.top.map((ret, i) => ret - r.replaced[i] * 2 * cost);
+      const over = net.map((ret, i) => ret - r.u[i]);
+      b.push(...net);
+      x.push(...over);
+      dd.push(drawdown(r.paths.map((path, i) => ({ path, cost: r.replaced[i] * 2 * cost }))));
+      const t = tStat(over);
+      if (t != null) ts.push(t);
+      const lateX = r.late.map((l) => l.ret - l.replaced * 2 * cost - l.u);
+      const keepX = r.kept.map((ret, i) => ret - r.bought[i] * 2 * cost - r.u[i]);
+      for (const [to, xs] of [[late, lateX], [keep, keepX]]) {
+        to.x.push(...xs);
+        const tx = tStat(xs);
+        if (tx != null) to.ts.push(tx);
+      }
+    }
+    return {
+      costBps: Math.round(cost * 1e4),
+      avgPct: pctOf(mean(b)),
+      excessPct: pctOf(mean(x)), // vs simply owning every stock equally
+      excessT: roundTo(mean(ts), 1),
+      beatUniversePct: share(x, (v) => v > 0),
+      beatMarketPct: share(b.map((ret, i) => ret - s[i]), (v) => v > 0),
+      lossMonthsPct: share(b, (v) => v < 0),
+      volPct: pctOf(sd(b), 1),
+      worstMonthPct: pctOf(Math.min(...b), 0),
+      maxDrawdownPct: pctOf(mean(dd), 0),
+      worstDrawdownPct: pctOf(Math.min(...dd), 0), // from the unluckiest start day
+      // bought one day late, at the next close: does the advantage survive a real order?
+      late: late.x.length ? { excessPct: pctOf(mean(late.x)), excessT: roundTo(mean(late.ts), 1) } : null,
+      // a pick kept until it leaves the top `top`, instead of sold as soon as it leaves the top n
+      keep: keep.x.length
+        ? {
+            top: BASKET_KEEP,
+            excessPct: pctOf(mean(keep.x)),
+            excessT: roundTo(mean(keep.ts), 1),
+            beatUniversePct: share(keep.x, (v) => v > 0),
+            turnoverPct: keepTurn.length ? pctOf(mean(keepTurn), 0) : null,
+          }
+        : null,
+    };
+  };
+  const ddU = runs.map((r) => drawdown(r.uPaths));
+  const ddS = runs.map((r) => drawdown(r.sPaths));
+  // the cost a trade at which the advantage over the average stock is gone
+  const traded = mean(runs.flatMap((r) => r.replaced));
+  const gross = mean(runs.flatMap((r) => r.top.map((ret, i) => ret - r.u[i])));
   return {
     n: BASKET_N,
-    months, // non-overlapping months per start day
-    costBps: BASKET_COST * 1e4,
-    avgPct: pctOf(mean(all.b)),
-    universeAvgPct: pctOf(mean(all.u)),
-    marketAvgPct: pctOf(mean(all.s)),
-    excessPct: pctOf(mean(excess)), // vs simply owning every stock equally
-    excessT: roundTo(mean(ts), 1),
-    beatUniversePct: share(excess, (x) => x > 0),
-    beatMarketPct: share(all.b.map((r, i) => r - all.s[i]), (x) => x > 0),
-    lossMonthsPct: share(all.b, (x) => x < 0),
-    universeLossMonthsPct: share(all.u, (x) => x < 0),
-    volPct: pctOf(sd(all.b), 1),
-    universeVolPct: pctOf(sd(all.u), 1),
-    worstMonthPct: pctOf(Math.min(...all.b), 0),
-    universeWorstMonthPct: pctOf(Math.min(...all.u), 0),
-    maxDrawdownPct: pctOf(mean(dd.b), 0),
-    worstDrawdownPct: pctOf(Math.min(...dd.b), 0), // from the unluckiest start day
+    months: runs[0].top.length, // non-overlapping months per start day
+    ...figures(BASKET_COST),
+    universeAvgPct: pctOf(mean(u)),
+    marketAvgPct: pctOf(mean(s)),
+    universeLossMonthsPct: share(u, (v) => v < 0),
+    universeVolPct: pctOf(sd(u), 1),
+    universeWorstMonthPct: pctOf(Math.min(...u), 0),
     // one pick on its own
     pickLostPct: pctOf(mean(days.map((d) => d.topLost)), 0),
     pickLost10Pct: pctOf(mean(days.map((d) => d.topLost10)), 0),
-    universeMaxDrawdownPct: pctOf(mean(dd.u), 0),
-    marketMaxDrawdownPct: pctOf(mean(dd.s), 0),
+    universeMaxDrawdownPct: pctOf(mean(ddU), 0),
+    marketMaxDrawdownPct: pctOf(mean(ddS), 0),
     turnoverPct: turn.length ? pctOf(mean(turn), 0) : null,
-    // bought one day late, at the next close: does the advantage survive a real order?
-    late: late.x.length ? { excessPct: pctOf(mean(late.x)), excessT: roundTo(mean(late.ts), 1) } : null,
-    // a pick kept until it leaves the top `top`, instead of sold as soon as it leaves the top n
-    keep: keep.x.length
-      ? {
-          top: BASKET_KEEP,
-          excessPct: pctOf(mean(keep.x)),
-          excessT: roundTo(mean(keep.ts), 1),
-          beatUniversePct: share(keep.x, (x) => x > 0),
-          turnoverPct: keep.turn.length ? pctOf(mean(keep.turn), 0) : null,
-        }
-      : null,
+    breakEvenCostPct: gross > 0 && traded > 0 ? pctOf(gross / (2 * traded)) : 0,
+    // the same test at what a trade may cost a reader: the page shows the one they choose
+    atCost: BASKET_OTHER_COSTS.map(figures),
   };
 }
 
@@ -1569,5 +1606,7 @@ module.exports = {
   BASKET_N,
   BASKET_KEEP,
   BASKET_COST,
+  BASKET_OTHER_COSTS,
+  RANKING_ID,
   VOL_WINDOWS,
 };

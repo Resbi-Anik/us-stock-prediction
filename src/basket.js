@@ -6,6 +6,18 @@ export const testedOrder = (stocks) => [...stocks].sort((a, b) => b.validatedPct
 /** The patient basket of the test, when keeping a pick that slipped a little did at least as well: { top, excessPct, ... }, or null. */
 export const patientOf = (basket) => (basket?.keep?.excessPct >= basket?.excessPct ? basket.keep : null);
 
+/**
+ * A basket test as it comes out when a trade costs `costBps` hundredths of a
+ * percent: the server works it out at a few costs (atCost) beside the one it
+ * was tested with. `costs` lists them all. An unknown cost leaves the test's own.
+ */
+export function atCost(basket, costBps) {
+  if (!basket) return basket;
+  const costs = [basket.costBps, ...(basket.atCost || []).map((c) => c.costBps)];
+  const other = basket.atCost?.find((c) => c.costBps === costBps);
+  return { ...basket, ...other, costs, testedCostBps: basket.costBps };
+}
+
 /** The top picks as they were tested: the ranking before the live adjustment, in equal parts. */
 export function basketPicks(stocks, basket) {
   if (!basket || !stocks?.length) return null;
