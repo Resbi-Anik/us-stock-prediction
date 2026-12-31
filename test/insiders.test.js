@@ -63,3 +63,17 @@ test("asked for once while it loads and for half a day after; a failure is not a
     console.error = quiet;
   }
 });
+
+test("one person asking for many stocks does not shut out the others", async () => {
+  let go;
+  const gate = new Promise((r) => (go = r));
+  const source = { enabled: () => true, pad: String, cikOf: async () => 320193, getJson: async () => (await gate, listOf([["4", "2026-12-20"]])), getText: async () => report(trade("S", "2026-12-18", 1, 1)) };
+  const I = createInsiders({ source, now: () => Date.UTC(2026, 11, 31), gap: 0 });
+  const mine = ["A", "B", "C"].map((s) => I.get(s, "ada"));
+  await assert.rejects(I.get("D", "ada"), (e) => e.shown && e.status === 429);
+  const same = I.get("A", "ada"); // asked for already: the same answer
+  const bobs = I.get("D", "bob");
+  go();
+  await Promise.all([...mine, same, bobs]);
+  await I.get("E", "ada");
+});

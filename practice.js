@@ -28,7 +28,8 @@ const cashOf = ({ holdings: held, sold }) => +(START - held.reduce((a, h) => a +
  * The lists after { reset: true } or { sell: [symbols], buy: [symbols], amount }:
  * sales first, of all shares; then the amount, in equal parts over the stocks to
  * buy. Without an amount it is what the sales brought in, or, when nothing is
- * sold, all the cash.
+ * sold, all the cash. A stock that has left the app's list has no price any
+ * more: it goes at what it cost, so that the money is not stuck in it.
  *   seriesOf, stocks  as in holdings.js;  day  the day the latest prices are of
  */
 function change(state, input, { seriesOf, stocks, day, known }) {
@@ -41,15 +42,17 @@ function change(state, input, { seriesOf, stocks, day, known }) {
   const [sell, buy] = [list(input?.sell), list(input?.buy)];
   if (!sell.length && !buy.length) throw fail(400, "The request could not be read.");
   if (!day) throw fail(503, "Prices are still being loaded. Try again in a minute.");
-  for (const s of [...sell, ...buy]) if (!known(s)) throw fail(400, "That is not a stock this app ranks.");
+  for (const s of buy) if (!known(s)) throw fail(400, "That is not a stock this app ranks.");
   const priceOf = (symbol) => {
     const p = seriesOf(symbol)?.closes.at(-1);
     if (!(p > 0)) throw fail(503, `There is no usable price for ${symbol} just now.`);
     return p;
   };
+  const has = new Map(state.holdings.map((h) => [h.symbol, h]));
+  for (const s of buy) if (has.has(s) && !sell.includes(s)) throw fail(409, `You hold ${s} already. Sell it first to buy another amount.`);
   let next = state;
   if (sell.length) {
-    next = holdings.trade(next, { sell: sell.map((symbol) => ({ symbol, day, price: priceOf(symbol) })) }, seriesOf, stocks);
+    next = holdings.trade(next, { sell: sell.map((symbol) => ({ symbol, day, price: known(symbol) || !has.has(symbol) ? priceOf(symbol) : has.get(symbol).price })) }, seriesOf, stocks);
   }
   if (buy.length) {
     const cash = cashOf(next);

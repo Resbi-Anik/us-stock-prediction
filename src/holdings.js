@@ -108,24 +108,29 @@ export function mainSector(rows, sectorOf) {
  *   order  every ranked symbol by the tested ranking, best first
  *   rule   { horizon, keepTop }: looked at every `horizon` trading days, kept
  *          while in the top `keepTop`; null when no routine was tested
+ *   whole  whether `order` is the whole ranking: the places on earlier days
+ *          (`lookPlace`) are, and do not fit a filtered one
  *
  * Returns
  *   rows          the holdings, those to sell first, then by the day to look
  *                 again, each with
  *                   place  its place in the tested ranking (1 = best), or null
  *                   act    "wait"  not yet held a month: nothing to do before reviewDay
- *                          "keep"  held a month or more and still ranks high
+ *                          "keep"  held a month or more and still ranks high, or
+ *                                  did when it was last looked at: the routine
+ *                                  does not judge it again before reviewDay
  *                          "sell"  held a month or more and no longer does
  *                          null    nothing can be said: not ranked, or no dates yet
  *   sell          the symbols to sell
  *   replacements  the best-ranked stocks not held, one for each to sell
  *   nextDay       the earliest day to look again at one that is not to be sold
  */
-export function plan(held, order, rule) {
+export function plan(held, order, rule, whole = true) {
   const place = new Map(order.map((symbol, i) => [symbol, i + 1]));
   const rows = held.map((h) => {
     const at = place.get(h.symbol) ?? null;
-    const act = !rule || at == null || h.held == null || !h.reviewDay ? null : h.held < rule.horizon ? "wait" : at <= rule.keepTop ? "keep" : "sell";
+    const passed = whole && rule && h.lookPlace <= rule.keepTop; // undefined on the day of a look itself
+    const act = !rule || at == null || h.held == null || !h.reviewDay ? null : h.held < rule.horizon ? "wait" : at <= rule.keepTop || passed ? "keep" : "sell";
     return { ...h, place: at, act };
   });
   const late = "9999";

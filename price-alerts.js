@@ -25,10 +25,11 @@ const MAX_PRICE = 1e7;
 /** An error whose message is meant for the person at the screen. */
 const fail = (status, message) => Object.assign(new Error(message), { status, shown: true });
 
-/** The price asked for on today's share basis. `splits` as in a stock's history. */
+/** The price asked for on today's share basis, or, once reached, on that of the day it was. `splits` as in a stock's history. */
 function askedNow(alert, splits) {
   let ratio = 1;
-  for (const x of splits || []) if (x.date > alert.setDay && x.ratio > 0) ratio *= x.ratio;
+  const until = alert.hitAt ? new Date(alert.hitAt).toISOString().slice(0, 10) : null;
+  for (const x of splits || []) if (x.date > alert.setDay && (!until || x.date <= until) && x.ratio > 0) ratio *= x.ratio;
   return +(alert.price / ratio).toFixed(4);
 }
 

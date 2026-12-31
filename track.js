@@ -174,6 +174,21 @@ function orderBefore(day, symbols, model = RANKING_ID) {
   return orderOf(snap);
 }
 
+const places = new WeakMap(); // a day on file -> symbol -> its place that day
+/**
+ * How a stock ranked on the first day on file from `from` and before `until` on
+ * which it was ranked at all: 1 = best. Null without one ranked as today.
+ */
+function placeSince(from, until, symbol, symbols, model = RANKING_ID) {
+  for (const snap of load().snapshots) {
+    if (snap.date < from || snap.date >= until || !sameRanking(snap, symbols, model)) continue;
+    if (!places.has(snap)) places.set(snap, new Map(orderOf(snap).map((s, i) => [s, i + 1])));
+    const place = places.get(snap).get(symbol);
+    if (place) return place;
+  }
+  return null;
+}
+
 /** The days ranked as today, from nearly the same stocks, oldest first, and how many were not. */
 function comparable(symbols, model = RANKING_ID) {
   const all = load().snapshots;
@@ -513,4 +528,4 @@ function summary(forwardReturn, calendar = null, symbols = null) {
   };
 }
 
-module.exports = { record, summary, sameRanking, orderBefore, comparable, orderOf, scoreRanking, scoreBaskets, separateMonths, keep, merge, cloudCopy, cloudFromEnv };
+module.exports = { record, summary, sameRanking, orderBefore, placeSince, comparable, orderOf, scoreRanking, scoreBaskets, separateMonths, keep, merge, cloudCopy, cloudFromEnv };

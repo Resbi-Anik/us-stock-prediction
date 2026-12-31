@@ -29,6 +29,8 @@ test("after a share split the price asked for moves with it", () => {
   assert.equal(P.reached(a, 10, split), false, "a tenth of the price, but not a fall");
   assert.equal(P.reached(a, 9, split), true);
   assert.equal(P.askedNow(a, [{ date: "2026-12-30", ratio: 10 }]), 90, "a split it was set after");
+  assert.equal(P.askedNow({ ...a, hitAt: Date.parse(split[0].date) - 86400000 }, split), 90, "reached before the split: as it was then");
+  assert.equal(P.askedNow({ ...a, hitAt: Date.parse(split[0].date) + 86400000 }, split), 9);
   assert.equal(P.reached({ ...a, side: "above" }, 90, []), true);
   assert.equal(P.reached(a, null, []), false);
 });

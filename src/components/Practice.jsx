@@ -62,7 +62,7 @@ export default function Practice({ order, rule, picks, stockOf, filtered, stamp,
     return done;
   };
 
-  const { rows, sell, replacements } = plan(book?.holdings || [], order, rule);
+  const { rows, sell, replacements } = plan(book?.holdings || [], order, rule, !filtered);
   // a stock without usable prices is counted at what it cost
   const worth = (h) => (h.cost ?? h.shares * h.price) + (h.gain ?? 0);
   const total = book && book.cash + book.holdings.reduce((a, h) => a + worth(h), 0);

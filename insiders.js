@@ -28,6 +28,7 @@ const GAP_MS = 250;
 const KEEP_MS = 12 * 60 * 60 * 1000;
 const RETRY_MS = 5 * 60 * 1000; // after a failure
 const MAX_WAITING = 20; // stocks in the queue
+const MAX_EACH = 3; // of them asked for by one person
 const DAY_MS = 86400000;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -106,6 +107,7 @@ function reportsIn(json, cik, now = Date.now()) {
 function createInsiders({ source = edgar, now = Date.now, gap = GAP_MS } = {}) {
   const kept = new Map(); // symbol -> { at, out } or { at, error }
   const going = new Map(); // symbol -> promise
+  const askedBy = new Map(); // of those going: symbol -> who asked first
   let last = Promise.resolve();
 
   async function load(symbol) {
@@ -128,12 +130,14 @@ function createInsiders({ source = edgar, now = Date.now, gap = GAP_MS } = {}) {
     return { symbol, since, total, read: reports.length - failed, trades };
   }
 
-  /** { symbol, since, total, read, trades }; fails with a message to show. */
-  function get(symbol) {
+  /** { symbol, since, total, read, trades }, for one person (`by`); fails with a message to show. */
+  function get(symbol, by = null) {
     const have = kept.get(symbol);
     if (have && now() - have.at < (have.error ? RETRY_MS : KEEP_MS)) return have.error ? Promise.reject(have.error) : Promise.resolve(have.out);
     if (going.has(symbol)) return going.get(symbol);
     if (going.size >= MAX_WAITING) return Promise.reject(Object.assign(new Error("Many people are asking just now. Try again in a minute."), { status: 503, shown: true }));
+    if ([...askedBy.values()].filter((x) => x === by).length >= MAX_EACH) return Promise.reject(Object.assign(new Error("The reports you asked for before are still being read. Try again in a minute."), { status: 429, shown: true }));
+    askedBy.set(symbol, by);
     const mine = last
       .then(() => load(symbol))
       .then((out) => {
@@ -147,7 +151,10 @@ function createInsiders({ source = edgar, now = Date.now, gap = GAP_MS } = {}) {
         kept.set(symbol, { at: now(), error });
         throw error;
       })
-      .finally(() => going.delete(symbol));
+      .finally(() => {
+        going.delete(symbol);
+        askedBy.delete(symbol);
+      });
     going.set(symbol, mine);
     last = mine.catch(() => {}); // one at a time
     return mine;

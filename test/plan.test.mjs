@@ -48,3 +48,14 @@ test("the reader's own list as a file: what is held, then what was sold, and not
   assert.deepEqual(lines.slice(1), ["KO,2026-12-01,,2,180,186,,,6,3.33,1", "PEP,2026-12-02,,,,,,,,,", "AMD,2026-10-01,100,,,,2026-11-02,120,,20,2", ""]);
   assert.ok(lines.every((l) => !l || l.split(",").length === 11));
 });
+
+test("kept at its look, a stock is not judged again before the next one", () => {
+  const late = (place, lookPlace, held = 25) => plan([{ ...holding("S" + place, held, "2027-02-02"), lookPlace }], order, rule).rows[0].act;
+  assert.equal(late(45, 12), "keep", "it fell out of the top 30 after its look");
+  assert.equal(late(45, 31), "sell", "it was out at its look");
+  assert.equal(late(45, undefined), "sell", "no day on file tells: today's rank does");
+  assert.equal(late(8, 40), "keep", "it is back");
+  assert.equal(late(45, 12, 5), "wait");
+  // the places of other days are in the whole ranking, not in a filtered one
+  assert.equal(plan([{ ...holding("S45", 25, "2027-02-02"), lookPlace: 12 }], order, rule, false).rows[0].act, "sell");
+});

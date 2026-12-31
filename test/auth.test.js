@@ -151,9 +151,20 @@ test("Google sign-in makes an account, finds it again, and takes over an unconfi
   await assert.rejects(auth.signUp({ email: "ada@example.com", password: "longenough" }, "v"), shownError(409, /Google/));
 
   // someone registers another person's address; its owner then arrives through Google
-  await auth.signUp({ email: "bob@example.com", password: "the-intruders-own" }, "v");
+  const intruder = await auth.signUp({ email: "bob@example.com", password: "the-intruders-own" }, "v");
+  // what the intruder's devices are told ends with the sessions; when that fails, nothing changes yet
+  const ended = [];
+  let fails = true;
+  auth.whenSessionsEnd(async (id) => {
+    if (fails) throw new Error("down");
+    ended.push(id);
+  });
+  await assert.rejects(auth.signInWithGoogle({ credential: g.token({ sub: "g-bob", email: "bob@example.com" }) }, "v"));
+  assert.ok(await auth.signIn({ email: "bob@example.com", password: "the-intruders-own" }, "v"));
+  fails = false;
   const bob = await auth.signInWithGoogle({ credential: g.token({ sub: "g-bob", email: "bob@example.com", name: "Bob" }) }, "v");
   assert.equal(bob.sub, "g-bob");
+  assert.deepEqual(ended, [intruder.id]);
   await assert.rejects(auth.signIn({ email: "bob@example.com", password: "the-intruders-own" }, "v"), shownError(401));
   // and an address tied to one Google account is not handed to another
   await assert.rejects(auth.signInWithGoogle({ credential: g.token({ sub: "g-other", email: "bob@example.com" }) }, "v"), shownError(409));

@@ -157,3 +157,61 @@ test("the daily alerts go out as one notification a person, and are told again w
   assert.equal(seen[1].title, "Stock Radar: 6 things about your stocks");
   assert.match(seen[1].body, /^S0 fell: -12\.0% in a day.*\n[\s\S]*And 2 more in the app\.$/);
 });
+
+test("when no device could be reached the day's news is tried again, but not for ever and not for the others", async () => {
+  const store = P.filePush(files());
+  const [phone, other] = [browser(), browser("https://web.push.apple.com/a")];
+  let down = true;
+  const got = [];
+  const push = P.createPush({ store, seed: () => "s", contact: "https://example.com", fetchImpl: async (url) => {
+    const ok = url === other.input.endpoint || !down;
+    if (ok) got.push(url);
+    return { ok, status: ok ? 201 : 503 };
+  } });
+  await push.add("ada", phone.input);
+  await push.add("bob", other.input);
+  let t = Date.UTC(2027, 0, 5, 22);
+  const sender = A.createSender({ store, now: () => t, async deliver(row, day, lines) {
+    const { sent, failed } = await push.sendAll(row.userId, A.note(day, lines), row);
+    if (!sent) throw Object.assign(new Error("none"), failed ? { later: true } : { letter: true });
+  } });
+  const about = async () => ({ held: [], followed: ["KO"], stocks: [{ symbol: "KO", validatedPct: 9, chg1d: -12 }], before: null, rule: null });
+  assert.equal(await sender.run("2027-01-05", about), 1, "bob");
+  assert.equal(await sender.run("2027-01-05", about), 0, "not at once");
+  t += 31 * 60000;
+  down = false;
+  assert.equal(await sender.run("2027-01-05", about), 1, "ada, and bob not again");
+  assert.deepEqual(got, [other.input.endpoint, phone.input.endpoint]);
+  t += 31 * 60000;
+  assert.equal(await sender.run("2027-01-05", about), 0);
+
+  down = true;
+  let tries = 0;
+  const count = A.createSender({ store, now: () => t, deliver: async (row) => { if (row.userId === "ada") tries++; throw Object.assign(new Error("none"), { later: true }); } });
+  for (let i = 0; i < 20; i++, t += 31 * 60000) await count.run("2027-01-20", about);
+  assert.equal(tries, 6);
+});
+
+test("a price alert its service did not take is sent again, only to that device, and not once it is turned off", async () => {
+  const store = P.filePush(files());
+  const [phone, laptop] = [browser(), browser("https://web.push.apple.com/a")];
+  const got = [];
+  let fails = 1;
+  const push = P.createPush({ store, seed: () => "s", contact: "https://example.com", fetchImpl: async (url) => {
+    got.push(url);
+    const ok = url === laptop.input.endpoint || fails-- <= 0;
+    return { ok, status: ok ? 201 : 503 };
+  } });
+  await push.add("ada", phone.input);
+  await push.add("ada", laptop.input);
+  await push.sendSurely("ada", { title: "x", body: "y" }, [1, 1]);
+  assert.deepEqual(got.map((u) => u === phone.input.endpoint).filter(Boolean).length, 2);
+  assert.equal(got.length, 3);
+  got.length = 0;
+  fails = 9;
+  const going = push.sendSurely("ada", { title: "x", body: "y" }, [40]);
+  await new Promise((r) => setTimeout(r, 10));
+  await push.drop("ada", phone.input.endpoint);
+  await going;
+  assert.equal(got.length, 2);
+});

@@ -400,3 +400,15 @@ test("a file that cannot be read for a moment neither empties the record nor is 
   T.record("2026-03-03", stocks, { live: true, model: "m" });
   assert.deepEqual(onDisk().map((s) => s.date), ["2026-03-02", "2026-03-03"], "the next save adds to all of it");
 });
+
+test("how a stock ranked at its last look: on the first day from then on which it was ranked", () => {
+  fs.rmSync(path.join(DIR, "track.json"), { force: true });
+  const day = (date, model, ...order) => ({ date, live: true, model, picks: order.map((sym, i) => ({ sym, price: 1, v: 100 - i })) });
+  const many = Array.from({ length: 20 }, (_, i) => "X" + i);
+  T.merge([day("2026-05-04", "m", "A", "B", ...many), day("2026-05-05", "m", "B", ...many), day("2026-05-06", "old", "A", "B", ...many), day("2026-05-07", "m", "B", "A", ...many)]);
+  const at = (from, until, s = "A") => T.placeSince(from, until, s, ["A", "B", ...many], "m");
+  assert.equal(at("2026-05-04", "2026-05-08"), 1);
+  assert.equal(at("2026-05-05", "2026-05-08"), 2, "not ranked on the 5th, and on the 6th in another way");
+  assert.equal(at("2026-05-05", "2026-05-07"), null, "nothing before today tells");
+  assert.equal(at("2026-05-04", "2026-05-08", "GONE"), null);
+});

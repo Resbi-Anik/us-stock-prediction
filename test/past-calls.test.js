@@ -52,3 +52,14 @@ test("prices are as quoted on the day; a stock without prices is listed without 
   assert.deepEqual([got.open.n, got.open.judged], [2, 1]);
   assert.deepEqual(pastCalls({ snapshots: [], calendar, seriesOf: () => null, stocks: [], n: 1, keepTop: 1, horizon: 4 }).calls, []);
 });
+
+test("a stock without a rank on its look day is judged on the next day it has one, not sold", () => {
+  const all = Object.fromEntries(["A", "B", "C", "D", "SPY"].map((s) => [s, series(flat())]));
+  const run = (...snaps) => pastCalls({ snapshots: snaps, calendar, seriesOf: (s) => all[s], stocks: [all.A], n: 1, keepTop: 1, horizon: 4 }).calls.filter((c) => c.symbol === "A").map((c) => [c.day, c.sold?.day ?? null]);
+  const [top, gone, out] = [["A", "B", "C"], ["B", "C", "D"], ["B", "A", "C"]];
+  assert.deepEqual(run(snap(0, top), snap(4, gone), snap(5, top)), [[calendar[0], null]]);
+  assert.deepEqual(run(snap(0, top), snap(4, gone), snap(5, out)), [[calendar[0], calendar[5]]]);
+  // judged late, on day 5: the next look is still on day 8, a month after the first
+  assert.deepEqual(run(snap(0, top), snap(5, top), snap(7, out)), [[calendar[0], null]]);
+  assert.deepEqual(run(snap(0, top), snap(5, top), snap(8, out)), [[calendar[0], calendar[8]]]);
+});

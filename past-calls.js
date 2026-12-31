@@ -8,7 +8,8 @@
  *   `n` of the tested ranking, unless its earlier call is still open. It is
  *   looked at after a month of trading days, like the tested routine, and sold
  *   when it is then no longer in the top `keepTop` of that day; else it is
- *   kept for another month.
+ *   kept for another month. When it is not ranked on that day (its prices were
+ *   missing), the next day on which it is counts.
  *
  * AT WHICH PRICE
  *
@@ -74,8 +75,9 @@ function pastCalls({ snapshots, calendar, seriesOf, stocks, n, keepTop, horizon 
     const place = new Map(order.map((s, i) => [s, i + 1]));
     for (const c of [...open.values()]) {
       if (at < c.look) continue;
-      const now = place.get(c.symbol) ?? null;
-      if (now && now <= (snap.keepTop || keepTop)) c.look = at + horizon;
+      const now = place.get(c.symbol);
+      if (!now) continue;
+      if (now <= (snap.keepTop || keepTop)) while (c.look <= at) c.look += horizon;
       else {
         c.out = { at, place: now };
         open.delete(c.symbol);

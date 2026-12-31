@@ -68,3 +68,16 @@ test("practice money: the server sets day and price, and cash follows from the l
   assert.deepEqual(P.change(book, { reset: true }, at(9)), P.EMPTY);
   assert.equal(P.cashOf(P.EMPTY), P.START);
 });
+
+test("practice: a stock that has left the app's list can be sold, at what it cost; one held cannot be bought twice", () => {
+  const at = (known, series = seriesOf) => ({ seriesOf: series, stocks, day: dates[9], known });
+  const all3 = (s) => ["A", "B", "SPY"].includes(s);
+  const book = P.change(P.EMPTY, { buy: ["A", "B"], amount: 4000 }, at(all3));
+  const without = at((s) => s !== "A" && all3(s), (s) => (s === "A" ? null : seriesOf(s)));
+  const after = P.change(book, { sell: ["A"] }, without);
+  assert.deepEqual(after.holdings.map((h) => h.symbol), ["B"]);
+  near(after.sold[0].gain, 0);
+  near(P.cashOf(after), 8000);
+  assert.throws(() => P.change(book, { buy: ["B"], amount: 10 }, at(all3)), (e) => e.status === 409 && /Sell it first/.test(e.message));
+  assert.throws(() => P.change(book, { sell: ["NOPE"] }, at(all3)), (e) => e.shown);
+});

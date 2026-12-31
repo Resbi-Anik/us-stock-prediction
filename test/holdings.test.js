@@ -319,6 +319,10 @@ test("over the wire: only for whoever is signed in, only from the app, and each 
     const many = Array.from({ length: 200 }, () => after.sold[0]);
     assert.equal((await ask("ada", "PUT", { holdings: mine, sold: many }))[1].sold.length, 200);
     assert.deepEqual(await ask("ada", "PUT", { holdings: [], sold: [] }), [200, none]);
+    // two tabs at once: neither change is lost
+    const buy = (symbol) => ask("ada", "PUT", { trade: { buy: [{ symbol, day: "2026-12-10", price: 10 }] } });
+    assert.deepEqual((await Promise.all([buy("KO"), buy("PEP"), buy("MSFT")])).map((r) => r[0]), [200, 200, 200]);
+    assert.deepEqual((await ask("ada"))[1].holdings.map((h) => h.symbol).sort(), ["KO", "MSFT", "PEP"]);
     // a session that outlived its account keeps nothing
     assert.equal((await ask("gone", "PUT", { holdings: mine }))[0], 401);
     assert.equal(store.readJson("holdings.json").byUser.gone, undefined);

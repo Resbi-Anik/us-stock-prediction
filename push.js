@@ -212,10 +212,10 @@ function createPush({ store, seed, contact, fetchImpl = fetch, now = Date.now })
     return "failed";
   }
 
-  /** { title, body, tag? } to every device of a person; how many took it. */
-  async function send(userId, { title, body, tag }, row = null) {
+  /** { title, body, tag? } to every device of a person, or to some (`row.devices`): { sent, failed, left }, `left` those whose service did not take it. */
+  async function sendAll(userId, { title, body, tag }, row = null) {
     row ||= await store.get(userId);
-    if (!row?.devices.length) return 0;
+    if (!row?.devices.length) return { sent: 0, failed: 0, left: [] };
     const message = { title: fit(title, 200), body: fit(body, MAX_TEXT), ...(tag && { tag }) };
     const got = await Promise.all(row.devices.map((d) => one(d, message)));
     if (got.includes("gone")) {
@@ -224,7 +224,20 @@ function createPush({ store, seed, contact, fetchImpl = fetch, now = Date.now })
       const latest = await store.get(userId);
       if (latest) await store.put(userId, latest.devices.filter((d) => !gone.has(d.endpoint)));
     }
-    return got.filter((x) => x === "sent").length;
+    const left = row.devices.filter((_, i) => got[i] === "failed");
+    return { sent: got.filter((x) => x === "sent").length, failed: left.length, left };
+  }
+  /** The same; how many took it. */
+  const send = async (userId, message) => (await sendAll(userId, message)).sent;
+  /** The same, and again after a minute and after five to the devices whose service did not answer. */
+  async function sendSurely(userId, message, waits = [60000, 300000]) {
+    let { left } = await sendAll(userId, message);
+    for (const ms of waits) {
+      if (!left.length) return;
+      await new Promise((r) => setTimeout(r, ms));
+      const still = new Set(((await store.get(userId))?.devices || []).map((d) => d.endpoint)); // it may have been turned off meanwhile
+      ({ left } = await sendAll(userId, message, { devices: left.filter((d) => still.has(d.endpoint)) }));
+    }
   }
 
   async function add(userId, input) {
@@ -241,7 +254,7 @@ function createPush({ store, seed, contact, fetchImpl = fetch, now = Date.now })
     const row = await store.get(userId);
     if (row) await store.put(userId, row.devices.filter((d) => d.endpoint !== endpoint));
   }
-  return { publicKey: () => own().publicKey, send, add, drop, one, status: () => ({ ...state }) };
+  return { publicKey: () => own().publicKey, send, sendAll, sendSurely, add, drop, one, status: () => ({ ...state }) };
 }
 
 module.exports = { createPush, fromEnv, filePush, d1Push, cleanDevice, encrypt, keysFrom, authorization, fit, MAX_DEVICES };

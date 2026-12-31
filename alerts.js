@@ -17,7 +17,8 @@
  *
  *   The day is claimed in the store before anything is sent, so neither a
  *   restart nor a second copy of the server during a deploy sends it again.
- *   The claim is given back only when the mail service is refusing everything.
+ *   The claim is given back only when the mail service is refusing everything, or
+ *   when no device of someone could be reached: that is tried a few times more.
  *
  * Kept where the accounts are: the table `alerts`, one row a person who has
  * them on, or alerts.json in the data directory.
@@ -33,6 +34,7 @@ const DAY_MS = 86400000;
 const AGAIN = { fell: 7, results: 30, look: 60 }; // days until the same thing may be told again
 const MAX_A_DAY = 200; // of the mail service's 300: the rest is for sign-in codes
 const RETRY_MS = 30 * 60 * 1000;
+const MAX_TRIES = 6; // a day, for one whose devices cannot be reached
 
 const signed = (v) => `${v > 0 ? "+" : ""}${v.toFixed(1)}%`;
 const daysBetween = (a, b) => (Date.parse(b) - Date.parse(a)) / DAY_MS;
@@ -212,11 +214,14 @@ function createSender({ store, mail, urls, deliver, most = MAX_A_DAY, now = Date
   let doneDay = null;
   let notBefore = 0;
   let sent = { day: null, n: 0 };
+  let tries = { day: null, by: new Map() };
   const mailed = new Map(); // person -> the day of their last email: turning alerts off and on again forgets the row
   async function run(day, about) {
     if ((!deliver && !mail.on) || busy || doneDay === day || now() < notBefore) return 0;
     busy = true;
     let n = 0;
+    let later = false;
+    if (tries.day !== day) tries = { day, by: new Map() };
     try {
       for (const row of await store.list()) {
         if (row.lastDay >= day || mailed.get(row.userId) === day) continue;
@@ -238,13 +243,23 @@ function createSender({ store, mail, urls, deliver, most = MAX_A_DAY, now = Date
               await store.release(row.userId, day, row.lastDay);
               throw e;
             }
+            if (e.later) {
+              const tried = (tries.by.get(row.userId) || 0) + 1;
+              tries.by.set(row.userId, tried);
+              if (tried < MAX_TRIES) {
+                await store.release(row.userId, day, row.lastDay);
+                later = true;
+              }
+              continue;
+            }
             if (e.letter) continue; // not told: say it another day
             mailed.set(row.userId, day);
           }
         }
         await store.told(row.userId, told);
       }
-      doneDay = day;
+      if (later) notBefore = now() + RETRY_MS;
+      else doneDay = day;
     } catch (e) {
       notBefore = now() + RETRY_MS;
       throw e;

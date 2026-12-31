@@ -516,7 +516,9 @@ planted signal out-of-sample, and reports *no* edge on pure noise.
   ranking, and what the tested routine does with it: nothing until a month of
   trading days after buying, then keep it while it still ranks high enough, and
   sell and replace it when it does not. The model names no day to sell on; the
-  day shown is that monthly look. Kept with your account (see *Sign-in*).
+  day shown is that monthly look. A stock kept at its look is not judged again before
+  the next one, also when it falls out of the top 30 in between: its place on the
+  look day is read from the track record (`placeSince` in `track.js`). Kept with your account (see *Sign-in*).
   Enter the **number of shares** too and it is shown in money: what it is worth,
   the gain, and what the same money in the average stock would have made.
   *Sold* records a sale, of all or some of the shares, with what it came to;
@@ -553,7 +555,7 @@ planted signal out-of-sample, and reports *no* edge on pure noise.
   trading day with nobody looking: a price touched only between two scans is missed. A
   reached one is shown on the briefing, and sent
   as a notification or an email where those are on. The price asked for moves with a
-  share split.
+  share split. All that still wait are listed on the briefing.
 - **Guide** — six steps for someone new: shown once, and again from the line under
   the header.
 - **What the routine would trade** — on a look day the sales and what their
@@ -997,7 +999,11 @@ the email alerts below, at most once a day. A message is encrypted for the one b
 it goes to (RFC 8291; the test runs the standard's own example), so the push service
 that carries it cannot read it. The address a browser hands over is a place the server
 sends requests to, so only those of Google, Mozilla, Apple and Microsoft are accepted.
-An address its service no longer knows is dropped; signing out drops it too. Kept in the
+An address its service no longer knows is dropped; signing out drops it too, and a new
+password drops those of every device. When the app is opened on a device where the same
+person had turned them on, they are turned on again if they had stopped. A service that
+does not answer is asked again: after a minute and after five for a price, every half
+hour up to six times for the day's news. Kept in the
 table `push`, or `push.json`. `/api/health` says under `push` when one was last accepted.
 
 ## Email

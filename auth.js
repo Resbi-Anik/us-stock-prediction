@@ -439,6 +439,7 @@ function createAuth({ required = true, secret, users, googleClientId = null, mai
     if (known.sub === who.sub) return known;
     if (known.sub) throw fail(409, "This address belongs to a different Google account.");
     // a password account whose address was never confirmed: Google has now confirmed whose it is
+    await kept(endDevices(known.id));
     const patch = { sub: who.sub, hash: null, name: known.name || who.name, sessionsFrom: now() };
     await kept(users.update(known.id, patch));
     return { ...known, ...patch };
@@ -500,6 +501,7 @@ function createAuth({ required = true, secret, users, googleClientId = null, mai
     const password = newPassword(input.password);
     const user = await kept(users.byEmail(email));
     checkCode("reset", user?.hash ? user : null, user?.hash, input.code, email);
+    await kept(endDevices(user.id));
     const patch = { hash: await hashPassword(password), sessionsFrom: now() };
     await kept(users.update(user.id, patch));
     wrong.clear(email);
@@ -507,6 +509,9 @@ function createAuth({ required = true, secret, users, googleClientId = null, mai
   }
 
   // --- the way out for good ---
+  // What goes on reaching a device without a session: ended before the sessions are, so
+  // that a failure leaves both and the person tries again. Set by the server.
+  let endDevices = async () => {};
   let clearLists = async () => {}; // what else is kept about a person: set by the server (beforeRemoval)
 
   /**
@@ -667,6 +672,7 @@ function createAuth({ required = true, secret, users, googleClientId = null, mai
     removeAccount,
     /** `work(userId)` deletes what else is kept about a person, before their account is. */
     beforeRemoval: (work) => (clearLists = work),
+    whenSessionsEnd: (work) => (endDevices = work),
     /** For /api/health: nothing here is secret. */
     status: () => ({ required, accounts: users.kind, accountsReachable: usersOk, google: !!googleClientId }),
   };

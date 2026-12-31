@@ -1,5 +1,8 @@
 /** Notifications on this browser (push.js on the server, public/sw.js here). */
 import { ask } from "./own.js";
+import { saved } from "./saved.js";
+
+const MINE = "notifyFor"; // whose notifications were turned on in this browser: the server's mark of them
 
 const supported = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
 /** An iPhone or iPad allows them only for an app opened from the home screen. */
@@ -11,10 +14,11 @@ const fingerprint = async (endpoint) => textOf(await crypto.subtle.digest("SHA-2
 
 const current = async () => (await (await navigator.serviceWorker.getRegistration("/sw.js"))?.pushManager.getSubscription()) || null;
 
-async function stateOf({ key, devices, sent }) {
+async function stateOf({ key, me, devices, sent }) {
   if (!supported()) return { possible: false, homeScreen: needsHomeScreen(), on: false, others: devices.length };
   const mine = await current();
   const on = !!mine && Notification.permission === "granted" && devices.includes(await fingerprint(mine.endpoint));
+  if (on) saved.set(MINE, me);
   return { possible: true, blocked: Notification.permission === "denied", on, others: devices.length - (on ? 1 : 0), key, sent };
 }
 
@@ -25,7 +29,10 @@ export async function turnOnPush() {
   // asked first: a browser shows its question only in answer to a press
   const allowed = await Notification.requestPermission();
   if (allowed !== "granted") throw new Error(allowed === "denied" ? "Your browser blocks notifications from this site. Allow them in its settings, then try again." : "Notifications were not allowed.");
-  const { key } = await ask("/api/push");
+  return subscribe(await ask("/api/push"));
+}
+
+async function subscribe({ key }) {
   await navigator.serviceWorker.register("/sw.js");
   const { pushManager } = await navigator.serviceWorker.ready;
   let mine = await pushManager.getSubscription();
@@ -42,10 +49,27 @@ export async function turnOnPush() {
 }
 
 export async function turnOffPush() {
+  saved.set(MINE, "");
   const mine = await current();
-  const left = mine ? await ask("/api/push", { remove: mine.endpoint }) : await ask("/api/push");
-  await mine?.unsubscribe();
+  let left;
+  try {
+    left = await ask("/api/push", mine ? { remove: mine.endpoint } : undefined);
+  } finally {
+    // also when the server does not answer: nothing arrives here any more, and it forgets the address when it finds that out
+    await mine?.unsubscribe();
+  }
   return stateOf(left);
+}
+
+/**
+ * When the app is opened: turned on here by this very person, but no longer at
+ * work (the browser dropped its address, or a new password ended every
+ * session), they are turned on again. A failure is left for the next time.
+ */
+export async function keepPush() {
+  if (!supported() || Notification.permission !== "granted" || !saved.get(MINE)) return;
+  const now = await ask("/api/push");
+  if (now.me === saved.get(MINE) && !(await stateOf(now)).on) await subscribe(now);
 }
 
 export const testPush = async () => stateOf(await ask("/api/push", { test: true }));

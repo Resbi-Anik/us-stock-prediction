@@ -24,7 +24,7 @@ function verdict(r, rule, total) {
     case "sell":
       return { head: "Routine: sell and replace", color: "warning.main", why: `${rank}: out of the top ${rule.keepTop}, and the month is up` };
     case "keep":
-      return { head: "Routine: keep", why: `${rank} · look again ${dateLabel(r.reviewDay)}` };
+      return { head: "Routine: keep", why: `${rank}${r.place > rule.keepTop ? `, but ${r.lookPlace} at its last look` : ""} · look again ${dateLabel(r.reviewDay)}` };
     case "wait":
       return { head: `Nothing to do until ${dateLabel(r.reviewDay)}`, why: `${rank} · ${r.held} of ${rule.horizon} trading days held` };
     default:

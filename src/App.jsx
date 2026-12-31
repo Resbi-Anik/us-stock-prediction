@@ -49,7 +49,8 @@ import { gradesOf } from "./grades.js";
 import { getFollowed, saveFollow } from "./follow.js";
 import { callsOf } from "./call.js";
 import { getPriceAlerts, savePriceAlert } from "./own.js";
-import { Reached } from "./components/PriceAlert.jsx";
+import { Reached, Waiting } from "./components/PriceAlert.jsx";
+import { keepPush } from "./push.js";
 import ResultsCalendar from "./components/ResultsCalendar.jsx";
 import Practice from "./components/Practice.jsx";
 import Guide from "./components/Guide.jsx";
@@ -277,6 +278,9 @@ export default function App({ mode, onToggleMode, user, mail, onSignOut, onRemov
       throw e; // shown beside the button
     }
   };
+  useEffect(() => {
+    keepPush().catch(() => {});
+  }, []);
   const [priceAlerts, setPriceAlerts] = useState(null); // null until the server has answered
   const alertsAsked = useRef(0);
   useEffect(() => {
@@ -388,7 +392,7 @@ export default function App({ mode, onToggleMode, user, mail, onSignOut, onRemov
   const keepTop = basket && (patientOf(basket)?.top ?? n);
   const rule = useMemo(() => (n ? { horizon, n, keepTop } : null), [horizon, n, keepTop]);
   const order = useMemo(() => testedOrder(ranked).map((s) => s.symbol), [ranked]);
-  const holdingPlan = useMemo(() => holdings && plan(holdings, order, rule), [holdings, order, rule]);
+  const holdingPlan = useMemo(() => holdings && plan(holdings, order, rule, !shariahOnly), [holdings, order, rule, shariahOnly]);
   // the same routine as one word a stock: none while a basket cannot be formed (as in basketPicks), nor
   // before it is known what is held, or a stock to sell could say Buy
   const calls = useMemo(() => callsOf(order, holdingPlan && order.length >= 3 ? rule : null, holdingPlan?.rows), [order, rule, holdingPlan]);
@@ -646,6 +650,7 @@ export default function App({ mode, onToggleMode, user, mail, onSignOut, onRemov
         }}
         onForget={(i) => changeInList(saveHoldings({ holdings, sold: book.sold.filter((_, j) => j !== i) }), "Sale removed from the record.")}
       />
+      {priceAlerts && <Waiting alerts={priceAlerts} stockOf={stockOf} onOpen={openDetail} onChange={changePriceAlert} />}
       <StressTest holdings={holdings} picks={found?.picks} stockOf={stockOf} falls={data.market?.falls} />
       {/* beside the page on wide screens */}
       {!panes && found && (
@@ -690,7 +695,7 @@ export default function App({ mode, onToggleMode, user, mail, onSignOut, onRemov
     />
   );
 
-  const results = data && <ResultsCalendar stocks={ranked} mine={mine} today={new Date().toLocaleDateString("en-CA")} onOpen={openDetail} />;
+  const results = data && <ResultsCalendar stocks={ranked} mine={mine} today={new Date().toLocaleDateString("en-CA", { timeZone: "America/New_York" })} onOpen={openDetail} />;
   const practice = data && (
     <Practice order={order} rule={rule} picks={found?.picks} stockOf={stockOf} filtered={shariahOnly} stamp={data.generatedAt} priceDay={data.liveBar ? "the latest price" : `the ${priceDay}`} onOpen={openDetail} onSignedOut={onSignedOut} />
   );

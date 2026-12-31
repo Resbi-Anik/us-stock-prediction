@@ -3,6 +3,7 @@ import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import TextField from "@mui/material/TextField";
 import BellIcon from "@mui/icons-material/NotificationsNoneOutlined";
+import More from "./More.jsx";
 import { dateLabel, fmtPrice } from "../format.js";
 
 export const said = (a) => (a.hitAt ? `${a.side === "below" ? "fell" : "rose"} to $${fmtPrice(a.hitPrice)} on ${dateLabel(a.hitAt.slice(0, 10))}` : `waiting for $${fmtPrice(a.price)} or ${a.side === "below" ? "less" : "more"}`);
@@ -95,6 +96,43 @@ export function Reached({ alerts, onOpen, onChange }) {
           </Button>
         </Box>
       ))}
+    </Box>
+  );
+}
+
+/** Every price waited for, in one place; also of a stock that is no longer ranked, whose own page cannot be opened. */
+export function Waiting({ alerts, stockOf, onOpen, onChange }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const waiting = alerts.filter((a) => !a.hitAt);
+  if (!waiting.length) return null;
+  const lost = waiting.filter((a) => !stockOf(a.symbol));
+  return (
+    <Box component="section" sx={{ mt: 3 }}>
+      {lost.length > 0 && (
+        <Box role="status" sx={{ fontSize: "0.85rem", color: "warning.main" }}>
+          {[...new Set(lost.map((a) => a.symbol))].join(", ")} {lost.length === 1 ? "has" : "have"} no price here today: the price alert waits, but cannot be reached.
+        </Box>
+      )}
+      <More label={`Price alerts waiting: ${waiting.length}`}>
+        {waiting.map((a) => (
+          <Box key={a.id} sx={{ display: "flex", alignItems: "center", gap: 1, borderBottom: 1, borderColor: "divider", fontSize: "0.88rem" }}>
+            <Button size="small" disabled={!stockOf(a.symbol)} onClick={() => onOpen(a.symbol)} sx={{ minWidth: 0, px: 0.6, ml: -0.6, fontWeight: 700 }}>{a.symbol}</Button>
+            <Box sx={{ flex: 1 }}>{said(a)}{stockOf(a.symbol) && <Box component="span" sx={{ color: "text.secondary" }}>, now ${fmtPrice(stockOf(a.symbol).price)}</Box>}</Box>
+            <Button
+              size="small" color="inherit" disabled={busy} aria-label={`${a.symbol}: remove the price alert at $${fmtPrice(a.price)}`} sx={{ minWidth: 0, color: "text.secondary" }}
+              onClick={() => {
+                setBusy(true);
+                setError(null);
+                onChange({ remove: a.id }).catch((e) => setError(e.message)).finally(() => setBusy(false));
+              }}
+            >
+              Remove
+            </Button>
+          </Box>
+        ))}
+        {error && <Box role="alert" sx={{ fontSize: "0.8rem", color: "error.main" }}>{error}</Box>}
+      </More>
     </Box>
   );
 }
