@@ -19,7 +19,7 @@ export default function Guide({ onClose, onPractice }) {
   return (
     <Dialog open onClose={onClose} maxWidth="sm" fullWidth aria-labelledby="guide-title">
       <DialogTitle id="guide-title" sx={{ fontSize: "1.25rem", fontWeight: 680, letterSpacing: "-0.02em" }}>How to use Stock Radar</DialogTitle>
-      <DialogContent>
+      <DialogContent tabIndex={0}>
         <Box component="ol" sx={{ listStyle: "none", counterReset: "step", m: 0, p: 0, display: "grid", gap: 1.6 }}>
           {STEPS.map(([title, text]) => (
             <Box

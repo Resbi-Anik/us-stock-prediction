@@ -1120,7 +1120,7 @@ the next run. A paid plan does not sleep.
   NextRows, StockDialog, SummaryCard, NewsCard, ModelReliabilityCard, TrackRecordCard,
   Holdings, Hold, StressTest, FallenNote, SoldForm, Orders, Sparkline, PriceChart, Grades, Follow,
   Changes, DeleteAccount, GainsChart, Practice, ResultsCalendar, PastCalls, PriceAlert, Insiders,
-  NotifyDialog, Guide), `session.js`, `own.js`, `push.js`, `results.js`, `follow.js`, `changes.js`, `grades.js`, `basket.js`, `holdings.js`,
+  NotifyDialog, Guide, Crash), `session.js`, `own.js`, `push.js`, `results.js`, `follow.js`, `changes.js`, `grades.js`, `basket.js`, `holdings.js`,
   `stress.js`, `orders.js` (the list of trades), `calendar.js`, `theme.js`, `format.js`, `summary.js`. Below 1000 px wide (or
   600 px high) it is one column with Briefing, Stocks, Compare, Results and Practice pages, below
   820 px from a bar at the bottom; above that the list stays beside the briefing
