@@ -10,7 +10,8 @@
  * It runs a copy of the server in a temporary folder, with the start command of
  * render.yaml and without sign-in, so neither the track record nor any account
  * is touched. Prices are downloaded once a day and replayed after that. Memory
- * is this computer's: a Linux host may differ by some tens of MB.
+ * is this computer's: a Linux host may differ by some tens of MB, and only there
+ * does MALLOC_ARENA_MAX of render.yaml count (389 MB with it, 449 without).
  */
 import { fork } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -66,7 +67,9 @@ for (const [name, ms] of [["FULL_REFRESH_MS", 1500], ["CACHE_TTL_MS", 1000]]) {
 }
 writeFileSync(path.join(app, "server.js"), server);
 
-const flags = /startCommand: node (.*) server\.js/.exec(readFileSync(path.join(ROOT, "render.yaml"), "utf8"))?.[1].split(/\s+/);
+const host = readFileSync(path.join(ROOT, "render.yaml"), "utf8");
+const flags = /startCommand: node (.*) server\.js/.exec(host)?.[1].split(/\s+/);
+const pools = /key: MALLOC_ARENA_MAX\s+value: "(\d+)"/.exec(host)?.[1]; // counts on Linux only
 if (!flags) throw new Error("render.yaml has no start command to copy");
 const own = existsSync(path.join(ROOT, ".env")) ? parseEnv(readFileSync(path.join(ROOT, ".env"), "utf8")) : {};
 if (opts.filings && !own.SEC_CONTACT_EMAIL) throw new Error("--filings needs SEC_CONTACT_EMAIL in .env");
@@ -75,7 +78,7 @@ const child = fork(path.join(app, "server.js"), {
   cwd: app,
   execArgv: ["-r", path.join(ROOT, "dev", "load-hook.cjs"), ...flags],
   // RENDER: as on the live host, prices are not saved to disk
-  env: { PATH: process.env.PATH, RENDER: "1", AUTH: "off", PORT: String(port), LOAD_TEST_ANSWERS: answers, LOAD_TEST_DAYS: opts.days, CLOUDFLARE_ACCOUNT_ID: "test", CLOUDFLARE_D1_DATABASE_ID: "test", CLOUDFLARE_API_TOKEN: "test", ...(opts.filings ? { SEC_CONTACT_EMAIL: own.SEC_CONTACT_EMAIL } : {}) },
+  env: { PATH: process.env.PATH, ...(pools && { MALLOC_ARENA_MAX: pools }), RENDER: "1", AUTH: "off", PORT: String(port), LOAD_TEST_ANSWERS: answers, LOAD_TEST_DAYS: opts.days, CLOUDFLARE_ACCOUNT_ID: "test", CLOUDFLARE_D1_DATABASE_ID: "test", CLOUDFLARE_API_TOKEN: "test", ...(opts.filings ? { SEC_CONTACT_EMAIL: own.SEC_CONTACT_EMAIL } : {}) },
   stdio: ["ignore", "ignore", "pipe", "ipc"],
 });
 let errors = "";

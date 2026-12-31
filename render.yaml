@@ -12,6 +12,10 @@ services:
     # a push to main goes live once the tests in .github/workflows/test.yml pass
     autoDeployTrigger: checksPass
     envVars:
+      # Linux keeps freed memory apart for each thread, up to 8 pools a processor:
+      # with two the app needs some 60 MB less at its peak
+      - key: MALLOC_ARENA_MAX
+        value: "2"
       # contact address the SEC requires on EDGAR requests; set it in the
       # Render dashboard (it is never stored in this repo)
       - key: SEC_CONTACT_EMAIL
