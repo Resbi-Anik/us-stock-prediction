@@ -520,7 +520,8 @@ planted signal out-of-sample, and reports *no* edge on pure noise.
   Enter the **number of shares** too and it is shown in money: what it is worth,
   the gain, and what the same money in the average stock would have made.
   *Sold* records a sale, of all or some of the shares, with what it came to;
-  *Sold so far* adds those up. Below the total: **how rough a month** the whole
+  *Sold so far* adds those up. *Save my list as a file* gives all of it as a table
+  for a spreadsheet, made in the browser. Below the total: **how rough a month** the whole
   may have, its swing in a month from each stock's volatility forecast and how
   they moved together over the past year (`risk.js`; on 84 past months of
   random baskets, with a plain volatility forecast, the actual move stayed within

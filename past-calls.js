@@ -22,6 +22,7 @@
  */
 
 const { barOf, splitsSince, averageOver, firstFrom } = require("./holdings.js");
+const { orderOf } = require("./track.js");
 
 const INDEX = "SPY"; // the S&P 500 fund
 const MAX_SHOWN = 300;
@@ -68,7 +69,7 @@ function pastCalls({ snapshots, calendar, seriesOf, stocks, n, keepTop, horizon 
   for (const snap of snapshots) {
     // the trading day whose close could be had
     const at = firstFrom(calendar, snap.date) + (snap.live ? 0 : 1);
-    const order = snap.picks.filter((p) => p.v != null).sort((a, b) => b.v - a.v).map((p) => p.sym);
+    const order = orderOf(snap);
     if (order.length < 2 * n) continue;
     const place = new Map(order.map((s, i) => [s, i + 1]));
     for (const c of [...open.values()]) {

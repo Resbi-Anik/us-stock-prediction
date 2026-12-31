@@ -638,13 +638,10 @@ function forwardReturnFn(liveBar) {
     const s = data.series[sym];
     if (!s || s.disputed) return null;
     const n = liveBar ? s.dates.length - 1 : s.dates.length; // completed bars only
-    for (let i = n - 1; i >= 0; i--) {
-      if (s.dates[i] < date) return null;
-      if (s.dates[i] !== date) continue;
-      const from = late ? i + 1 : i; // seen after the close: the next close is the first one available
-      return from + HORIZON < n ? s.adj[from + HORIZON] / s.adj[from] - 1 : null;
-    }
-    return null;
+    const i = holdings.firstFrom(s.dates, date);
+    if (i >= n || s.dates[i] !== date) return null;
+    const from = late ? i + 1 : i; // seen after the close: the next close is the first one available
+    return from + HORIZON < n ? s.adj[from + HORIZON] / s.adj[from] - 1 : null;
   };
 }
 
@@ -1384,14 +1381,17 @@ function sendJson(req, res, status, obj, extra) {
     "Cache-Control": "no-store",
     ...extra,
   };
-  if (body.length > 1024 && /\bgzip\b/.test(req.headers["accept-encoding"] || "")) {
-    zlib.gzip(body, (err, zipped) => {
+  // brotli makes the ranking a fifth smaller than gzip, in the same time
+  const encoding = body.length > 1024 && ["br", "gzip"].find((e) => new RegExp(`\\b${e}\\b(?!\\s*;\\s*q=0(\\.0*)?\\s*(,|$))`).test(req.headers["accept-encoding"] || ""));
+  if (encoding) {
+    const pack = encoding === "br" ? (done) => zlib.brotliCompress(body, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: body.length } }, done) : (done) => zlib.gzip(body, done);
+    pack((err, zipped) => {
       if (err) {
         res.writeHead(status, headers);
         res.end(body);
         return;
       }
-      res.writeHead(status, { ...headers, "Content-Encoding": "gzip", Vary: "Accept-Encoding" });
+      res.writeHead(status, { ...headers, "Content-Encoding": encoding, Vary: "Accept-Encoding" });
       res.end(zipped);
     });
     return;
@@ -1409,6 +1409,9 @@ const server = http.createServer((req, res) => {
 
 async function handle(req, res) {
   res.setHeader("X-Content-Type-Options", "nosniff");
+  // no other site may show this one inside itself, and so trick someone into a click here
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("Content-Security-Policy", "frame-ancestors 'none'");
   res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
   // anything can arrive here ("//", "/%"); nothing a visitor sends may stop the server
   let pathname;

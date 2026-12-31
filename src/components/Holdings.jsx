@@ -8,7 +8,7 @@ import More from "./More.jsx";
 import GainsChart from "./GainsChart.jsx";
 import Orders from "./Orders.jsx";
 import SoldForm from "./SoldForm.jsx";
-import { mainSector, soldTotals, totals } from "../holdings.js";
+import { bookCsv, mainSector, soldTotals, totals } from "../holdings.js";
 import { calendarFile, eventsOf } from "../calendar.js";
 import { download } from "../download.js";
 import { dateLabel, fmtDollars, fmtPct, fmtPrice, fmtShares } from "../format.js";
@@ -275,6 +275,11 @@ export default function Holdings({ plan, sold, risk, rule, total, filtered, stoc
       )}
       {rows.length === 0 && gains}
       {sold.length > 0 && <Sold sold={sold} busy={busy} onRemove={onForget} />}
+      {(rows.length > 0 || sold.length > 0) && (
+        <Button size="small" onClick={() => download("stock-radar-my-stocks.csv", "text/csv", bookCsv(rows, sold))} sx={{ ml: -0.6, mt: 0.6 }}>
+          Save my list as a file
+        </Button>
+      )}
       {undo && (
         <Typography role="status" sx={{ ...small, mt: 0.8 }}>
           {undo.text}

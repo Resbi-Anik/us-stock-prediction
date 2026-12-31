@@ -10,7 +10,7 @@ process.env.DATA_DIR = DIR;
 for (const k of ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_D1_DATABASE_ID", "CLOUDFLARE_API_TOKEN"]) process.env[k] = "";
 test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
 
-const { scanDue, closeDue } = require("../server.js");
+const { scanDue, closeDue, server } = require("../server.js");
 
 test("with nobody looking, it scans every half hour of the US trading day and at no other time", () => {
   const due = (iso, minutesAgo = 60) => scanDue(Date.parse(iso), Date.parse(iso) - minutesAgo * 60000);
@@ -38,4 +38,19 @@ test("a scan made during a session is followed by one after its close, for the e
   const early = { liveBar: false, asOf: "2026-12-30", filings: { loading: true } };
   assert.equal(closeDue(early, 1000, 999, true), true);
   assert.equal(closeDue(early, 1000, 999, false), false);
+});
+
+test("no other site may show this one inside itself", async () => {
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  try {
+    for (const url of ["/", "/api/health", "/no/such/page"]) {
+      const res = await fetch(`http://127.0.0.1:${server.address().port}${url}`);
+      await res.arrayBuffer();
+      assert.equal(res.headers.get("x-frame-options"), "DENY", url);
+      assert.equal(res.headers.get("content-security-policy"), "frame-ancestors 'none'", url);
+    }
+  } finally {
+    server.closeAllConnections();
+    await new Promise((r) => server.close(r));
+  }
 });

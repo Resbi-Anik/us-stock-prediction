@@ -368,3 +368,35 @@ test("the place down to which a stock was kept is on file with the day, and in t
   assert.equal(T.comparable(symbols).snapshots.length, 1);
   assert.deepEqual([T.comparable(["OTHER"]).snapshots.length, T.comparable(["OTHER"]).leftOut], [0, 1]);
 });
+
+test("a day comes back from memory and from the file as it was saved, what is missing included", () => {
+  const picks = [
+    { sym: "AAA", price: 12.34, verdict: "BUY", c: 51.123, v: 99.8 },
+    { sym: "BBB", price: 5, verdict: "SELL", v: null },
+    { sym: "CCC", price: 0.1, verdict: "HOLD", c: -0.5, v: 0 },
+  ];
+  fs.rmSync(path.join(DIR, "track.json"), { force: true });
+  assert.equal(T.merge([{ date: "2026-03-02", live: true, model: "m", keepTop: 30, picks }]), 1);
+  const [day] = onDisk();
+  const { v, ...unranked } = picks[1];
+  assert.deepEqual(day, { date: "2026-03-02", live: true, model: "m", keepTop: 30, picks: [picks[0], unranked, picks[2]] });
+  assert.deepEqual(T.orderBefore("2026-03-03", ["AAA", "BBB", "CCC"], "m"), ["AAA", "CCC"], "a stock without a tested place has none");
+});
+
+test("a file that cannot be read for a moment neither empties the record nor is replaced", () => {
+  const file = path.join(DIR, "track.json");
+  const symbols = ["AAA", "BBB", "CCC"];
+  const stocks = symbols.map((symbol, i) => ({ symbol, price: 10, verdict: "HOLD", crossPct: i, validatedPct: i }));
+  const before = fs.readFileSync(file, "utf8");
+  fs.utimesSync(file, new Date(), new Date(Date.now() + 5000)); // changed, so it has to be read again
+  fs.chmodSync(file, 0);
+  try {
+    assert.ok(T.orderBefore("2026-03-03", symbols, "m"), "what was in memory still counts");
+    T.record("2026-03-03", stocks, { live: true, model: "m" });
+  } finally {
+    fs.chmodSync(file, 0o644);
+  }
+  assert.equal(fs.readFileSync(file, "utf8"), before);
+  T.record("2026-03-03", stocks, { live: true, model: "m" });
+  assert.deepEqual(onDisk().map((s) => s.date), ["2026-03-02", "2026-03-03"], "the next save adds to all of it");
+});

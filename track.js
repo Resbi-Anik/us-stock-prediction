@@ -37,9 +37,73 @@ const QUANTILE = 0.2;
 const SAME_STOCKS = 0.9; // of the stocks in either ranking, the share both must have to count as one list
 const INDEX = "SPY"; // the S&P 500 fund
 
+// ---------- in memory ----------
+//
+// Two years of rankings are a file of 17 MB, and twice that once parsed: too much
+// to read again at every scan on a host with 512 MB. So they are read once and
+// kept packed, a few numbers a stock in typed arrays: 13 KB a day.
+
+const symbolNumbers = new Map();
+const symbolNames = [];
+function numberOf(symbol) {
+  if (!symbolNumbers.has(symbol)) {
+    symbolNumbers.set(symbol, symbolNames.length);
+    symbolNames.push(symbol);
+  }
+  return symbolNumbers.get(symbol);
+}
+const LEANS = [undefined, "BUY", "HOLD", "SELL"];
+const COLUMNS = ["price", "c", "v"]; // NaN stands for one that is not there
+
+function pack({ picks, ...rest }) {
+  const out = { ...rest, sym: Uint16Array.from(picks, (p) => numberOf(p.sym)), lean: Uint8Array.from(picks, (p) => Math.max(0, LEANS.indexOf(p.verdict))) };
+  for (const k of COLUMNS) out[k] = Float64Array.from(picks, (p) => p[k] ?? NaN);
+  return out;
+}
+/** The picks of a day, packed or not: [{ sym, price, verdict, c, v }]. */
+function picksOf(snap) {
+  if (snap.picks) return snap.picks;
+  return Array.from(snap.sym, (n, i) => {
+    const p = { sym: symbolNames[n] };
+    if (snap.price[i] === snap.price[i]) p.price = snap.price[i];
+    if (snap.lean[i]) p.verdict = LEANS[snap.lean[i]];
+    if (snap.c[i] === snap.c[i]) p.c = snap.c[i];
+    if (snap.v[i] === snap.v[i]) p.v = snap.v[i];
+    return p;
+  });
+}
+const symbolsOf = (snap) => (snap.picks ? snap.picks.map((p) => p.sym) : Array.from(snap.sym, (n) => symbolNames[n]));
+/** The symbols of a day by its tested ranking, best first. */
+const orderOf = (snap) => picksOf(snap).filter((p) => p.v != null).sort((a, b) => b.v - a.v).map((p) => p.sym);
+
+let kept = { stamp: null, snapshots: [] };
+/** { snapshots }, packed; read again only when the file is no longer the one written here. */
 function load() {
-  const data = store.readJson(FILE);
-  return data && Array.isArray(data.snapshots) ? data : { snapshots: [] };
+  const stamp = store.stampOf(FILE);
+  if (stamp !== kept.stamp) {
+    const found = store.readJson(FILE)?.snapshots;
+    // there but not readable just now: go on with what is in memory, and read it again next time
+    if (stamp && !Array.isArray(found)) return { snapshots: kept.snapshots };
+    kept = { stamp, snapshots: Array.isArray(found) ? found.filter((s) => Array.isArray(s?.picks)).map(pack) : [] };
+  }
+  return kept;
+}
+function save(snapshots) {
+  const saved = store.writePieces(
+    FILE,
+    (function* () {
+      yield '{"snapshots":[';
+      for (const [i, s] of snapshots.entries()) {
+        const { sym, lean, price, c, v, ...rest } = s;
+        yield (i ? "," : "") + JSON.stringify({ ...rest, picks: picksOf(s) });
+      }
+      yield "]}";
+    })()
+  );
+  // Without a disk to write to the record lasts as long as the server runs. A
+  // file that is there but could not be replaced is read again next time.
+  const stamp = store.stampOf(FILE);
+  kept = { stamp: saved || !stamp ? stamp : undefined, snapshots };
 }
 
 /**
@@ -76,9 +140,9 @@ function record(asOfDate, stocks, { live = false, model = RANKING_ID, keepTop = 
       v: s.validatedPct, // validated score before the live tilt
     })),
   };
-  const snapshots = keep(data.snapshots, snap);
+  const snapshots = keep(data.snapshots, pack(snap));
   if (snapshots === data.snapshots) return null;
-  store.writeJson(FILE, { ...data, snapshots });
+  save(snapshots);
   return snap;
 }
 
@@ -90,12 +154,12 @@ function record(asOfDate, stocks, { live = false, model = RANKING_ID, keepTop = 
 function merge(others) {
   const data = load();
   const whole = (s) => s && typeof s.date === "string" && Array.isArray(s.picks) && s.picks.length > 0;
-  const byDay = new Map(others.filter(whole).map((s) => [s.date, s]));
+  const byDay = new Map(others.filter(whole).map((s) => [s.date, pack(s)]));
   let snapshots = [...byDay.values()].sort((a, b) => (a.date < b.date ? -1 : 1));
   for (const s of data.snapshots) snapshots = keep(snapshots, s);
   snapshots = snapshots.slice(-MAX_SNAPSHOTS);
   if (snapshots.length !== data.snapshots.length || snapshots.some((s, i) => s !== data.snapshots[i])) {
-    store.writeJson(FILE, { ...data, snapshots });
+    save(snapshots);
   }
   return snapshots.length;
 }
@@ -107,7 +171,7 @@ function merge(others) {
 function orderBefore(day, symbols, model = RANKING_ID) {
   const snap = load().snapshots.filter((s) => s.date < day).at(-1);
   if (!snap || !sameRanking(snap, symbols, model)) return null;
-  return [...snap.picks].sort((a, b) => b.v - a.v).map((p) => p.sym);
+  return orderOf(snap);
 }
 
 /** The days ranked as today, from nearly the same stocks, oldest first, and how many were not. */
@@ -357,7 +421,7 @@ function scoreBaskets(days) {
 function sameRanking(snap, symbols, model = RANKING_ID) {
   if (snap.model && snap.model !== model) return false;
   const now = new Set(symbols);
-  const then = new Set(snap.picks.map((p) => p.sym));
+  const then = new Set(symbolsOf(snap));
   let both = 0;
   for (const s of then) if (now.has(s)) both++;
   const either = now.size + then.size - both;
@@ -377,7 +441,7 @@ function sameRanking(snap, symbols, model = RANKING_ID) {
  */
 function summary(forwardReturn, calendar = null, symbols = null) {
   const all = load().snapshots;
-  const now = symbols || all.at(-1)?.picks.map((p) => p.sym) || [];
+  const now = symbols || (all.length ? symbolsOf(all.at(-1)) : []);
   const snaps = all.filter((S) => sameRanking(S, now));
   const leftOut = all.length - snaps.length;
   if (!snaps.length) return { snapshots: 0, matured: 0, open: 0, leftOut };
@@ -401,7 +465,7 @@ function summary(forwardReturn, calendar = null, symbols = null) {
   for (const S of snaps) {
     const rows = [];
     const ret = new Map();
-    for (const p of S.picks) {
+    for (const p of picksOf(S)) {
       const r = forwardReturn(p.sym, S.date, !S.live);
       if (r == null) continue;
       rows.push({ ret: r, c: p.c, v: p.v });
@@ -420,7 +484,7 @@ function summary(forwardReturn, calendar = null, symbols = null) {
     const at = startOf(S);
     starts.push(at);
     // the basket is the tested ranking's, as on the page: before the live adjustment
-    const order = S.picks.filter((p) => p.v != null).sort((x, y) => y.v - x.v).map((p) => p.sym);
+    const order = orderOf(S);
     if (order.length >= 2 * BASKET_N) baskets.push({ at, order, ret, uni: avgOf(rows.map((r) => r.ret)), index: forwardReturn(INDEX, S.date, !S.live) });
   }
 
@@ -449,4 +513,4 @@ function summary(forwardReturn, calendar = null, symbols = null) {
   };
 }
 
-module.exports = { record, summary, sameRanking, orderBefore, comparable, scoreRanking, scoreBaskets, separateMonths, keep, merge, cloudCopy, cloudFromEnv };
+module.exports = { record, summary, sameRanking, orderBefore, comparable, orderOf, scoreRanking, scoreBaskets, separateMonths, keep, merge, cloudCopy, cloudFromEnv };

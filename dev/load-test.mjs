@@ -3,6 +3,7 @@
  *
  *   npm run load-test                 4 full reloads of every stock, 5 readers
  *   npm run load-test -- --rounds 10 --readers 20
+ *   npm run load-test -- --days 0    without past rankings (520 days otherwise: all that are ever kept)
  *   npm run load-test -- --filings    also downloads the SEC filings (slow: uses
  *                                     SEC_CONTACT_EMAIL from .env, as the app does)
  *
@@ -27,7 +28,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const MB = 1024 * 1024;
 
 const { values: opts } = parseArgs({
-  options: { rounds: { type: "string", default: "4" }, readers: { type: "string", default: "5" }, port: { type: "string", default: "3130" }, filings: { type: "boolean", default: false } },
+  options: { rounds: { type: "string", default: "4" }, readers: { type: "string", default: "5" }, port: { type: "string", default: "3130" }, days: { type: "string", default: "520" }, filings: { type: "boolean", default: false } },
 });
 const [rounds, readers, port] = [opts.rounds, opts.readers, opts.port].map(Number);
 if (![rounds, readers, port].every((n) => Number.isInteger(n) && n > 0)) throw new Error("--rounds, --readers and --port take a whole number above 0");
@@ -74,7 +75,7 @@ const child = fork(path.join(app, "server.js"), {
   cwd: app,
   execArgv: ["-r", path.join(ROOT, "dev", "load-hook.cjs"), ...flags],
   // RENDER: as on the live host, prices are not saved to disk
-  env: { PATH: process.env.PATH, RENDER: "1", AUTH: "off", PORT: String(port), LOAD_TEST_ANSWERS: answers, CLOUDFLARE_ACCOUNT_ID: "test", CLOUDFLARE_D1_DATABASE_ID: "test", CLOUDFLARE_API_TOKEN: "test", ...(opts.filings ? { SEC_CONTACT_EMAIL: own.SEC_CONTACT_EMAIL } : {}) },
+  env: { PATH: process.env.PATH, RENDER: "1", AUTH: "off", PORT: String(port), LOAD_TEST_ANSWERS: answers, LOAD_TEST_DAYS: opts.days, CLOUDFLARE_ACCOUNT_ID: "test", CLOUDFLARE_D1_DATABASE_ID: "test", CLOUDFLARE_API_TOKEN: "test", ...(opts.filings ? { SEC_CONTACT_EMAIL: own.SEC_CONTACT_EMAIL } : {}) },
   stdio: ["ignore", "ignore", "pipe", "ipc"],
 });
 let errors = "";
@@ -116,9 +117,9 @@ let failed = 0;
 let reading = true;
 async function reader() {
   while (reading && !ended) {
-    // the ranking, then one stock's ten years of prices, as when its details are opened
+    // the ranking, then one stock's ten years of prices, as when its details are opened, and the reader's own pages
     const symbol = WATCHLIST[Math.floor(Math.random() * WATCHLIST.length)];
-    for (const url of ["/api/screen", `/api/history?symbol=${encodeURIComponent(symbol)}`]) {
+    for (const url of ["/api/screen", `/api/history?symbol=${encodeURIComponent(symbol)}`, "/api/holdings", "/api/gains", "/api/calls"]) {
       await get(url).then((r) => (r.status === 200 ? times.push(r.ms) : failed++), () => failed++);
     }
     await wait(500);

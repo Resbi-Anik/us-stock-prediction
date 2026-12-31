@@ -52,4 +52,34 @@ function writeJson(name, data) {
   }
 }
 
-module.exports = { DIR, readJson, writeJson };
+/** The same for a file too large to make in one piece: `pieces` are texts, written one after the other. */
+function writePieces(name, pieces) {
+  if (unread.has(name)) return false;
+  let open = null;
+  try {
+    fs.mkdirSync(DIR, { recursive: true });
+    const file = path.join(DIR, name);
+    const tmp = `${file}.${process.pid}.tmp`;
+    open = fs.openSync(tmp, "w");
+    for (const p of pieces) fs.writeFileSync(open, p); // unlike writeSync it never stops half way without saying so
+    fs.closeSync(open);
+    open = null;
+    fs.renameSync(tmp, file);
+    return true;
+  } catch {
+    if (open != null) fs.closeSync(open);
+    return false;
+  }
+}
+
+/** Changes whenever the file does; null without one. */
+function stampOf(name) {
+  try {
+    const s = fs.statSync(path.join(DIR, name));
+    return `${s.ino} ${s.size} ${s.mtimeMs}`;
+  } catch {
+    return null;
+  }
+}
+
+module.exports = { DIR, readJson, writeJson, writePieces, stampOf };

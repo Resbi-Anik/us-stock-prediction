@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 // the page's source is ES modules without a package type: load it as one
-const { plan } = await import("data:text/javascript," + encodeURIComponent(readFileSync(new URL("../src/holdings.js", import.meta.url), "utf8")));
+const { plan, bookCsv } = await import("data:text/javascript," + encodeURIComponent(readFileSync(new URL("../src/holdings.js", import.meta.url), "utf8")));
 
 const order = Array.from({ length: 50 }, (_, i) => "S" + (i + 1)); // S1 ranks best
 const rule = { horizon: 21, keepTop: 30 };
@@ -37,4 +37,14 @@ test("without a tested routine, or without holdings, there is no advice", () => 
   const p = plan([holding("S40", 30, "2027-01-22")], order, null);
   assert.deepEqual([p.rows[0].place, p.rows[0].act, p.sell, p.replacements, p.nextDay], [40, null, [], [], null]);
   assert.deepEqual(plan([], order, rule), { rows: [], sell: [], replacements: [], nextDay: null });
+});
+
+test("the reader's own list as a file: what is held, then what was sold, and nothing made up", () => {
+  const text = bookCsv(
+    [{ symbol: "KO", day: "2026-12-01", price: null, shares: 2, cost: 180, value: 186, gain: 6, retPct: 3.33, avgPct: 1 }, { symbol: "PEP", day: "2026-12-02", retPct: null, avgPct: null }],
+    [{ symbol: "AMD", day: "2026-10-01", price: 100, soldDay: "2026-11-02", soldPrice: 120, retPct: 20, avgPct: 2 }],
+  );
+  const lines = text.split("\r\n");
+  assert.deepEqual(lines.slice(1), ["KO,2026-12-01,,2,180,186,,,6,3.33,1", "PEP,2026-12-02,,,,,,,,,", "AMD,2026-10-01,100,,,,2026-11-02,120,,20,2", ""]);
+  assert.ok(lines.every((l) => !l || l.split(",").length === 11));
 });

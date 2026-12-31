@@ -71,6 +71,18 @@ export function soldTotals(sold) {
   };
 }
 
+/** What is held and what was sold as a file for a spreadsheet; what is not known stays empty. */
+export function bookCsv(rows, sold) {
+  const line = (cells) => cells.map((v) => v ?? "").join(",");
+  return (
+    [
+      line(["Stock", "Bought", "Price paid", "Shares", "Cost", "Value now", "Sold", "Price got", "Gain in dollars with dividends", "Gain in % with dividends", "Average stock in %"]),
+      ...rows.map((r) => line([r.symbol, r.day, r.price, r.shares, r.cost, r.value, "", "", r.gain, r.retPct, r.avgPct])),
+      ...sold.map((x) => line([x.symbol, x.day, x.price, x.shares, x.cost, "", x.soldDay, x.soldPrice, x.gain, x.retPct, x.avgPct])),
+    ].join("\r\n") + "\r\n"
+  );
+}
+
 /** The sector most of it is in: { sector, pct, n }, by value when every holding has one, else by their number. */
 export function mainSector(rows, sectorOf) {
   const known = rows.filter((r) => sectorOf(r.symbol));
