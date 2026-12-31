@@ -34,6 +34,18 @@ test("the last point is the gain the lists show, through splits, dividends, own 
   near(gainsOver({ holdings: [], sold: [{ ...split, soldDay: dates[8] }] }, seriesOf, all.SPY).gain[5], split.gain, "a sale after a split, on its own day");
 });
 
+test("a spin-off is in the gain, before a sale and after it", () => {
+  const spun = { ...all.A, splits: [{ date: dates[4], ratio: 1.2 }] };
+  const of = (sym) => (sym === "A" ? spun : seriesOf(sym));
+  const mine = { symbol: "A", day: dates[1], price: 14, shares: 10 };
+  const { sold } = H.trade({ holdings: [mine], sold: [] }, { sell: [{ symbol: "A", day: dates[8] }] }, of, stocks, now);
+  const before = gainsOver({ holdings: [mine], sold: [] }, of, all.SPY);
+  const after = gainsOver({ holdings: [], sold }, of, all.SPY);
+  assert.deepEqual([sold[0].shares, sold[0].price, sold[0].cost], [10, 14, 140]);
+  near(after.gain[5], before.gain[5], "a day between the two");
+  near(after.gain.at(-1), before.gain[7], "the day of the sale");
+});
+
 test("what cannot be counted in money is counted as left out", () => {
   assert.equal(gainsOver({ holdings: [{ symbol: "A", day: dates[0], price: null }], sold: [] }, seriesOf, all.SPY), null);
   const g = gainsOver({ holdings: [{ symbol: "A", day: dates[0], price: null }, { symbol: "NO", day: dates[0], price: 5, shares: 1 }, { symbol: "B", day: dates[0], price: null, shares: 1 }], sold: [] }, seriesOf, all.SPY);

@@ -974,7 +974,9 @@ are a list of symbols of its own (`follow.js`, `/api/follow`, table `follows` or
 `follows.json`).
 A page that replaces the lists names the state it started from (`version`): when another
 device changed them meanwhile nothing is replaced, and the page shows them anew. A sale
-is recorded only once the prices are in, as it is worked out once and kept.
+is recorded only once the prices are in, as it is worked out once and kept. A
+share split multiplies the shares held; a spin-off, which Yahoo lists as an odd split
+(1.241 to 1), does not: its worth is in the gain, like a dividend.
 
 **Deleting an account.** *Delete account* in the account menu removes the
 account and all its lists at once, after the password, or the address typed out

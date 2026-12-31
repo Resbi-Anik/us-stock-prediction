@@ -35,6 +35,7 @@
 
 const crypto = require("crypto");
 const { d1Client } = require("./auth.js");
+const { trueSplits } = require("./edgar.js");
 
 const FILE = "holdings.json";
 const MAX_HOLDINGS = 60;
@@ -263,6 +264,13 @@ function splitsSince(s, i) {
   return ratio;
 }
 
+/**
+ * How many shares one of bar i has become since. A spin-off is listed as an odd
+ * split (1.241) because it lowers the price: it counts in a return, as a dividend
+ * does, but nobody has more shares for it.
+ */
+const sharesSince = (s, i) => splitsSince({ dates: s.dates, splits: trueSplits(s.splits) }, i);
+
 /** What the average of these stocks did from one day to another (to the latest price without one), dividends included, in percent. */
 function averageOver(stocks, from, to = null) {
   let sum = 0;
@@ -321,7 +329,7 @@ function describe(list, seriesOf, stocks, when = null) {
     const out = { ...h, retPct: pct(ret), avgPct: averageSince(h.day) };
     if (h.shares) {
       const cost = h.shares * (h.price || close);
-      const sharesNow = +(h.shares * splits).toFixed(6);
+      const sharesNow = +(h.shares * sharesSince(s, i)).toFixed(6);
       Object.assign(out, { sharesNow, cost: cents(cost), value: cents(sharesNow * s.closes.at(-1)), gain: cents(cost * ret) });
     }
     // no stock here trades that far from its close: more likely a slip of the keyboard
@@ -366,19 +374,21 @@ function trade(state, trades, seriesOf, stocks, now = Date.now()) {
     const j = i < 0 ? -1 : barOf(s, x.day);
     const after = j < 0 ? 1 : splitsSince(s, j);
     const split = i < 0 ? 1 : splitsSince(s, i) / after; // between buying and selling
+    const grown = i < 0 ? 1 : sharesSince(s, i) / (j < 0 ? 1 : sharesSince(s, j)); // the same in shares, without spin-offs
     if (given == null && j < 0) throw fail(400, `Enter the price you got for one share of ${symbol}: the app has none for that day.`);
     const soldPrice = given ?? s.closes[j] * after;
-    const price = h.price ? h.price / split : i < 0 ? null : s.closes[i] * after;
+    const basis = h.price ? h.price / split : i < 0 ? null : s.closes[i] * after; // what was paid, as the price has been restated
+    const price = basis && basis * (split / grown); // ... and as it was paid, for one of the shares sold
     // with the dividends in between when there is a history, else from the two prices alone
-    const ret = price == null ? NaN : (soldPrice / price) * (i < 0 ? 1 : (s.adj[j] / s.closes[j]) / (s.adj[i] / s.closes[i])) - 1;
+    const ret = basis == null ? NaN : (soldPrice / basis) * (i < 0 ? 1 : (s.adj[j] / s.closes[j]) / (s.adj[i] / s.closes[i])) - 1;
 
-    const had = h.shares ? h.shares * split : null;
+    const had = h.shares ? h.shares * grown : null;
     if (had && wanted && wanted > had * 1.000001) throw fail(400, `You hold ${+had.toFixed(4)} shares of ${symbol}: enter that many or fewer.`);
     const shares = wanted ?? had;
     const entry = { symbol, day: h.day, price: price && +price.toFixed(4), soldDay: x.day, soldPrice: +soldPrice.toFixed(4), retPct: pct(ret), avgPct: averageOver(stocks, h.day, x.day) };
     if (shares && price) Object.assign(entry, { shares: +shares.toFixed(6), cost: cents(shares * price), gain: cents(shares * price * ret) });
     sold.push(entry);
-    const left = had && wanted ? +((had - wanted) / split).toFixed(6) : 0;
+    const left = had && wanted ? +((had - wanted) / grown).toFixed(6) : 0;
     holdings = left > 0 ? holdings.map((y) => (y === h ? { ...h, shares: left } : y)) : holdings.filter((y) => y !== h);
   }
   for (const x of clean(list(trades?.buy), now)) {
@@ -398,4 +408,4 @@ const versionOf = ({ holdings, sold }) =>
     .digest("base64url")
     .slice(0, 16);
 
-module.exports = { versionOf, barOf, splitsSince, averageOver, firstFrom, clean, cleanSold, trade, describe, review, dayAfter, fileHoldings, d1Holdings, fromEnv, MAX_HOLDINGS, MAX_SOLD, BODY_LIMIT };
+module.exports = { versionOf, barOf, splitsSince, sharesSince, averageOver, firstFrom, clean, cleanSold, trade, describe, review, dayAfter, fileHoldings, d1Holdings, fromEnv, MAX_HOLDINGS, MAX_SOLD, BODY_LIMIT };

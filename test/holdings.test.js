@@ -181,6 +181,22 @@ test("a holding is measured from the price paid, with dividends, beside the aver
   assert.equal(describe([{ symbol: "GONE", day: "2026-12-01", price: 5 }])[0].retPct, null);
 });
 
+test("a spin-off lowers the price, not the number of shares", () => {
+  const dates = ["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"];
+  const AT = Date.parse("2026-12-05T12:00:00Z");
+  // 100 shares at 60; on the third day a part worth a sixth is spun off, listed as a split of 1.2 to 1
+  const SP = { dates, closes: [50, 50, 51, 55], adj: [50, 50, 51, 55], splits: [{ date: "2026-12-03", ratio: 1.2 }] };
+  const seriesOf = (s) => (s === "SP" ? SP : null);
+  const mine = { symbol: "SP", day: "2026-12-01", price: 60, shares: 100 };
+  const [h] = H.describe([mine], seriesOf, []);
+  assert.deepEqual([h.sharesNow, h.cost, h.value, h.retPct, h.gain], [100, 6000, 5500, 10, 600], "the gain has the part spun off in it");
+
+  const part = H.trade({ holdings: [mine], sold: [] }, { sell: [{ symbol: "SP", day: "2026-12-04", shares: 40 }] }, seriesOf, [], AT);
+  assert.equal(part.holdings[0].shares, 60);
+  assert.deepEqual([part.sold[0].shares, part.sold[0].price, part.sold[0].soldPrice, part.sold[0].cost, part.sold[0].gain, part.sold[0].retPct], [40, 60, 55, 2400, 240, 10]);
+  assert.throws(() => H.trade({ holdings: [mine], sold: [] }, { sell: [{ symbol: "SP", day: "2026-12-04", shares: 110 }] }, seriesOf, [], AT), /You hold 100 shares/);
+});
+
 test("with a number of shares the same return is also money, through splits and dividends", () => {
   const dates = ["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"];
   const NV = { dates, closes: [50, 50, 55, 60], adj: [50, 50, 55, 60], splits: [{ date: "2026-12-03", ratio: 4 }] };

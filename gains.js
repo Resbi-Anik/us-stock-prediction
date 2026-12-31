@@ -14,7 +14,7 @@
  *   `left` says how many are not.
  */
 
-const { barOf, splitsSince, firstFrom } = require("./holdings.js");
+const { barOf, splitsSince, sharesSince, firstFrom } = require("./holdings.js");
 
 const cents = (v) => +v.toFixed(2);
 
@@ -45,7 +45,7 @@ function gainsOver({ holdings, sold }, seriesOf, index) {
     if (i >= 0) {
       const j = sale ? barOf(s, sale.soldDay) : -1;
       // the price paid is on the share basis of the day bought, or, once sold, of the day sold
-      const close = s.closes[i] * splitsSince(s, sale ? j : i);
+      const close = (s.closes[i] * splitsSince(s, i)) / (sale ? sharesSince(s, i) / sharesSince(s, j) : 1);
       const paid = h.price ? close / h.price : 1;
       worth = (day) => cost * ((s.adj[barOf(s, day)] / s.adj[i]) * paid - 1);
     }

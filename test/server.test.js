@@ -32,10 +32,18 @@ test("a scan made during a session is followed by one after its close, for the e
   assert.equal(due("2026-12-30T21:20:00Z", live), true);
   assert.equal(due("2026-12-30T21:20:00Z", live, 10), false, "scanned a moment ago");
   assert.equal(due("2026-12-31T07:00:00Z", live), true, "the night after");
-  assert.equal(due("2026-12-30T21:20:00Z", { ...live, liveBar: false }), false, "has the close already");
+  const closed = (generatedAt) => ({ liveBar: false, asOf: "2026-12-30", generatedAt });
+  assert.equal(due("2026-12-30T21:25:00Z", closed("2026-12-30T21:17:00Z")), false, "has the close already");
+  assert.equal(due("2026-12-31T15:00:00Z", closed("2026-12-31T07:00:00Z")), false, "made in the night after");
+  // three minutes after the bell a few prices are not final: made again, once they are
+  const hasty = closed("2026-12-30T21:03:00Z");
+  assert.equal(due("2026-12-30T21:10:00Z", hasty, 7), false);
+  assert.equal(due("2026-12-30T21:16:00Z", hasty, 13), true);
+  assert.equal(due("2026-12-30T21:16:00Z", hasty, 2), false, "tried a moment ago, and failed");
+  assert.equal(due("2026-07-01T20:16:00Z", { liveBar: false, asOf: "2026-07-01", generatedAt: "2026-07-01T20:05:00Z" }, 11), true, "in summer time");
   assert.equal(due("2026-12-30T21:20:00Z", null), false);
   // after a start: once the filings are in, however short ago the scan was
-  const early = { liveBar: false, asOf: "2026-12-30", filings: { loading: true } };
+  const early = { liveBar: false, asOf: "2026-12-30", generatedAt: "2026-12-31T07:00:00Z", filings: { loading: true } };
   assert.equal(closeDue(early, 1000, 999, true), true);
   assert.equal(closeDue(early, 1000, 999, false), false);
 });

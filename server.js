@@ -112,6 +112,7 @@ const APP_URL = (process.env.APP_URL || process.env.RENDER_EXTERNAL_URL || `http
 const CACHE_TTL_MS = 5 * 60 * 1000; // light refresh cadence
 const STALE_WAIT_MS = 4000; // how long a request waits for a refresh before being served the last good payload
 const OWN_SCAN_MS = 30 * 60 * 1000; // during trading hours, scanned this often with nobody looking
+const EARLY_SCAN_MS = 5 * 60 * 1000; // a scan just after the bell is made again this much later at the earliest
 const FULL_REFRESH_MS = 12 * 60 * 60 * 1000; // re-download full history
 const FULL_RETRY_MS = 30 * 60 * 1000; // ...sooner when most of it failed
 const RATINGS_USABLE_MS = 3 * 24 * 60 * 60 * 1000;
@@ -977,16 +978,27 @@ async function stayAwake(now = Date.now()) {
 }
 
 /**
+ * Whether the closing prices of a day (YYYY-MM-DD) are final at a moment. For some
+ * minutes after the bell the last trade stands in for them, tenths of a percent off.
+ */
+function settled(day, at) {
+  const p = Object.fromEntries(newYork.formatToParts(at).map((x) => [x.type, x.value]));
+  return `${p.year}-${p.month}-${p.day}` > day || +p.hour * 60 + +p.minute >= 16 * 60 + 15;
+}
+
+/**
  * Whether the daily alerts need a scan nobody asked for: the last one was made during
- * a session that has ended since (they wait for the closing prices, and the
- * scans above may stop short of them), or before the filings were in, which
- * give the dates of results (`filingsIn`: they are now).
+ * a session that has ended since, or so soon after it that its prices were not
+ * final (they wait for the closing prices, and the scans above may stop short of
+ * them), or before the filings were in, which give the dates of results
+ * (`filingsIn`: they are now).
  */
 function closeDue(payload, now, scannedAt, filingsIn = false) {
   if (payload?.filings?.loading && filingsIn) return true;
-  if (!payload?.liveBar || now - scannedAt < OWN_SCAN_MS) return false;
-  const p = Object.fromEntries(newYork.formatToParts(now).map((x) => [x.type, x.value]));
-  return `${p.year}-${p.month}-${p.day}` > payload.asOf || +p.hour * 60 + +p.minute >= 16 * 60 + 15;
+  if (!payload) return false;
+  const early = !payload.liveBar && !settled(payload.asOf, Date.parse(payload.generatedAt));
+  if (!payload.liveBar && !early) return false;
+  return now - scannedAt >= (early ? EARLY_SCAN_MS : OWN_SCAN_MS) && settled(payload.asOf, now);
 }
 
 /**
@@ -1332,11 +1344,11 @@ const sender = alerts.createSender({ store: alerted, mail, urls: (userId) => ({ 
 /**
  * Sends what the last completed trading day brought, to those who asked for it.
  * Called after every scan and every few minutes: it does the work once a day,
- * after the close, or when the host wakes the app the next morning.
+ * once the closing prices are final, or when the host wakes the app the next morning.
  */
 function sendAlerts() {
   const p = cache.payload;
-  if (!auth.required || !p || !data || p.liveBar || p.marketState === "open" || p.freshInfo.loading || p.backupPrices?.noDividends) return;
+  if (!auth.required || !p || !data || p.liveBar || p.marketState === "open" || !settled(p.asOf, Date.parse(p.generatedAt)) || p.freshInfo.loading || p.backupPrices?.noDividends) return;
   if (p.filings.loading && process.uptime() < FILINGS_WAIT_S) return;
   const rule = ruleOf(p.model.basket);
   let before;
