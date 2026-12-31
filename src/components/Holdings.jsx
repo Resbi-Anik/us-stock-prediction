@@ -119,6 +119,7 @@ function Sold({ sold, busy, onRemove }) {
  *
  *   plan      the holdings with their advice, or null until the server has answered: nothing is shown then
  *   sold      what was sold, oldest first
+ *   waiting   the server has just started and has no prices yet: nothing can be said about any of them
  *   risk      of the whole (risk.js on the server), or null
  *   rule      { horizon, keepTop } of the routine
  *   total     how many stocks are ranked
@@ -131,11 +132,24 @@ function Sold({ sold, busy, onRemove }) {
  *   onSell(holding, { day, price, shares }), onDrop(holding)  each a promise that fails with the message to show
  *   onPlaced(orders), onForget(i)  records trades; removes a sale from the record
  */
-export default function Holdings({ plan, sold, risk, rule, total, filtered, stockOf, orders, asOf, live, error, busy, stamp, undo, buyAll, onOpen, onSell, onDrop, onPlaced, onForget }) {
+export default function Holdings({ plan, waiting, sold, risk, rule, total, filtered, stockOf, orders, asOf, live, error, busy, stamp, undo, buyAll, onOpen, onSell, onDrop, onPlaced, onForget }) {
   const [selling, setSelling] = useState(null); // the symbol whose sale is being entered
   const theme = useTheme();
   if (!plan) return null;
   const { rows } = plan;
+  if (waiting && rows.length + sold.length > 0) {
+    return (
+      <Box component="section" sx={{ mt: 4 }}>
+        <Typography variant="h2" sx={{ mb: 0.6 }}>
+          What you hold
+        </Typography>
+        <Typography role="status" sx={{ ...small, maxWidth: "80ch" }}>
+          Your list is safe{rows.length > 0 && <>: {rows.map((r) => r.symbol).join(", ")}</>}. The app has just started and is still loading
+          prices. What each has done, and whether one is to be sold, appears here by itself in a few minutes.
+        </Typography>
+      </Box>
+    );
+  }
   const gains = (rows.length > 0 || sold.length > 0) && <GainsChart stamp={stamp} />;
   const results = rows
     .map((r) => stockOf(r.symbol))

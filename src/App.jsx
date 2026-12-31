@@ -620,6 +620,7 @@ export default function App({ mode, onToggleMode, user, mail, onSignOut, onRemov
         plan={holdingPlan}
         sold={book?.sold || []}
         risk={book?.risk}
+        waiting={book?.waiting}
         rule={rule}
         total={ranked.length}
         filtered={shariahOnly}

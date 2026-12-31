@@ -10,7 +10,7 @@ process.env.DATA_DIR = DIR;
 for (const k of ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_D1_DATABASE_ID", "CLOUDFLARE_API_TOKEN"]) process.env[k] = "";
 test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
 
-const { scanDue, closeDue, server } = require("../server.js");
+const { scanDue, closeDue, wakeDue, server } = require("../server.js");
 
 test("with nobody looking, it scans every half hour of the US trading day and at no other time", () => {
   const due = (iso, minutesAgo = 60) => scanDue(Date.parse(iso), Date.parse(iso) - minutesAgo * 60000);
@@ -38,6 +38,16 @@ test("a scan made during a session is followed by one after its close, for the e
   const early = { liveBar: false, asOf: "2026-12-30", filings: { loading: true } };
   assert.equal(closeDue(early, 1000, 999, true), true);
   assert.equal(closeDue(early, 1000, 999, false), false);
+});
+
+test("it keeps itself awake over the whole US trading day, and sleeps for four hours", () => {
+  const due = (iso, minutesAgo = 9) => wakeDue(Date.parse(iso), Date.parse(iso) - minutesAgo * 60000);
+  assert.equal(due("2026-12-30T14:30:00Z"), true); // the US market opens, winter time
+  assert.equal(due("2026-12-30T14:30:00Z", 8), false); // asked just now
+  assert.equal(due("2026-12-30T21:50:00Z"), true); // after its close, when the day's alerts go out
+  assert.equal(due("2026-12-30T22:00:00Z"), false);
+  assert.equal(due("2026-12-30T01:59:00Z"), false);
+  assert.equal(due("2026-12-30T02:00:00Z"), true);
 });
 
 test("no other site may show this one inside itself", async () => {

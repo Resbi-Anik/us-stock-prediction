@@ -288,7 +288,7 @@ test("over the wire: only for whoever is signed in, only from the app, and each 
   const { server } = require("../server.js");
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const at = `http://127.0.0.1:${server.address().port}/api/holdings`;
-  const none = { holdings: [], sold: [], risk: null };
+  const none = { holdings: [], sold: [], risk: null, waiting: true }; // this server has no prices yet, and says so
   const cookieOf = (id) => `${A.COOKIE}=${A.fromEnv(store).seal({ id, email: id + "@example.com", name: null })}`;
   const ask = async (who, method = "GET", body, headers = { "Content-Type": "application/json" }) => {
     const res = await fetch(at, { method, headers: { ...(who && { Cookie: cookieOf(who) }), ...(body !== undefined && headers) }, body: body === undefined ? undefined : JSON.stringify(body) });

@@ -41,11 +41,13 @@ export default function PriceChart({ symbol, asOf, price, spark }) {
   const fill = useId();
   const [history, setHistory] = useState(null);
   const [failed, setFailed] = useState(false);
+  const [tries, setTries] = useState(0);
   const [range, setRange] = useState(() => (RANGES.some((r) => r.key === saved.get("chartRange")) ? saved.get("chartRange") : "1Y"));
   const [at, setAt] = useState(null); // the day pointed at, as its place in `view`
 
   useEffect(() => {
     const stop = new AbortController();
+    let again;
     fetch(`/api/history?symbol=${encodeURIComponent(symbol)}`, { signal: stop.signal })
       .then((res) => (res.ok ? res.json() : Promise.reject(new Error(res.status))))
       .then((h) => {
@@ -54,9 +56,17 @@ export default function PriceChart({ symbol, asOf, price, spark }) {
         setHistory(rows);
         setFailed(false);
       })
-      .catch(() => !stop.signal.aborted && setFailed(true));
-    return () => stop.abort();
-  }, [symbol, asOf]);
+      .catch((e) => {
+        if (stop.signal.aborted) return;
+        setFailed(true);
+        // the server has just started and is still reading its prices
+        if (e.message === "503") again = setTimeout(() => setTries((n) => n + 1), 20000);
+      });
+    return () => {
+      stop.abort();
+      clearTimeout(again);
+    };
+  }, [symbol, asOf, tries]);
 
   const chosen = RANGES.find((r) => r.key === range);
   const view = useMemo(() => {

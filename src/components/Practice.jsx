@@ -73,11 +73,16 @@ export default function Practice({ order, rule, picks, stockOf, filtered, stamp,
     <Box component="section" sx={{ maxWidth: 900 }}>
       <Box sx={{ display: "inline-block", fontSize: "0.78rem", fontWeight: 650, color: "warning.main", border: 1, borderColor: "warning.main", borderRadius: "6px", px: 1, py: 0.2 }}>Pretend money</Box>
       <Typography component="h2" sx={{ fontSize: { "@": "1.6rem", "@600": "2rem" }, fontWeight: 680, letterSpacing: "-0.03em", lineHeight: 1.15, mt: 1 }}>
-        {begun ? <>{fmtDollars(total)} <Box component="span" sx={{ fontSize: "0.6em", color: deltaColor(theme, gain) }}>{fmtDollars(gain, true)}</Box></> : "Practise without risk"}
+        {begun ? book.waiting ? "Loading prices…" : <>{fmtDollars(total)} <Box component="span" sx={{ fontSize: "0.6em", color: deltaColor(theme, gain) }}>{fmtDollars(gain, true)}</Box></> : "Practise without risk"}
       </Typography>
       {error && <Box role="alert" sx={{ mt: 1, fontSize: "0.85rem", color: "error.main" }}>{error}</Box>}
       {!book && !error && <Box role="status" sx={{ ...soft, mt: 1 }}>Loading…</Box>}
-      {book && (
+      {book?.waiting && begun && (
+        <Box role="status" sx={{ ...soft, mt: 1, maxWidth: "72ch" }}>
+          Your practice money is safe. The app has just started and is still loading prices: what it is worth now appears here by itself in a few minutes.
+        </Box>
+      )}
+      {book && !(book.waiting && begun) && (
         <>
           <Typography sx={{ ...soft, mt: 1, maxWidth: "72ch" }}>
             {begun

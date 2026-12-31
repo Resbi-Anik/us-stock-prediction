@@ -74,6 +74,7 @@ const store = require("./store.js");
 const track = require("./track.js");
 const sources = require("./sources.js");
 const { attach: attachCopy, fromEnv: relayFromEnv } = require("./relay.js");
+const { fromEnv: lastScanFromEnv } = require("./last-scan.js");
 const news = require("./news.js");
 const edgar = require("./edgar.js");
 const mail = require("./mail.js").fromEnv();
@@ -187,6 +188,8 @@ const DISK_LASTS = !process.env.RENDER || !!process.env.DATA_DIR; // Render wipe
 const trackCloud = DISK_LASTS ? null : track.cloudFromEnv(process.env);
 // and the analyst ratings come from there: Yahoo refuses them to that host
 const relay = DISK_LASTS ? null : relayFromEnv(process.env);
+// and what the page shows after a restart, until the first ranking is made
+const lastScan = DISK_LASTS ? null : lastScanFromEnv(process.env);
 
 function savePrices() {
   if (!DISK_LASTS) return;
@@ -901,6 +904,10 @@ function refresh() {
         partial = payload.freshInfo.loading;
         cache = { at: Date.now(), payload, freshStamp: payload.freshInfo.fetchedAt, fundStamp: payload.filings.fetchedAt ? Date.parse(payload.filings.fetchedAt) : 0 };
         lastError = null;
+        if (lastScan) {
+          lastScan.forget();
+          lastScan.save(payload);
+        }
         sendAlerts();
         watchPrices().then((n) => n && console.log(`price alerts reached: ${n}`), (e) => console.error("price alerts failed:", e.message));
         return payload;
@@ -936,6 +943,32 @@ function scanDue(now, scannedAt) {
 }
 
 /**
+ * Render's free plan puts the app to sleep after 15 minutes without a request
+ * from outside, and asleep it sees no price that someone waits for. A job on
+ * GitHub is to wake it (.github/workflows/keep-awake.yml), but GitHub runs that
+ * twice a day rather than every few minutes. So once awake, the app asks for its
+ * own public address from 08:00 to 04:00 in Bangladesh: the whole US trading day
+ * and the hour after it, in summer and winter time, and at most 620 of the 750
+ * free hours a month.
+ */
+const AWAKE_EVERY_MS = 9 * 60 * 1000;
+const wakeDue = (now, askedAt) => now - askedAt >= AWAKE_EVERY_MS && (now / 3600000) % 24 >= 2 && (now / 3600000) % 24 < 22;
+const awake = { url: process.env.RENDER ? process.env.RENDER_EXTERNAL_URL || null : null, askedAt: 0, answeredAt: null, error: null };
+async function stayAwake(now = Date.now()) {
+  if (!awake.url || !wakeDue(now, awake.askedAt)) return;
+  awake.askedAt = now;
+  try {
+    const res = await fetch(`${awake.url}/api/health`, { signal: AbortSignal.timeout(30000) });
+    await res.arrayBuffer();
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    awake.answeredAt = new Date().toISOString();
+    awake.error = null;
+  } catch (e) {
+    awake.error = e.message;
+  }
+}
+
+/**
  * Whether the daily alerts need a scan nobody asked for: the last one was made during
  * a session that has ended since (they wait for the closing prices, and the
  * scans above may stop short of them), or before the filings were in, which
@@ -958,13 +991,19 @@ async function getScreen() {
   // filings and news arrive in the background; rebuild as soon as a new batch lands
   const filingsCurrent = cache.fundStamp === edgar.stamp() && cache.freshStamp === sources.freshStamp();
   if (cache.payload && filingsCurrent && Date.now() - cache.at < CACHE_TTL_MS) return cache.payload;
-  const stale = () => ({ ...cache.payload, stale: true, staleReason: lastError ? lastError.message : "refreshing" });
+  if (lastScan && !cache.payload) await lastScan.restore();
+  const shown = () => cache.payload || lastScan?.current(); // after a restart, the last ranking made before it
+  const stale = () => ({ ...shown(), stale: true, staleReason: lastError ? lastError.message : "refreshing" });
   if (lastError && !inflight && Date.now() - lastErrorAt < RETRY_AFTER_FAILURE_MS) {
-    if (cache.payload) return stale();
+    if (shown()) return stale();
     throw lastError; // visitors must not each start another full download
   }
   const p = refresh();
-  if (!cache.payload) return p;
+  if (!shown()) return p;
+  if (!cache.payload) {
+    p.catch(() => {}); // said with the next answer; the first ranking takes minutes, so nobody waits for it
+    return stale();
+  }
   const quick = await Promise.race([p.catch(() => null), Y.sleep(STALE_WAIT_MS).then(() => null)]);
   return quick || stale();
 }
@@ -1004,9 +1043,9 @@ const described = (list) => holdings.describe(list, seriesOf, usableStocks(), { 
 async function answerHoldings(req, send) {
   const user = auth.required ? auth.userOf(req) : { id: "local" };
   if (!user) return send(401, { error: "Sign in to keep what you hold.", signIn: true });
-  // before the first scan there are no prices: the lists are shown without their returns
+  // before the first scan there are no prices: the lists come without their returns, marked as waiting for them
   const shown = (state) => {
-    if (!data) return { ...state, risk: null };
+    if (!data) return { ...state, risk: null, waiting: true };
     const list = described(state.holdings);
     return { holdings: list, sold: state.sold, risk: portfolioRisk(list, seriesOf, (sym) => sigmaBySymbol.get(sym), data.series.SPY) };
   };
@@ -1098,7 +1137,7 @@ async function answerOwn(req, send, { what, read, change }) {
 }
 
 /** /api/practice: { start, cash, holdings, sold }; PUT as change in practice.js takes it. */
-const practiceShown = (state) => ({ start: practice.START, cash: practice.cashOf(state), holdings: data ? described(state.holdings) : state.holdings, sold: state.sold });
+const practiceShown = (state) => ({ start: practice.START, cash: practice.cashOf(state), holdings: data ? described(state.holdings) : state.holdings, sold: state.sold, ...(!data && { waiting: true }) });
 const answerPractice = (req, send) =>
   answerOwn(req, send, {
     what: "Your practice money",
@@ -1499,6 +1538,8 @@ async function handle(req, res) {
       push: push.status(),
       resultsDates: cache.payload ? cache.payload.stocks.filter((s) => s.earningsInDays != null).length : 0, // stocks with one: alerts need them
       ratingsCopy: relay ? relay.status() : null,
+      awake: awake.url ? { answeredAt: awake.answeredAt, error: awake.error } : null,
+      lastRanking: lastScan ? lastScan.status() : null,
       trackRecord: trackCloud ? trackCloud.status() : { kept: DISK_LASTS ? "file" : "memory" },
     });
     return;
@@ -1550,6 +1591,7 @@ if (require.main === module) {
     // the track record first: it comes back long before the prices are in
     if (trackCloud) trackCloud.restore().catch((e) => console.error("track record not restored:", e.message));
     if (relay) relay.look();
+    if (lastScan) lastScan.restore();
     // warm the cache so the first visitor doesn't wait for the full download
     refresh().catch((e) => console.error("initial scan failed:", e.message));
     backup.check(); // so /api/health can tell whether it answers from this host
@@ -1559,6 +1601,7 @@ if (require.main === module) {
       if (!inflight && (scanDue(now, scannedAt) || (auth.required && closeDue(cache.payload, now, scannedAt, edgar.stamp() !== cache.fundStamp)))) refresh().catch((e) => console.error("scan failed:", e.message));
       sendAlerts();
     }, 5 * 60 * 1000).unref();
+    setInterval(stayAwake, 60 * 1000).unref();
   });
   // on a deploy, finish the answers in progress before leaving
   process.on("SIGTERM", () => {
@@ -1568,4 +1611,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { runScreen, getScreen, scanDue, closeDue, mergeRecent, sessionInfo, pctileBySym, attachFreshInfo, historyOf, server, WATCHLIST };
+module.exports = { runScreen, getScreen, scanDue, closeDue, wakeDue, mergeRecent, sessionInfo, pctileBySym, attachFreshInfo, historyOf, server, WATCHLIST };

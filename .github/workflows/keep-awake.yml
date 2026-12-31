@@ -1,17 +1,18 @@
 # Render's free plan puts the app to sleep after 15 minutes without a visitor,
-# and the next visitor then waits about a minute for it to start. One request
-# every 5 minutes keeps it awake from 08:00 to 03:00 Bangladesh time, which
-# covers the whole US trading day. It sleeps for the rest of the night, to stay
-# well inside Render's 750 free hours a month.
+# and the next visitor then waits about a minute for it to start. This wakes it;
+# once awake it keeps itself so from 08:00 to 04:00 Bangladesh time (stayAwake
+# in server.js), which covers the whole US trading day. It sleeps for the rest
+# of the night, to stay well inside Render's 750 free hours a month.
 #
-# GitHub runs these a few minutes late at busy times, and switches a schedule
-# off after 60 days without a commit to the repository: push anything to turn
-# it back on.
+# GitHub leaves most of these runs out: of one every 5 minutes it ran two a day.
+# Fewer are asked for now, away from the full hour, when it is busiest. It also
+# switches a schedule off after 60 days without a commit to the repository: push
+# anything to turn it back on.
 name: Keep the app awake
 
 on:
   schedule:
-    - cron: "*/5 2-20 * * *" # UTC
+    - cron: "17,47 2-20 * * *" # UTC
   workflow_dispatch:
 
 jobs:

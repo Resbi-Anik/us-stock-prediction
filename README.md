@@ -1056,9 +1056,19 @@ a restart does not send it twice. Kept in the table `alerts`, or `alerts.json`.
   record. If not, it opens an issue, and closes it once all is well.
 - **Node** is pinned in `.node-version`, for Render and for the tests.
 
-GitHub runs scheduled jobs late and leaves many out, so on Render's free plan
-the app still falls asleep at times, and a day it sleeps through is missing from
-the record. A paid plan does not sleep.
+- **Staying awake.** Render's free plan puts the app to sleep after 15 minutes
+  without a request, and asleep it misses the prices people wait for. A job on
+  GitHub wakes it (`keep-awake.yml`); once awake it asks for its own address every
+  nine minutes from 08:00 to 04:00 in Bangladesh (`stayAwake` in `server.js`),
+  which covers the US trading day and takes at most 620 of the 750 free hours a
+  month. `/api/health` says under `awake` whether that works.
+- **After a restart** the page shows the last ranking made before it, marked with
+  its time, until the new one is ready some minutes later (`last-scan.js`, table
+  `last_scan`, one row). Nothing is recorded or sent from it.
+
+GitHub leaves out most runs of a scheduled job, so on the free plan the app can
+still be asleep when the market opens; it then starts with the first visitor or
+the next run. A paid plan does not sleep.
 
 ## Architecture
 
@@ -1073,6 +1083,7 @@ the record. A paid plan does not sleep.
 - `follow.js` — the stocks a signed-in person follows.
 - `practice.js`, `gains.js` — the pretend book, and what a book made day by day.
 - `price-alerts.js`, `push.js` — prices someone waits for, and notifications.
+- `last-scan.js` — the last ranking, for the first minutes after a restart.
 - `past-calls.js` — every past buy and sell with its result.
 - `insiders.js` — insiders' purchases and sales, from SEC Form 4.
 - `tables.js` — a table in the accounts' database, made on first use.
