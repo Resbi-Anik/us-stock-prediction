@@ -457,7 +457,7 @@ export default function App({ mode, onToggleMode, user, onSignOut, onSignedOut }
     <Box component="label" sx={{ flex: "0 1 auto", minHeight: { xs: 44, md: comparing ? 44 : 36 }, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1, cursor: "pointer" }}>
       <Box>
         <Box sx={{ fontSize: "0.85rem", fontWeight: 600, lineHeight: 1.3 }}>☪ Shariah-compliant only</Box>
-        {shariahOnly && <Box sx={{ fontSize: "0.75rem", color: "text.secondary", lineHeight: 1.3 }}>approximate, verify with Zoya or Musaffa</Box>}
+        {shariahOnly && <Box sx={{ fontSize: "0.75rem", color: "text.secondary", lineHeight: 1.3 }}>held by the Shariah fund SPUS on 31 Dec 2026; verify with Zoya or Musaffa</Box>}
       </Box>
       <Switch size="small" checked={shariahOnly} onChange={toggleShariah} color="success" slotProps={{ input: { "aria-label": "Show Shariah-compliant stocks only" } }} />
     </Box>

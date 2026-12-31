@@ -503,7 +503,11 @@ planted signal out-of-sample, and reports *no* edge on pure noise.
 - **Compare** — every stock with all its figures in a table, sortable by any
   column, with the same search and field filter.
 - **Shariah-compliant only toggle** — filters the whole app and re-ranks within
-  the filtered set. Classification lives in `universe.js` and is **approximate
+  the filtered set. A stock is marked compliant when the Shariah fund SPUS, which
+  picks from the S&P 500 by S&P's Shariah screen, held it on 31 December 2026: 212
+  of the 497. The fund also leaves out some whole industries, and other screens
+  disagree on some names, so an unmarked stock is not proven forbidden. The marks
+  live in `universe.js` and do not update by themselves. They are **approximate
   and informational — not a religious ruling**; verify with a screening service
   such as Zoya or Musaffa.
 
