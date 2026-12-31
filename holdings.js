@@ -35,7 +35,6 @@
 
 const crypto = require("crypto");
 const { d1Client } = require("./auth.js");
-const { trueSplits } = require("./edgar.js");
 
 const FILE = "holdings.json";
 const MAX_HOLDINGS = 60;
@@ -264,12 +263,28 @@ function splitsSince(s, i) {
   return ratio;
 }
 
+// a spin-off and a reverse split on one day are listed as one odd number: what the shares did
+const SPLIT_WITH_SPIN_OFF = { "HON 2026-06-29": 1 / 2, "DD 2019-06-03": 1 / 3, "HLT 2017-01-04": 1 / 3 };
+
+/** What a listed split did to the number of shares. */
+function sharesRatio(symbol, { date, ratio: r }) {
+  const known = SPLIT_WITH_SPIN_OFF[`${symbol} ${date}`];
+  if (known) return known;
+  const whole = (x) => Math.abs(x - Math.round(x)) < 0.002 && Math.round(x) >= 1;
+  // 2:1, 3:2, 5:4, 1:8; and below 1 there are fewer shares in any case: a spin-off alone is above it
+  return r < 1 || whole(r) || whole(r * 2) || whole(r * 4) ? r : 1;
+}
+
 /**
  * How many shares one of bar i has become since. A spin-off is listed as an odd
  * split (1.241) because it lowers the price: it counts in a return, as a dividend
  * does, but nobody has more shares for it.
  */
-const sharesSince = (s, i) => splitsSince({ dates: s.dates, splits: trueSplits(s.splits) }, i);
+function sharesSince(s, i) {
+  let ratio = 1;
+  for (const x of s.splits || []) if (x.date > s.dates[i] && x.ratio > 0) ratio *= sharesRatio(s.symbol, x);
+  return ratio;
+}
 
 /** What the average of these stocks did from one day to another (to the latest price without one), dividends included, in percent. */
 function averageOver(stocks, from, to = null) {

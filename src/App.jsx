@@ -249,12 +249,13 @@ export default function App({ mode, onToggleMode, user, mail, onSignOut, onRemov
     const mine = ++booksAsked.current;
     getHoldings().then((b) => mine === booksAsked.current && setBook(b), (e) => e.signedOut && onSignedOut());
   }, [madeAt, empty, onSignedOut]);
-  /** Runs a change (saveHoldings or saveTrades) and shows what the server made of it. */
+  /** Runs a change (saveHoldings or saveTrades), shows what the server made of it and gives it back. */
   const change = useCallback(async (request) => {
     const mine = ++booksAsked.current;
     try {
       const b = await request;
       if (mine === booksAsked.current) setBook(b);
+      return b;
     } catch (e) {
       if (e.signedOut) onSignedOut();
       if (e.changed) {
@@ -306,13 +307,15 @@ export default function App({ mode, onToggleMode, user, mail, onSignOut, onRemov
   // a change made in the list itself: what it says afterwards, { error } or { text, back: both lists before, for Undo }
   const [listNote, setListNote] = useState(null);
   const [listBusy, setListBusy] = useState(false);
+  // an Undo is for the lists as this change left them: not over what another device did since
+  const undoTo = (back, { version }) => ({ ...back, version });
   /** The same, with an Undo; a failure is shown above the list. */
   const changeInList = async (request, text) => {
     const back = book;
     setListBusy(true);
     try {
-      await change(request);
-      setListNote(text ? { text, back } : null);
+      const after = await change(request);
+      setListNote(text ? { text, back: undoTo(back, after) } : null);
     } catch (e) {
       setListNote({ error: e.message });
     }
@@ -321,7 +324,7 @@ export default function App({ mode, onToggleMode, user, mail, onSignOut, onRemov
   /** ... or in the form it was asked for in. */
   const changeInForm = (request, text) => {
     const back = book;
-    return change(request).then(() => setListNote({ text, back }));
+    return change(request).then((after) => setListNote({ text, back: undoTo(back, after) }));
   };
 
   // an open detail is a step in the browser history, so Back closes it
@@ -640,7 +643,7 @@ export default function App({ mode, onToggleMode, user, mail, onSignOut, onRemov
         error={listNote?.error}
         busy={listBusy}
         stamp={book}
-        undo={listNote?.back && { text: listNote.text, run: () => changeInList(saveHoldings({ ...listNote.back, version: book.version })) }}
+        undo={listNote?.back && { text: listNote.text, run: () => changeInList(saveHoldings(listNote.back)) }}
         buyAll={found && noneHeld && {
           n: found.picks.length,
           day: data.asOf,

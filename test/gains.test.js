@@ -44,6 +44,9 @@ test("a spin-off is in the gain, before a sale and after it", () => {
   assert.deepEqual([sold[0].shares, sold[0].price, sold[0].cost], [10, 14, 140]);
   near(after.gain[5], before.gain[5], "a day between the two");
   near(after.gain.at(-1), before.gain[7], "the day of the sale");
+  // one recorded when a spin-off still counted as a split: other shares and price, the same money
+  const old = gainsOver({ holdings: [], sold: [{ ...sold[0], shares: 12, price: 14 / 1.2, cost: 140, gain: sold[0].gain }] }, of, all.SPY);
+  assert.deepEqual(old.gain, after.gain);
 });
 
 test("what cannot be counted in money is counted as left out", () => {

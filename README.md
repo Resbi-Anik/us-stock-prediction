@@ -976,7 +976,8 @@ A page that replaces the lists names the state it started from (`version`): when
 device changed them meanwhile nothing is replaced, and the page shows them anew. A sale
 is recorded only once the prices are in, as it is worked out once and kept. A
 share split multiplies the shares held; a spin-off, which Yahoo lists as an odd split
-(1.241 to 1), does not: its worth is in the gain, like a dividend.
+(1.241 to 1), does not: its worth is in the gain, like a dividend. When both came on
+one day (Honeywell in June 2026) the list in `holdings.js` says what the shares did.
 
 **Deleting an account.** *Delete account* in the account menu removes the
 account and all its lists at once, after the password, or the address typed out

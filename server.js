@@ -661,6 +661,7 @@ function forwardReturnFn(liveBar) {
 // ---------- screen ----------
 
 async function runScreen() {
+  const pricesAt = new Date().toISOString(); // at the earliest: training in between can take minutes
   // 1) data: full download when cold/old, otherwise merge the latest bars
   let didFull = false;
   if (!data || Date.now() - data.at > FULL_REFRESH_MS) {
@@ -835,6 +836,7 @@ async function runScreen() {
 
   return {
     generatedAt: new Date().toISOString(),
+    pricesAt,
     asOf: sess.asOf,
     quoteTime: sess.quoteTime,
     marketState: sess.state,
@@ -998,7 +1000,7 @@ function settled(day, at) {
 function closeDue(payload, now, scannedAt, filingsIn = false) {
   if (payload?.filings?.loading && filingsIn) return true;
   if (!payload) return false;
-  const early = !payload.liveBar && !settled(payload.asOf, Date.parse(payload.generatedAt));
+  const early = !payload.liveBar && !settled(payload.asOf, Date.parse(payload.pricesAt));
   if (!payload.liveBar && !early) return false;
   return now - scannedAt >= (early ? EARLY_SCAN_MS : OWN_SCAN_MS) && settled(payload.asOf, now);
 }
@@ -1107,9 +1109,9 @@ async function answerHoldings(req, send) {
       const mine = await ifCurrent(user, held.get(user.id));
       if (!mine) return null;
       const before = mine.out;
-      if (input.holdings && input.version && input.version !== holdings.versionOf(before)) refuse(409, "Your list was changed on another device or in another tab. It is shown as it is now: please do that again.", { changed: true });
+      if (input.holdings && input.version && input.version !== holdings.versionOf(before)) refuse(409, "Your list was changed on another device or in another tab, and is shown as it is now. If you still want this change, make it again.", { changed: true });
       // worked out once and kept: not from two prices alone while the dividends and splits in between are on their way
-      const early = [input.trade?.sell].flat().map((x) => x?.symbol).find((s) => RANKED.has(s) && before.holdings.some((h) => h.symbol === s) && (!data || data.series[s]?.disputed));
+      const early = [input.trade?.sell].flat().map((x) => x?.symbol).find((s) => RANKED.has(s) && before.holdings.some((h) => h.symbol === s) && (!data || data.noDividends || data.series[s]?.disputed));
       if (early) refuse(503, `The prices of ${early} are still being loaded, so this sale cannot be worked out yet. Try again in a few minutes.`);
       const after = input.trade
         ? holdings.trade(before, input.trade, seriesOf, data ? usableStocks() : [])
@@ -1350,7 +1352,7 @@ const sender = alerts.createSender({ store: alerted, mail, urls: (userId) => ({ 
  */
 function sendAlerts() {
   const p = cache.payload;
-  if (!auth.required || !p || !data || p.liveBar || p.marketState === "open" || !settled(p.asOf, Date.parse(p.generatedAt)) || p.freshInfo.loading || p.backupPrices?.noDividends) return;
+  if (!auth.required || !p || !data || p.liveBar || p.marketState === "open" || !settled(p.asOf, Date.parse(p.pricesAt)) || p.freshInfo.loading || p.backupPrices?.noDividends) return;
   if (p.filings.loading && process.uptime() < FILINGS_WAIT_S) return;
   const rule = ruleOf(p.model.basket);
   let before;

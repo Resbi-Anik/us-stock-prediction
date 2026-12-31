@@ -197,6 +197,17 @@ test("a spin-off lowers the price, not the number of shares", () => {
   assert.throws(() => H.trade({ holdings: [mine], sold: [] }, { sell: [{ symbol: "SP", day: "2026-12-04", shares: 110 }] }, seriesOf, [], AT), /You hold 100 shares/);
 });
 
+test("a reverse split counts in the shares, also when a spin-off came the same day", () => {
+  const now = (symbol, date, ratio) => H.sharesSince({ symbol, dates: ["2017-01-03"], splits: [{ date, ratio }] }, 0);
+  assert.equal(now("HON", "2026-06-29", 0.9535), 1 / 2);
+  assert.equal(now("HLT", "2017-01-04", 0.4873), 1 / 3);
+  assert.equal(now("DD", "2025-11-03", 2.39), 1, "a spin-off alone");
+  assert.equal(now("FERG", "2018-06-11", 0.947), 0.947);
+  assert.equal(now("BF-B", "2018-03-01", 1.25), 1.25);
+  assert.equal(now("AMCR", "2026-01-15", 0.2), 0.2);
+  assert.equal(now("FDX", "2026-06-01", 1.241), 1);
+});
+
 test("with a number of shares the same return is also money, through splits and dividends", () => {
   const dates = ["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"];
   const NV = { dates, closes: [50, 50, 55, 60], adj: [50, 50, 55, 60], splits: [{ date: "2026-12-03", ratio: 4 }] };
