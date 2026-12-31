@@ -32,3 +32,9 @@ services:
       # Google's ID for this app (not a secret); without it there is no Google button
       - key: GOOGLE_CLIENT_ID
         sync: false
+      # email (mail.js): the key of a Brevo account, and the sender address it
+      # has confirmed. Without both, no password reset and no alerts are offered.
+      - key: BREVO_API_KEY
+        sync: false
+      - key: MAIL_FROM
+        sync: false

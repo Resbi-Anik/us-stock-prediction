@@ -8,7 +8,7 @@ const path = require("node:path");
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), "stock-radar-holdings-"));
 process.env.DATA_DIR = DIR;
 process.env.SESSION_SECRET = "a test secret, long enough to be one";
-for (const k of ["AUTH", "GOOGLE_CLIENT_ID", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_D1_DATABASE_ID", "CLOUDFLARE_API_TOKEN"]) process.env[k] = "";
+for (const k of ["AUTH", "GOOGLE_CLIENT_ID", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_D1_DATABASE_ID", "CLOUDFLARE_API_TOKEN", "BREVO_API_KEY", "MAIL_FROM"]) process.env[k] = "";
 test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
 
 const store = require("../store.js");

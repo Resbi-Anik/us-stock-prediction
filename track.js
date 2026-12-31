@@ -98,6 +98,16 @@ function merge(others) {
   return snapshots.length;
 }
 
+/**
+ * The symbols by the tested ranking of the last day on file before `day`, best
+ * first; null unless it was made as today's, from nearly the same stocks.
+ */
+function orderBefore(day, symbols, model = RANKING_ID) {
+  const snap = load().snapshots.filter((s) => s.date < day).at(-1);
+  if (!snap || !sameRanking(snap, symbols, model)) return null;
+  return [...snap.picks].sort((a, b) => b.v - a.v).map((p) => p.sym);
+}
+
 // ---------- a copy that outlives the disk ----------
 
 const CLOUD_TABLE = `CREATE TABLE IF NOT EXISTS track (
@@ -428,4 +438,4 @@ function summary(forwardReturn, calendar = null, symbols = null) {
   };
 }
 
-module.exports = { record, summary, sameRanking, scoreRanking, scoreBaskets, separateMonths, keep, merge, cloudCopy, cloudFromEnv };
+module.exports = { record, summary, sameRanking, orderBefore, scoreRanking, scoreBaskets, separateMonths, keep, merge, cloudCopy, cloudFromEnv };

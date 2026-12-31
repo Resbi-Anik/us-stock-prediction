@@ -124,7 +124,7 @@ const whenLabel = (iso) =>
  * The app, for someone who is signed in (Root.jsx decides that and owns the theme).
  * user: { email, name }, or null where the server runs without sign-in.
  */
-export default function App({ mode, onToggleMode, user, onSignOut, onRemoved, onSignedOut }) {
+export default function App({ mode, onToggleMode, user, mail, onSignOut, onRemoved, onSignedOut }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -692,7 +692,7 @@ export default function App({ mode, onToggleMode, user, onSignOut, onRemoved, on
                 <RefreshIcon fontSize="small" />
                 {!phone && !loading && <Box component="span" sx={{ ml: 0.7 }}>{refreshing ? "Updating…" : <>{failed && "Retry "}<Countdown until={nextAt} /></>}</Box>}
               </Button>
-              <AccountMenu user={user} onSignOut={onSignOut} onRemoved={onRemoved} />
+              <AccountMenu user={user} mail={mail} resultsKnown={!!data?.stocks?.some((s) => s.earningsInDays != null)} onSignOut={onSignOut} onRemoved={onRemoved} />
             </Box>
           </Box>
           {refreshing && <LinearProgress sx={{ height: 2 }} />}

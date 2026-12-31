@@ -904,16 +904,54 @@ are a list of symbols of its own (`follow.js`, `/api/follow`, table `follows` or
 account and all its lists at once, after the password, or the address typed out
 for an account that signs in with Google. A session still open on another device
 can read the ranking until it runs out, but can store nothing any more. To remove
-an account by hand, delete its rows from `holdings` and `follows` as well as from
+an account by hand, delete its rows from `holdings`, `follows` and `alerts` as well as from
 `users` (the `user_id` there is the `id` here).
 
-**What it does not do.** The app sends no email, so an address is not
-confirmed at sign-up and **a forgotten password cannot be reset by email**.
-Two things follow. Someone who forgot a password can sign in with Google if
-the address is a Google account; otherwise the account has to be removed from
-the database by hand. And because a password account's address is unconfirmed,
-the first Google sign-in with that address takes the account over and removes
-its password: whoever registered someone else's address first gains nothing.
+**Unconfirmed addresses.** Nobody confirms the address of a password account
+at sign-up. So the first Google sign-in with that address takes the account over
+and removes its password: whoever registered someone else's address first gains
+nothing.
+
+## Email
+
+Off until it is set up: without a mail service there is no *Forgot password?* and
+no *Email alerts* in the page, and someone who forgot a password can only sign in
+with Google, if the address is a Google account.
+
+**Setting it up (once).**
+
+1. Make an account at [Brevo](https://www.brevo.com) (the free plan sends 300
+   emails a day) and confirm a sender address there. Without a domain of your own
+   an ordinary address works too, but Brevo then replaces it with one of its
+   own when it sends, and such emails land in the spam folder more easily.
+2. Make an API key there. If Brevo is set to accept calls only from known IP
+   addresses, turn that off: Render's change.
+3. In the Render dashboard set `BREVO_API_KEY` and `MAIL_FROM` (the confirmed
+   address). `/api/health` then says `mail: { on: true }`, and after the first
+   email whether it was accepted.
+
+Links in emails use `APP_URL`, or else the address Render gives the service.
+
+**A forgotten password.** A code of eight letters is sent to the address. It works
+for 15 to 30 minutes and once, and it is not stored anywhere (`auth.js`). The
+answer is the same whether or not the address has an account. A new password ends
+every session begun before it for all that is kept about the person; the ranking
+itself can be read with an old one until it runs out. Limits: 8 wrong codes in 15
+minutes, 3 emails an hour for an address, 80 codes a day for everyone together.
+
+**Alerts** (`alerts.js`). Off until someone turns them on in the account menu, and
+sent only to a confirmed address: Google's word for it, or a code typed in. At
+most one email after each trading day, only when there is something new about a
+stock they hold or follow: the monthly look of the tested routine says to sell, it
+fell 10% or more in a day or a week, its results are due within a week, or it
+came into the top picks, left them or moved a tenth of the ranking in a day. The
+last is told only when the day before was ranked by the same method from nearly
+the same stocks. Dates of results come from Yahoo, which refuses some hosts,
+Render's among them: there that alert is neither sent nor offered
+(`resultsDates` in `/api/health` counts the stocks with a date). Each email has a link that turns them off without signing in.
+They are sent by the first scan after the close, or, when the host has put the app
+to sleep by then, once it wakes. The day is claimed in the store before sending, so
+a restart does not send it twice. Kept in the table `alerts`, or `alerts.json`.
 
 ## Going live, and staying up
 
@@ -945,6 +983,8 @@ the record. A paid plan does not sleep.
   they are kept, what each has done against the average stock, and what a sale
   came to.
 - `follow.js` — the stocks a signed-in person follows.
+- `alerts.js` — what an email alert says, who gets one, and sending each once.
+- `mail.js` — sends an email through Brevo.
 - `risk.js` — how rough a month what someone holds may have, all together.
 - `engine.js` — the model, pure functions with no I/O: indicators, feature
   panel, point-in-time analyst features, ridge fit, walk-forward validation,

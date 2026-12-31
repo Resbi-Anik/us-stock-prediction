@@ -17,11 +17,14 @@ async function send(path, options) {
 const post = (what, body = {}) =>
   send(`/api/auth/${what}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
-/** { required, user: { email, name } | null, googleClientId }. A sleeping server needs up to a minute. */
+/** { required, user: { email, name } | null, googleClientId, mail: whether it can send email }. A sleeping server needs up to a minute. */
 export const getSession = () => send("/api/auth/session", { signal: AbortSignal.timeout?.(120 * 1000) });
 export const signUp = (email, password, name) => post("signup", { email, password, name });
 export const signIn = (email, password) => post("signin", { email, password });
 export const signInWithGoogle = (credential) => post("google", { credential });
+/** Asks for a code by email; the answer never tells whether the address has an account. */
+export const askForCode = (email) => post("forgot", { email });
+export const resetPassword = (email, code, password) => post("reset", { email, code, password });
 export const signOut = () => post("signout");
 /** { email, password: whether it has one } */
 export const getAccount = () => send("/api/auth/account");

@@ -9,7 +9,7 @@ const path = require("node:path");
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), "stock-radar-auth-"));
 process.env.DATA_DIR = DIR;
 process.env.SESSION_SECRET = "a test secret, long enough to be one";
-for (const k of ["AUTH", "GOOGLE_CLIENT_ID", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_D1_DATABASE_ID", "CLOUDFLARE_API_TOKEN"]) process.env[k] = "";
+for (const k of ["AUTH", "GOOGLE_CLIENT_ID", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_D1_DATABASE_ID", "CLOUDFLARE_API_TOKEN", "BREVO_API_KEY", "MAIL_FROM"]) process.env[k] = "";
 test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
 
 const A = require("../auth.js");
@@ -180,7 +180,7 @@ test("accounts in Cloudflare D1: the requests it gets, and what its answers mean
     const { sql, params } = JSON.parse(options.body);
     calls.push({ url, auth: options.headers.Authorization, sql, params });
     const answer = (results) => ({ ok: true, status: 200, json: async () => ({ success: true, errors: [], result: [{ results, success: true, meta: {} }] }) });
-    if (/^CREATE TABLE/.test(sql)) return answer([]);
+    if (/^CREATE TABLE/.test(sql) || sql === "SELECT sessions_from FROM users LIMIT 1") return answer([]);
     if (/^INSERT/.test(sql)) {
       if (rows.some((r) => r.email === params[1])) {
         return { ok: false, status: 400, json: async () => ({ success: false, errors: [{ code: 7500, message: "UNIQUE constraint failed: users.email: SQLITE_CONSTRAINT" }], result: null }) };
@@ -226,7 +226,7 @@ test("over HTTP: the ranking is closed until sign-in, and another site cannot si
   try {
     assert.equal((await fetch(`${at}/api/screen`)).status, 401);
     assert.equal((await fetch(`${at}/api/health`)).status, 200, "the host's health check needs no sign-in");
-    assert.deepEqual(await (await fetch(`${at}/api/auth/session`)).json(), { required: true, user: null, googleClientId: null });
+    assert.deepEqual(await (await fetch(`${at}/api/auth/session`)).json(), { required: true, user: null, googleClientId: null, mail: false });
     assert.equal((await fetch(`${at}/api/auth/signin`)).status, 405);
     assert.equal((await post("signup", { email: "x@example.com", password: "longenough" }, { Origin: "https://evil.example" })).status, 403);
     assert.equal((await fetch(`${at}/api/auth/signin`, { method: "POST", body: "email=x" })).status, 403, "a plain form post");

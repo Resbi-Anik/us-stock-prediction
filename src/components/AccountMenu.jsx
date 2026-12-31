@@ -7,11 +7,14 @@ import MenuItem from "@mui/material/MenuItem";
 import AccountIcon from "@mui/icons-material/AccountCircleOutlined";
 import LogoutIcon from "@mui/icons-material/LogoutOutlined";
 import DeleteIcon from "@mui/icons-material/DeleteOutlined";
+import MailIcon from "@mui/icons-material/MailOutlined";
+import AlertsDialog from "./AlertsDialog.jsx";
 import DeleteAccount from "./DeleteAccount.jsx";
 
-/** Who is signed in, and the two ways out: for now, and for good. Nothing where the app runs without sign-in. */
-export default function AccountMenu({ user, onSignOut, onRemoved }) {
+/** Who is signed in, the email alerts where the server can send any (`mail`), and the two ways out: for now, and for good. Nothing where the app runs without sign-in. */
+export default function AccountMenu({ user, mail, resultsKnown, onSignOut, onRemoved }) {
   const [deleting, setDeleting] = useState(false);
+  const [alerting, setAlerting] = useState(false);
   const [anchor, setAnchor] = useState(null);
   if (!user) return null;
   return (
@@ -25,6 +28,18 @@ export default function AccountMenu({ user, onSignOut, onRemoved }) {
           <Box sx={{ color: "text.secondary", fontSize: "0.82rem" }}>{user.email}</Box>
         </Box>
         <Divider />
+        {mail && (
+          <MenuItem
+            onClick={() => {
+              setAnchor(null);
+              setAlerting(true);
+            }}
+            sx={{ gap: 1.2, fontSize: "0.9rem", mt: 0.5 }}
+          >
+            <MailIcon fontSize="small" />
+            Email alerts
+          </MenuItem>
+        )}
         <MenuItem
           onClick={() => {
             setAnchor(null);
@@ -46,6 +61,7 @@ export default function AccountMenu({ user, onSignOut, onRemoved }) {
           Delete account
         </MenuItem>
       </Menu>
+      {alerting && <AlertsDialog email={user.email} resultsKnown={resultsKnown} onClose={() => setAlerting(false)} />}
       {deleting && <DeleteAccount onClose={() => setDeleting(false)} onRemoved={onRemoved} />}
     </>
   );

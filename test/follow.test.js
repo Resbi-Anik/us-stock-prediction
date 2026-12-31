@@ -9,7 +9,7 @@ const { DatabaseSync } = require("node:sqlite");
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), "stock-radar-follow-"));
 process.env.DATA_DIR = DIR;
 process.env.SESSION_SECRET = "a test secret, long enough to be one";
-for (const k of ["AUTH", "GOOGLE_CLIENT_ID", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_D1_DATABASE_ID", "CLOUDFLARE_API_TOKEN"]) process.env[k] = "";
+for (const k of ["AUTH", "GOOGLE_CLIENT_ID", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_D1_DATABASE_ID", "CLOUDFLARE_API_TOKEN", "BREVO_API_KEY", "MAIL_FROM"]) process.env[k] = "";
 test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
 
 const store = require("../store.js");
@@ -17,6 +17,8 @@ const A = require("../auth.js");
 const F = require("../follow.js");
 const H = require("../holdings.js");
 
+/** The session of someone who has just signed in. */
+const session = (id) => ({ id, until: Date.now() + A.SESSION_MS });
 const known = (s) => s !== "NOPE";
 const shown = (status, text) => (e) => e.shown === true && e.status === status && (!text || text.test(e.message));
 
@@ -80,10 +82,11 @@ test("in the database an account is found by its id, and removed with its lists 
     await held.put(id, { holdings: [{ symbol: "KO", day: "2026-12-01", price: null }], sold: [] });
   }
   assert.equal((await users.byId(ada.id)).email, "ada@example.com");
-  await assert.rejects(auth.removeAccount({ id: ada.id }, { password: "wrong-wrong" }), shown(403));
-  assert.equal(await auth.exists(ada.id), true);
-  await auth.removeAccount({ id: ada.id }, { password: "longenough" });
-  assert.deepEqual([await auth.exists(ada.id), await auth.exists(bob.id)], [false, true]);
+  await assert.rejects(auth.removeAccount(session(ada.id), { password: "wrong-wrong" }), shown(403));
+  assert.equal((await auth.current(session(ada.id))).id, ada.id);
+  await auth.removeAccount(session(ada.id), { password: "longenough" });
+  assert.equal(await auth.current(session(ada.id)), null);
+  assert.equal((await auth.current(session(bob.id))).id, bob.id);
   for (const table of ["follows", "holdings"]) assert.deepEqual(db.prepare(`SELECT user_id FROM ${table}`).all().map((r) => r.user_id), [bob.id]);
 });
 
@@ -92,20 +95,20 @@ test("removal: an account without a password needs its address, and an outage de
   const google = { id: "g", email: "g@example.com", name: null, hash: null, sub: "g-1", createdAt: 1 };
   await users.insert(google);
   const auth = A.createAuth({ secret: "s", users });
-  await assert.rejects(auth.removeAccount(google, {}), shown(400));
-  await assert.rejects(auth.removeAccount(google, { email: "other@example.com" }), shown(400));
+  await assert.rejects(auth.removeAccount(session("g"), {}), shown(400));
+  await assert.rejects(auth.removeAccount(session("g"), { email: "other@example.com" }), shown(400));
   // the lists cannot be reached: the account stays, to try again
   auth.beforeRemoval(async () => {
     throw new Error("down");
   });
-  await assert.rejects(auth.removeAccount(google, { email: "G@example.com " }), /down/);
-  assert.equal(await auth.exists("g"), true);
+  await assert.rejects(auth.removeAccount(session("g"), { email: "G@example.com " }), /down/);
+  assert.ok(await auth.current(session("g")));
   auth.beforeRemoval(async () => {});
-  await auth.removeAccount(google, { email: "G@example.com " });
-  assert.equal(await A.createAuth({ secret: "s", users: A.fileUsers(store) }).exists("g"), false, "gone from the file as well");
+  await auth.removeAccount(session("g"), { email: "G@example.com " });
+  assert.equal(await A.createAuth({ secret: "s", users: A.fileUsers(store) }).current(session("g")), null, "gone from the file as well");
   // accounts that cannot be asked are not accounts that are gone
   const down = A.createAuth({ secret: "s", users: A.d1Users({ accountId: "a", databaseId: "d", token: "t", fetchImpl: async () => ({ ok: false, status: 500, json: async () => null }) }) });
-  await assert.rejects(down.exists("g"), /HTTP 500/);
+  await assert.rejects(down.current(session("g")), /HTTP 500/);
 });
 
 test("a price history comes with the index on the same days, and never from disputed prices", () => {

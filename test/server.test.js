@@ -10,7 +10,7 @@ process.env.DATA_DIR = DIR;
 for (const k of ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_D1_DATABASE_ID", "CLOUDFLARE_API_TOKEN"]) process.env[k] = "";
 test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
 
-const { scanDue } = require("../server.js");
+const { scanDue, closeDue } = require("../server.js");
 
 test("with nobody looking, it scans every half hour of the US trading day and at no other time", () => {
   const due = (iso, minutesAgo = 60) => scanDue(Date.parse(iso), Date.parse(iso) - minutesAgo * 60000);
@@ -23,4 +23,15 @@ test("with nobody looking, it scans every half hour of the US trading day and at
   assert.equal(due("2026-07-15T13:45:00Z"), true); // 09:45, in summer time
   assert.equal(due("2026-12-26T15:00:00Z"), false); // a Saturday
   assert.equal(due("2026-12-25T15:00:00Z"), false); // Christmas Day
+});
+
+test("a scan made during a session is followed by one after its close, for the emails", () => {
+  const due = (iso, payload, minutesAgo = 31) => closeDue(payload, Date.parse(iso), Date.parse(iso) - minutesAgo * 60000);
+  const live = { liveBar: true, asOf: "2026-12-30" };
+  assert.equal(due("2026-12-30T21:10:00Z", live), false, "16:10 in New York");
+  assert.equal(due("2026-12-30T21:20:00Z", live), true);
+  assert.equal(due("2026-12-30T21:20:00Z", live, 10), false, "scanned a moment ago");
+  assert.equal(due("2026-12-31T07:00:00Z", live), true, "the night after");
+  assert.equal(due("2026-12-30T21:20:00Z", { ...live, liveBar: false }), false, "has the close already");
+  assert.equal(due("2026-12-30T21:20:00Z", null), false);
 });

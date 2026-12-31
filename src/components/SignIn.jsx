@@ -15,7 +15,8 @@ import LightModeIcon from "@mui/icons-material/LightMode";
 import ShowChartIcon from "@mui/icons-material/ShowChart";
 import VisibilityIcon from "@mui/icons-material/VisibilityOutlined";
 import VisibilityOffIcon from "@mui/icons-material/VisibilityOffOutlined";
-import { loadGoogle, signIn, signInWithGoogle, signUp } from "../session.js";
+import CodeField from "./CodeField.jsx";
+import { askForCode, loadGoogle, resetPassword, signIn, signInWithGoogle, signUp } from "../session.js";
 
 const PASSWORD_MIN = 8; // the server checks it too (auth.js)
 
@@ -56,9 +57,11 @@ function GoogleButton({ clientId, mode, onCredential, onShown }) {
   return <Box ref={holder} sx={{ display: "flex", justifyContent: "center", minHeight: google ? 44 : 0, colorScheme: "light" }} />;
 }
 
-/** The only page a visitor sees before signing in. */
-export default function SignIn({ googleClientId, mode, onToggleMode, onSignedIn }) {
+/** The only page a visitor sees before signing in. `mail`: the server can send a code to someone who forgot their password. */
+export default function SignIn({ googleClientId, mail, mode, onToggleMode, onSignedIn }) {
   const [creating, setCreating] = useState(false);
+  const [forgot, setForgot] = useState(null); // "ask" for the address, then "code"; null = not forgotten
+  const [code, setCode] = useState("");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -78,8 +81,29 @@ export default function SignIn({ googleClientId, mode, onToggleMode, onSignedIn 
       setBusy(false);
     }
   };
+  const send = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await askForCode(email);
+      setCode("");
+      setPassword("");
+      setForgot("code");
+    } catch (e) {
+      setError(e.message);
+    }
+    setBusy(false);
+  };
+  const turnTo = (next) => {
+    setForgot(next);
+    setError(null);
+    setPassword("");
+  };
   const submit = (e) => {
     e.preventDefault();
+    if (forgot === "ask") return send();
+    if (forgot === "code") return enter(() => resetPassword(email, code, password));
     enter(() => (creating ? signUp(email, password, name) : signIn(email, password)));
   };
   const field = { fullWidth: true, disabled: busy, sx: { "& .MuiInputBase-root": { minHeight: 48 } } };
@@ -102,6 +126,16 @@ export default function SignIn({ googleClientId, mode, onToggleMode, onSignedIn 
           </Typography>
         </Box>
 
+        {forgot ? (
+          <Box>
+            <Typography component="h2" sx={{ fontSize: "1.1rem", fontWeight: 650 }}>Choose a new password</Typography>
+            <Typography role="status" sx={{ color: "text.secondary", fontSize: "0.9rem", mt: 0.4 }}>
+              {forgot === "ask"
+                ? "Enter your email address. A code is sent to it."
+                : `If ${email} has an account, a code is on its way. If it does not come in a few minutes, look in the spam folder.`}
+            </Typography>
+          </Box>
+        ) : (
         <ToggleButtonGroup
           exclusive
           fullWidth
@@ -116,10 +150,11 @@ export default function SignIn({ googleClientId, mode, onToggleMode, onSignedIn 
           <ToggleButton value="enter">Sign in</ToggleButton>
           <ToggleButton value="create">Create account</ToggleButton>
         </ToggleButtonGroup>
+        )}
 
         {error && <Alert severity="error" sx={{ py: 0.2, alignItems: "center" }}>{error}</Alert>}
 
-        {googleClientId && (
+        {googleClientId && !forgot && (
           <>
             <GoogleButton clientId={googleClientId} mode={mode} onCredential={(credential) => enter(() => signInWithGoogle(credential))} onShown={setGoogleShown} />
             {googleShown && (
@@ -131,22 +166,23 @@ export default function SignIn({ googleClientId, mode, onToggleMode, onSignedIn 
         )}
 
         <Box component="form" onSubmit={submit} sx={{ display: "grid", gap: 1.8 }}>
-          {creating && (
+          {creating && !forgot && (
             <TextField {...field} label="Name (optional)" name="name" autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} slotProps={{ htmlInput: { maxLength: 80 } }} />
           )}
-          <TextField {...field} required label="Email" type="email" name="email" autoComplete={creating ? "email" : "username"} value={email} onChange={(e) => setEmail(e.target.value)} slotProps={{ htmlInput: { maxLength: 254, inputMode: "email", autoCapitalize: "none" } }} />
-          <TextField
+          {forgot !== "code" && <TextField {...field} required label="Email" type="email" name="email" autoComplete={creating ? "email" : "username"} value={email} onChange={(e) => setEmail(e.target.value)} slotProps={{ htmlInput: { maxLength: 254, inputMode: "email", autoCapitalize: "none" } }} />}
+          {forgot === "code" && <CodeField {...field} autoFocus value={code} onChange={setCode} />}
+          {forgot !== "ask" && <TextField
             {...field}
             required
-            label="Password"
+            label={forgot ? "New password" : "Password"}
             type={visible ? "text" : "password"}
             name="password"
-            autoComplete={creating ? "new-password" : "current-password"}
+            autoComplete={creating || forgot ? "new-password" : "current-password"}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            helperText={creating ? `At least ${PASSWORD_MIN} characters.` : undefined}
+            helperText={creating || forgot ? `At least ${PASSWORD_MIN} characters.` : undefined}
             slotProps={{
-              htmlInput: { minLength: creating ? PASSWORD_MIN : undefined, maxLength: 200 },
+              htmlInput: { minLength: creating || forgot ? PASSWORD_MIN : undefined, maxLength: 200 },
               input: {
                 endAdornment: (
                   <InputAdornment position="end">
@@ -157,14 +193,20 @@ export default function SignIn({ googleClientId, mode, onToggleMode, onSignedIn 
                 ),
               },
             }}
-          />
+          />}
           <Button type="submit" variant="contained" disableElevation disabled={busy} sx={{ height: 48, fontSize: "0.95rem" }}>
-            {busy ? <CircularProgress size={20} color="inherit" /> : creating ? "Create account" : "Sign in"}
+            {busy ? <CircularProgress size={20} color="inherit" /> : forgot === "ask" ? "Send the code" : forgot ? "Save and sign in" : creating ? "Create account" : "Sign in"}
           </Button>
+          {mail && !creating && (
+            <Box sx={{ display: "flex", justifyContent: "space-between" }}>
+              <Button size="small" disabled={busy} onClick={() => turnTo(forgot ? null : "ask")}>{forgot ? "Back to sign in" : "Forgot password?"}</Button>
+              {forgot === "code" && <Button size="small" disabled={busy} onClick={() => turnTo("ask")}>Send another</Button>}
+            </Box>
+          )}
         </Box>
 
         <Typography sx={{ fontSize: "0.78rem", color: "text.secondary", lineHeight: 1.5 }}>
-          An educational tool, not financial advice.{creating && " Your password is stored only as a one-way hash, and your email is used for nothing but signing in."}{" "}
+          An educational tool, not financial advice.{creating && !forgot && " Your password is stored only as a one-way hash. Your email is used for signing in, and for alerts only if you turn them on."}{" "}
           <Link href="/privacy.html" color="inherit">Privacy and terms</Link>
         </Typography>
       </Box>

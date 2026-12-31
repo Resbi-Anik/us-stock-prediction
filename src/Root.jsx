@@ -59,9 +59,9 @@ export default function Root() {
     <ThemeProvider theme={theme}>
       <CssBaseline />
       {inside ? (
-        <App mode={mode} onToggleMode={toggleMode} user={session.user} onSignOut={onSignOut} onRemoved={leaveForGood} onSignedOut={leave} />
+        <App mode={mode} onToggleMode={toggleMode} user={session.user} mail={session.mail} onSignOut={onSignOut} onRemoved={leaveForGood} onSignedOut={leave} />
       ) : session ? (
-        <SignIn googleClientId={session.googleClientId} mode={mode} onToggleMode={toggleMode} onSignedIn={(user) => setSession({ ...session, user })} />
+        <SignIn googleClientId={session.googleClientId} mail={session.mail} mode={mode} onToggleMode={toggleMode} onSignedIn={(user) => setSession({ ...session, user })} />
       ) : (
         <Box role="status" sx={{ minHeight: "100dvh", display: "grid", placeContent: "center", justifyItems: "center", gap: 1.5, px: 3, textAlign: "center", color: "text.secondary" }}>
           {error ? (

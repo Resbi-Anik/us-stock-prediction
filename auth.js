@@ -25,15 +25,19 @@
  *   - A Google sign-in arrives as a token signed by Google. Its signature is
  *     checked against Google's published keys, and it must have been issued
  *     for this app (GOOGLE_CLIENT_ID) to a confirmed address.
- *   - Nobody confirms the address of a password account (the app sends no
- *     email). So when the owner of an address later signs in with Google, the
+ *   - Nobody confirms the address of a password account when it is made. So when the owner of an address later signs in with Google, the
  *     account becomes theirs and the unconfirmed password is removed: someone
  *     who registered another person's address first gains nothing.
  *   - Wrong passwords are counted per address, and requests per visitor.
+ *   - A forgotten password is replaced with a code sent to the address (only
+ *     where email is set up, mail.js). The code is worked out from the secret,
+ *     the password's hash and the time: nothing is stored, it runs out after
+ *     15 to 30 minutes, and it is worthless once the password has changed.
+ *     A new password ends the sessions begun before it (current, below).
  *   - An account is removed only with its password, or its address typed out
  *     when it has none. Nothing on the server ends the sessions still open on
- *     other devices, so a change they ask for is refused once the account is
- *     gone (exists, below), and they are not extended.
+ *     other devices, so what is kept for a person is refused to them once the
+ *     account is gone (current, below), and they are not extended.
  */
 
 const crypto = require("crypto");
@@ -53,6 +57,13 @@ const MAX_WRONG_PER_EMAIL = 8; // wrong passwords for one address in 15 minutes
 const MAX_TRIES_PER_VISITOR = 40; // sign-in attempts from one visitor in 15 minutes
 const MAX_SIGNUPS_PER_VISITOR = 10; // an hour
 const MAX_SIGNUPS = 60; // an hour, from everyone together
+const CODE_MS = 15 * 60 * 1000; // a code is good for this long at least, and twice as long at most
+const CODE_LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // 32, without those that look alike
+const CODE_LENGTH = 8;
+const MAX_WRONG_CODES = 8; // for one account in 15 minutes
+const MAX_CODES_PER_EMAIL = 3; // sent, an hour
+const MAX_CODES_PER_VISITOR = 6; // an hour
+const MAX_CODES = 80; // a day, to everyone together: the mail service has a daily limit
 const MAX_WAITING_HASHES = 20;
 const USERS_FILE = "users.json";
 const SECRET_FILE = "session-secret.json";
@@ -60,6 +71,7 @@ const GOOGLE_KEYS_URL = "https://www.googleapis.com/oauth2/v3/certs";
 const GOOGLE_ISSUERS = new Set(["accounts.google.com", "https://accounts.google.com"]);
 const GOOGLE_KEYS_AGAIN_MS = 60 * 1000; // an unknown key id is looked up at most this often
 
+const WRONG_CODE = "That code is wrong or too old. Check it, or ask for a new one.";
 const WRONG = "Wrong email or password. If you signed up with Google, use the Google button.";
 const GOOGLE_FAILED = "Google sign-in did not work. Try again.";
 
@@ -139,7 +151,8 @@ function counter(max, windowMs, now) {
 }
 
 // ---------- where accounts are kept ----------
-// A user: { id, email, name, hash (password, or null), sub (Google's id for the person, or null), createdAt }
+// A user: { id, email, name, hash (password, or null), sub (Google's id for the person, or null), createdAt,
+//   sessionsFrom (sessions begun before it no longer count, or null) }
 
 /** users.json in the data directory. */
 function fileUsers(files) {
@@ -176,8 +189,12 @@ const D1_TABLE = `CREATE TABLE IF NOT EXISTS users (
   name TEXT,
   password_hash TEXT,
   google_sub TEXT UNIQUE,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  sessions_from INTEGER
 )`;
+// a table made before a new password ended the older sessions has no column for it
+const D1_HAS_FROM = "SELECT sessions_from FROM users LIMIT 1";
+const D1_ADD_FROM = "ALTER TABLE users ADD COLUMN sessions_from INTEGER";
 
 /**
  * A Cloudflare D1 database, over Cloudflare's HTTPS API: gives back a function
@@ -208,16 +225,22 @@ function d1Users(options) {
   const run = d1Client(options);
   let table = null;
   const ready = () =>
-    (table ||= run(D1_TABLE).catch((e) => {
-      table = null; // ask again next time
-      throw e;
-    }));
+    (table ||= run(D1_TABLE)
+      .then(() => run(D1_HAS_FROM).catch((e) => {
+        // only for a column that is not there: an outage must not be answered with a change to the table
+        if (!/no such column/i.test(e.message)) throw e;
+        return run(D1_ADD_FROM);
+      }))
+      .catch((e) => {
+        table = null; // ask again next time
+        throw e;
+      }));
   const query = async (sql, params) => {
     await ready();
     return run(sql, params);
   };
-  const user = (r) => r && { id: r.id, email: r.email, name: r.name || null, hash: r.password_hash || null, sub: r.google_sub || null, createdAt: r.created_at };
-  const COLUMN = { name: "name", hash: "password_hash", sub: "google_sub" };
+  const user = (r) => r && { id: r.id, email: r.email, name: r.name || null, hash: r.password_hash || null, sub: r.google_sub || null, createdAt: r.created_at, ...(r.sessions_from && { sessionsFrom: r.sessions_from }) };
+  const COLUMN = { name: "name", hash: "password_hash", sub: "google_sub", sessionsFrom: "sessions_from" };
   return {
     kind: "cloudflare-d1",
     byEmail: async (email) => user((await query("SELECT * FROM users WHERE email = ? LIMIT 1", [email]))[0]) || null,
@@ -293,11 +316,15 @@ function googleVerifier({ clientId, fetchImpl = fetch, now = Date.now }) {
 
 // ---------- the whole thing ----------
 
-function createAuth({ required = true, secret, users, googleClientId = null, fetchImpl = fetch, now = Date.now }) {
+function createAuth({ required = true, secret, users, googleClientId = null, mail = null, fetchImpl = fetch, now = Date.now }) {
   const wrong = counter(MAX_WRONG_PER_EMAIL, WINDOW_MS, now);
   const tries = counter(MAX_TRIES_PER_VISITOR, WINDOW_MS, now);
   const signups = counter(MAX_SIGNUPS_PER_VISITOR, HOUR_MS, now);
   const allSignups = counter(MAX_SIGNUPS, HOUR_MS, now);
+  const wrongCodes = counter(MAX_WRONG_CODES, WINDOW_MS, now);
+  const codesTo = counter(MAX_CODES_PER_EMAIL, HOUR_MS, now);
+  const codesFor = counter(MAX_CODES_PER_VISITOR, HOUR_MS, now);
+  const allCodes = counter(MAX_CODES, 24 * HOUR_MS, now);
   const verifyGoogle = googleClientId ? googleVerifier({ clientId: googleClientId, fetchImpl, now }) : null;
   let usersOk = null; // whether the last request to the accounts answered
   let nobody = null; // a hash no password matches, so an unknown address takes as long as a known one
@@ -356,12 +383,16 @@ function createAuth({ required = true, secret, users, googleClientId = null, fet
   }
 
   // --- the three ways in ---
-  async function signUp(input, visitor) {
-    const email = cleanEmail(input.email);
-    const password = typeof input.password === "string" ? input.password : "";
-    if (!email) throw fail(400, "Enter a valid email address.");
+  function newPassword(v) {
+    const password = typeof v === "string" ? v : "";
     if (password.length < PASSWORD_MIN) throw fail(400, `Use a password of at least ${PASSWORD_MIN} characters.`);
     if (password.length > PASSWORD_MAX) throw fail(400, `Use a password of at most ${PASSWORD_MAX} characters.`);
+    return password;
+  }
+  async function signUp(input, visitor) {
+    const email = cleanEmail(input.email);
+    if (!email) throw fail(400, "Enter a valid email address.");
+    const password = newPassword(input.password);
     if (signups.full(visitor) || allSignups.full("all")) throw fail(429, "Too many new accounts just now. Try again later.");
     const taken = (u) => fail(409, u?.hash === null && u.sub ? "This address already signs in with Google. Use the Google button." : "An account with this email already exists. Sign in instead.");
     const existing = await kept(users.byEmail(email));
@@ -408,21 +439,90 @@ function createAuth({ required = true, secret, users, googleClientId = null, fet
     if (known.sub === who.sub) return known;
     if (known.sub) throw fail(409, "This address belongs to a different Google account.");
     // a password account whose address was never confirmed: Google has now confirmed whose it is
-    const patch = { sub: who.sub, hash: null, name: known.name || who.name };
+    const patch = { sub: who.sub, hash: null, name: known.name || who.name, sessionsFrom: now() };
     await kept(users.update(known.id, patch));
     return { ...known, ...patch };
+  }
+
+  // --- codes sent by email ---
+  // "|" is in no session's text, so neither can stand in for the other
+  const codeAt = (what, id, about, slot) =>
+    [...crypto.createHmac("sha256", key()).update(["code", what, id, about, slot].join("|")).digest().subarray(0, CODE_LENGTH)].map((b) => CODE_LETTERS[b % 32]).join("");
+  const slotNow = () => Math.floor(now() / CODE_MS);
+  /** Sends a code for `what` to the address of an account; `about` makes the code worthless once that has changed. */
+  const sendCode = (what, user, about, { subject, before }) => {
+    const code = codeAt(what, user.id, about, slotNow());
+    return mail.send({
+      to: user.email,
+      subject,
+      text: `${before}\n\n${code.slice(0, 4)}-${code.slice(4)}\n\nIt works for the next 15 minutes. If you did not ask for it, ignore this email: nothing changes without the code.`,
+    });
+  };
+  /** `who` is what wrong ones are counted by: an address, where there may be no account to it. */
+  function checkCode(what, user, about, typed, who = user.id) {
+    if (wrongCodes.full(who)) throw fail(429, "Too many attempts. Try again in a few minutes.");
+    const got = Buffer.from(String(typed ?? "").toUpperCase().replace(/[^A-Z0-9]/g, ""));
+    const ok = !!user && [0, 1].some((back) => {
+      const want = Buffer.from(codeAt(what, user.id, about, slotNow() - back));
+      return got.length === want.length && crypto.timingSafeEqual(got, want);
+    });
+    if (ok) return wrongCodes.clear(who);
+    wrongCodes.add(who);
+    throw fail(400, WRONG_CODE);
+  }
+  /** Counts a code about to be sent, or says no. The same for an address without an account. */
+  function countCode(email, visitor) {
+    if (!mail?.on) throw fail(404, "Email is not set up.");
+    if (codesTo.full(email) || codesFor.full(visitor) || allCodes.full("all")) throw fail(429, "Too many codes were asked for. Try again later.");
+    codesTo.add(email);
+    codesFor.add(visitor);
+    allCodes.add("all");
+  }
+
+  /** Someone forgot their password. The answer never tells whether the address has an account. */
+  async function forgot(input, visitor) {
+    const email = cleanEmail(input.email);
+    if (!email) throw fail(400, "Enter a valid email address.");
+    countCode(email, visitor);
+    const user = await kept(users.byEmail(email));
+    if (!user) return;
+    const work = user.hash
+      ? sendCode("reset", user, user.hash, { subject: "Your Stock Radar code", before: "To choose a new password for Stock Radar, type this code:" })
+      : mail.send({ to: email, subject: "Signing in to Stock Radar", text: "Someone asked for a new password for this address. Your account has none: it signs in with Google. Use the Google button on the sign-in page." });
+    // not waited for: that would tell apart the addresses with an account
+    work.catch((e) => console.error("code not sent:", e.message));
+  }
+
+  /** { email, code, password }: the new password, and signed in with it. */
+  async function resetPassword(input) {
+    const email = cleanEmail(input.email);
+    if (!email) throw fail(400, "Enter a valid email address.");
+    const password = newPassword(input.password);
+    const user = await kept(users.byEmail(email));
+    checkCode("reset", user?.hash ? user : null, user?.hash, input.code, email);
+    const patch = { hash: await hashPassword(password), sessionsFrom: now() };
+    await kept(users.update(user.id, patch));
+    wrong.clear(email);
+    return { ...user, ...patch };
   }
 
   // --- the way out for good ---
   let clearLists = async () => {}; // what else is kept about a person: set by the server (beforeRemoval)
 
-  /** Whether the account of a session is still there. Fails when the accounts cannot be asked: that is not a no. */
-  const exists = async (id) => !required || !!(await kept(users.byId(id)));
+  /**
+   * The account of a session (userOf), or null when it was removed or has got a new
+   * password since the session began. Fails when the accounts cannot be asked: that is not a no.
+   */
+  async function current(session) {
+    const user = await kept(users.byId(session.id));
+    return user && session.until - SESSION_MS >= (user.sessionsFrom || 0) ? user : null;
+  }
 
   /** Removes the account and everything kept with it, after { password }, or { email } for one without a password. */
   async function removeAccount(session, input) {
-    const user = await kept(users.byId(session.id));
-    if (user?.hash) {
+    const user = await current(session);
+    if (!user) throw fail(401, "Sign in again.");
+    if (user.hash) {
       if (wrong.full(user.email)) throw fail(429, "Too many attempts. Try again in a few minutes.");
       const password = typeof input.password === "string" ? input.password : "";
       if (!password) throw fail(400, "Enter your password.");
@@ -430,12 +530,12 @@ function createAuth({ required = true, secret, users, googleClientId = null, fet
         wrong.add(user.email);
         throw fail(403, "Wrong password.");
       }
-    } else if (user && cleanEmail(input.email) !== user.email) {
+    } else if (cleanEmail(input.email) !== user.email) {
       throw fail(400, "Type the email address of this account.");
     }
     // the lists first: if this stops halfway the account is still there to try again
     await clearLists(session.id);
-    if (user) await kept(users.remove(user.id));
+    await kept(users.remove(user.id));
   }
 
   // --- HTTP ---
@@ -488,6 +588,8 @@ function createAuth({ required = true, secret, users, googleClientId = null, fet
    *   POST signin    { email, password }
    *   POST google    { credential }  (the token Google's button hands over)
    *   POST signout
+   *   POST forgot    { email }: sends a code, where email is set up
+   *   POST reset     { email, code, password }
    *   GET  account   { email, password: whether it has one }
    *   POST remove    { password } or { email }: deletes the account
    */
@@ -499,23 +601,23 @@ function createAuth({ required = true, secret, users, googleClientId = null, fet
       let renew;
       if (user && user.until - now() < RENEW_BELOW_MS) {
         // unless its account was removed; when that cannot be asked, it is looked at next time
-        const there = await exists(user.id).catch(() => null);
-        if (there === false) return send(200, { required, user: null, googleClientId }, forget(req));
-        if (there) renew = signedIn(req, user);
+        const there = await current(user).catch(() => undefined);
+        if (there === null) return send(200, { required, user: null, googleClientId, mail: !!mail?.on }, forget(req));
+        if (there) renew = signedIn(req, there);
       }
-      return send(200, { required, user: shown(user), googleClientId: required ? googleClientId : null }, renew);
+      return send(200, { required, user: shown(user), googleClientId: required ? googleClientId : null, mail: required && !!mail?.on }, renew);
     }
     if (required && what === "account" && req.method === "GET") {
       const session = userOf(req);
       try {
-        const user = session && (await kept(users.byId(session.id)));
+        const user = session && (await current(session));
         return user ? send(200, { email: user.email, password: !!user.hash }) : send(401, { error: "Sign in again." });
       } catch (e) {
         console.error("account not read:", e.message);
         return send(503, { error: "Accounts cannot be reached just now. Try again in a minute." });
       }
     }
-    if (!required || !["signup", "signin", "google", "signout", "remove"].includes(what)) return send(404, { error: "not found" });
+    if (!required || !["signup", "signin", "google", "signout", "remove", "forgot", "reset"].includes(what)) return send(404, { error: "not found" });
     if (req.method !== "POST") return send(405, { error: "use POST" }, { Allow: "POST" });
     if (!sentByApp(req)) return send(403, { error: "This request was not sent by the app." });
     try {
@@ -528,7 +630,11 @@ function createAuth({ required = true, secret, users, googleClientId = null, fet
         await removeAccount(session, input);
         return send(200, { user: null }, forget(req));
       }
-      const user = what === "signup" ? await signUp(input, visitor) : what === "signin" ? await signIn(input, visitor) : await signInWithGoogle(input, visitor);
+      if (what === "forgot") {
+        await forgot(input, visitor);
+        return send(200, { user: null });
+      }
+      const user = what === "reset" ? await resetPassword(input) : what === "signup" ? await signUp(input, visitor) : what === "signin" ? await signIn(input, visitor) : await signInWithGoogle(input, visitor);
       return send(200, { user: shown(user) }, signedIn(req, user));
     } catch (e) {
       if (e.shown) return send(e.status, { error: e.message });
@@ -548,8 +654,16 @@ function createAuth({ required = true, secret, users, googleClientId = null, fet
     signIn,
     signInWithGoogle,
     seal,
-    exists,
+    current,
     forget,
+    visitorOf,
+    // for confirming an address, and for links that work without signing in (server.js)
+    countCode,
+    sendCode,
+    checkCode,
+    sign: (text) => mac(`link|${text}`),
+    forgot,
+    resetPassword,
     removeAccount,
     /** `work(userId)` deletes what else is kept about a person, before their account is. */
     beforeRemoval: (work) => (clearLists = work),
@@ -559,7 +673,7 @@ function createAuth({ required = true, secret, users, googleClientId = null, fet
 }
 
 /** The app's own setup, from its settings. `files` is store.js. */
-function fromEnv(files, env = process.env) {
+function fromEnv(files, env = process.env, mail = require("./mail.js").fromEnv(env)) {
   const required = !/^(off|0|false|no)$/i.test(env.AUTH || "");
   const inCloudflare = env.CLOUDFLARE_ACCOUNT_ID && env.CLOUDFLARE_D1_DATABASE_ID && env.CLOUDFLARE_API_TOKEN;
   const users = inCloudflare
@@ -579,7 +693,7 @@ function fromEnv(files, env = process.env) {
     }
     return made;
   };
-  return createAuth({ required, secret, users, googleClientId: env.GOOGLE_CLIENT_ID || null });
+  return createAuth({ required, secret, users, googleClientId: env.GOOGLE_CLIENT_ID || null, mail });
 }
 
 module.exports = { createAuth, fromEnv, fileUsers, d1Users, d1Client, googleVerifier, hashPassword, verifyPassword, cleanEmail, COOKIE, SESSION_MS };

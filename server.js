@@ -11,6 +11,7 @@
  *   /api/auth/*      -> sign-up, sign-in (password or Google), sign-out.
  *   /api/holdings    -> the stocks someone marked as bought (holdings.js).
  *   /api/follow      -> the stocks someone follows (follow.js).
+ *   /api/alerts      -> email alerts about them, on or off (alerts.js).
  *   GET /api/history -> one stock's daily closes, for its chart.
  *
  * The ranking and the prices are served only to someone who is signed in (auth.js).
@@ -54,6 +55,7 @@ try {
   /* no .env — settings come from the host's environment */
 }
 
+const crypto = require("crypto");
 const http = require("http");
 const fs = require("fs");
 const path = require("path");
@@ -67,18 +69,24 @@ const track = require("./track.js");
 const sources = require("./sources.js");
 const news = require("./news.js");
 const edgar = require("./edgar.js");
-const auth = require("./auth.js").fromEnv(store);
+const mail = require("./mail.js").fromEnv();
+const auth = require("./auth.js").fromEnv(store, process.env, mail);
 const holdings = require("./holdings.js");
 const held = holdings.fromEnv(store);
 const following = require("./follow.js");
 const followed = following.fromEnv(store);
+const alerts = require("./alerts.js");
+const alerted = alerts.fromEnv(store);
 auth.beforeRemoval(async (userId) => {
+  await alerted.remove(userId);
   await followed.put(userId, []);
   await held.put(userId, { holdings: [], sold: [] });
 });
 const { fromHigh, portfolioRisk, marketFalls, stressReader } = require("./risk.js");
 
 const PORT = process.env.PORT || 3000;
+// for links in emails: never from a request, whose sender could name another site
+const APP_URL = (process.env.APP_URL || process.env.RENDER_EXTERNAL_URL || `http://localhost:${PORT}`).replace(/\/+$/, "");
 const CACHE_TTL_MS = 5 * 60 * 1000; // light refresh cadence
 const STALE_WAIT_MS = 4000; // how long a request waits for a refresh before being served the last good payload
 const OWN_SCAN_MS = 30 * 60 * 1000; // during trading hours, scanned this often with nobody looking
@@ -868,6 +876,7 @@ function refresh() {
         partial = payload.freshInfo.loading;
         cache = { at: Date.now(), payload, freshStamp: payload.freshInfo.fetchedAt, fundStamp: payload.filings.fetchedAt ? Date.parse(payload.filings.fetchedAt) : 0 };
         lastError = null;
+        sendAlerts();
         return payload;
       })
       .catch((e) => {
@@ -898,6 +907,16 @@ function scanDue(now, scannedAt) {
   const minute = +p.hour * 60 + +p.minute;
   // from ten minutes into the session until a little after its close
   return !/Sat|Sun/.test(p.weekday) && !Y.isHoliday(`${p.year}-${p.month}-${p.day}`) && minute >= 9 * 60 + 40 && minute <= 16 * 60 + 15;
+}
+
+/**
+ * Whether the last scan was made during a session that has ended since. The
+ * emails wait for the closing prices, and the scans above may stop short of them.
+ */
+function closeDue(payload, now, scannedAt) {
+  if (!payload?.liveBar || now - scannedAt < OWN_SCAN_MS) return false;
+  const p = Object.fromEntries(newYork.formatToParts(now).map((x) => [x.type, x.value]));
+  return `${p.year}-${p.month}-${p.day}` > payload.asOf || +p.hour * 60 + +p.minute >= 16 * 60 + 15;
 }
 
 /**
@@ -934,7 +953,12 @@ async function getScreen() {
  *        { trade: { sell: [...], buy: [...] } } records trades (holdings.js)
  */
 const HOLDINGS_CHANGES = 60; // how often one person may change their lists in ten minutes
-const GONE = { error: "This account was deleted. Sign in again.", signIn: true };
+const GONE = { error: "This session has ended. Sign in again.", signIn: true };
+/** What is kept for someone (`work`), but only if their session still counts: both are asked at once. */
+async function ifCurrent(user, work) {
+  const [there, out] = await Promise.all([auth.required ? auth.current(user) : true, work]);
+  return there ? { out } : null;
+}
 const changedBy = new Map(); // user id -> { n, until }
 function changesTooOften(userId, now = Date.now()) {
   if (changedBy.size > 5000) changedBy.clear();
@@ -957,13 +981,17 @@ async function answerHoldings(req, send) {
     return { holdings: list, sold: state.sold, risk: portfolioRisk(list, seriesOf, (sym) => sigmaBySymbol.get(sym), data.series.SPY) };
   };
   try {
-    if (req.method === "GET" || req.method === "HEAD") return send(200, shown(await held.get(user.id)));
+    if (req.method === "GET" || req.method === "HEAD") {
+      const mine = await ifCurrent(user, held.get(user.id));
+      return mine ? send(200, shown(mine.out)) : send(401, GONE, auth.forget(req));
+    }
     if (req.method !== "PUT") return send(405, { error: "use GET or PUT" }, { Allow: "GET, HEAD, PUT" });
     if (!auth.sentByApp(req)) return send(403, { error: "This request was not sent by the app." });
     if (changesTooOften(user.id)) return send(429, { error: "Too many changes just now. Try again in a few minutes." });
     const input = await auth.readJson(req, holdings.BODY_LIMIT);
-    if (!(await auth.exists(user.id))) return send(401, GONE, auth.forget(req));
-    const before = await held.get(user.id);
+    const mine = await ifCurrent(user, held.get(user.id));
+    if (!mine) return send(401, GONE, auth.forget(req));
+    const before = mine.out;
     const next = input.trade
       ? holdings.trade(before, input.trade, seriesOf, data ? usableStocks() : [])
       : { holdings: holdings.clean(input.holdings, Date.now(), before.holdings), sold: input.sold === undefined ? before.sold : holdings.cleanSold(input.sold) };
@@ -989,13 +1017,17 @@ async function answerFollow(req, send) {
   const user = auth.required ? auth.userOf(req) : { id: "local" };
   if (!user) return send(401, { error: "Sign in to follow stocks.", signIn: true });
   try {
-    if (req.method === "GET" || req.method === "HEAD") return send(200, { symbols: await followed.get(user.id) });
+    if (req.method === "GET" || req.method === "HEAD") {
+      const mine = await ifCurrent(user, followed.get(user.id));
+      return mine ? send(200, { symbols: mine.out }) : send(401, GONE, auth.forget(req));
+    }
     if (req.method !== "PUT") return send(405, { error: "use GET or PUT" }, { Allow: "GET, HEAD, PUT" });
     if (!auth.sentByApp(req)) return send(403, { error: "This request was not sent by the app." });
     if (changesTooOften(user.id)) return send(429, { error: "Too many changes just now. Try again in a few minutes." });
     const input = await auth.readJson(req);
-    if (!(await auth.exists(user.id))) return send(401, GONE, auth.forget(req));
-    const symbols = following.change(await followed.get(user.id), input, (s) => RANKED.has(s));
+    const mine = await ifCurrent(user, followed.get(user.id));
+    if (!mine) return send(401, GONE, auth.forget(req));
+    const symbols = following.change(mine.out, input, (s) => RANKED.has(s));
     await followed.put(user.id, symbols);
     return send(200, { symbols });
   } catch (e) {
@@ -1003,6 +1035,100 @@ async function answerFollow(req, send) {
     console.error("follow failed:", e.message);
     return send(503, { error: "The stocks you follow cannot be reached just now. Try again in a minute." });
   }
+}
+
+// ---------- email alerts ----------
+
+const offUrl = (userId) => `${APP_URL}/api/alerts/off?u=${encodeURIComponent(userId)}&s=${auth.sign(`alerts-off|${userId}`)}`;
+const sender = alerts.createSender({ store: alerted, mail, urls: (userId) => ({ appUrl: APP_URL, offUrl: offUrl(userId) }) });
+
+/**
+ * Sends what the last completed trading day brought, to those who asked for it.
+ * Called after every scan and every few minutes: it does the work once a day,
+ * after the close, or when the host wakes the app the next morning.
+ */
+function sendAlerts() {
+  const p = cache.payload;
+  if (!auth.required || !mail.on || !p || !data || p.liveBar || p.marketState === "open" || p.freshInfo.loading || p.backupPrices?.noDividends) return;
+  const basket = p.model.basket;
+  const rule = basket ? { n: basket.n, keepTop: basket.keep?.excessPct >= basket.excessPct ? basket.keep.top : basket.n, horizon: HORIZON } : null;
+  let before;
+  const about = async (userId) => {
+    const [mine, symbols] = await Promise.all([held.get(userId), followed.get(userId)]);
+    before ??= track.orderBefore(p.asOf, p.stocks.map((s) => s.symbol)) || false;
+    const list = holdings.describe(mine.holdings, (sym) => data.series[sym] || null, [], { calendar: data.series.SPY?.dates, horizon: HORIZON, isHoliday: Y.isHoliday });
+    return { held: list, followed: symbols, stocks: p.stocks, before: before || null, rule };
+  };
+  sender.run(p.asOf, about).then((n) => n && console.log(`alerts for ${p.asOf}: ${n} sent`), (e) => console.error("alerts failed:", e.message));
+}
+
+/**
+ * /api/alerts, for whoever is signed in; all answer { on, codeSent? }:
+ *   GET
+ *   PUT  { on: false }, or { on: true }. An address nobody has confirmed is
+ *        sent a code first, and then { on: true, code } turns them on.
+ */
+async function answerAlerts(req, send) {
+  if (!auth.required || !mail.on) return send(404, { error: "Email is not set up." });
+  const session = auth.userOf(req);
+  if (!session) return send(401, { error: "Sign in to get alerts.", signIn: true });
+  try {
+    if (!["GET", "HEAD", "PUT"].includes(req.method)) return send(405, { error: "use GET or PUT" }, { Allow: "GET, HEAD, PUT" });
+    const changing = req.method === "PUT";
+    if (changing && !auth.sentByApp(req)) return send(403, { error: "This request was not sent by the app." });
+    if (changing && changesTooOften(session.id)) return send(429, { error: "Too many changes just now. Try again in a few minutes." });
+    const input = changing ? await auth.readJson(req) : null;
+    const [user, row] = await Promise.all([auth.current(session), alerted.get(session.id)]);
+    if (!user) return send(401, GONE, auth.forget(req));
+    if (!changing) return send(200, { on: !!row });
+    if (typeof input.on !== "boolean") return send(400, { error: "The request could not be read." });
+    if (!input.on) {
+      await alerted.remove(user.id);
+      return send(200, { on: false });
+    }
+    if (!row && !user.sub) {
+      if (input.code == null) {
+        auth.countCode(user.email, auth.visitorOf(req));
+        try {
+          await auth.sendCode("alerts", user, user.email, { subject: "Your Stock Radar code", before: "To get email alerts from Stock Radar at this address, type this code:" });
+        } catch (e) {
+          console.error("code not sent:", e.message);
+          return send(503, { error: "The email could not be sent. Try again later." });
+        }
+        return send(200, { on: false, codeSent: true });
+      }
+      auth.checkCode("alerts", user, user.email, input.code);
+    }
+    await alerted.add(user.id, user.email);
+    sender.again();
+    sendAlerts();
+    return send(200, { on: true });
+  } catch (e) {
+    if (e.shown) return send(e.status, { error: e.message });
+    console.error("alerts not changed:", e.message);
+    return send(503, { error: "Your alerts cannot be reached just now. Try again in a minute." });
+  }
+}
+
+/** The link in every alert: works without signing in, for the account its signature is for. */
+async function answerAlertsOff(req, res) {
+  const page = (status, html) => {
+    res.writeHead(status, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
+    res.end(html);
+  };
+  const q = new URL(req.url, "http://localhost").searchParams;
+  const userId = q.get("u") || "";
+  const [got, want] = [Buffer.from(q.get("s") || ""), Buffer.from(auth.sign(`alerts-off|${userId}`))];
+  if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) return page(400, "This link is not complete. Copy the whole link from the email.");
+  if (req.method !== "POST") return page(200, alerts.offPage(false));
+  req.resume();
+  try {
+    await alerted.remove(userId);
+  } catch (e) {
+    console.error("alerts not turned off:", e.message);
+    return page(503, "This did not work just now. Try again in a minute.");
+  }
+  return page(200, alerts.offPage(true));
 }
 
 // ---------- one stock's prices ----------
@@ -1095,6 +1221,14 @@ async function handle(req, res) {
     await answerHoldings(req, (status, obj, extra) => sendJson(req, res, status, obj, extra));
     return;
   }
+  if (pathname === "/api/alerts/off") {
+    await answerAlertsOff(req, res);
+    return;
+  }
+  if (pathname === "/api/alerts") {
+    await answerAlerts(req, (status, obj, extra) => sendJson(req, res, status, obj, extra));
+    return;
+  }
   if (pathname === "/api/follow") {
     await answerFollow(req, (status, obj, extra) => sendJson(req, res, status, obj, extra));
     return;
@@ -1136,6 +1270,8 @@ async function handle(req, res) {
         ? { enabled: cache.payload.filings.enabled, covered: cache.payload.filings.covered }
         : null,
       signIn: auth.status(),
+      mail: mail.status(),
+      resultsDates: cache.payload ? cache.payload.stocks.filter((s) => s.earningsInDays != null).length : 0, // stocks with one: alerts need them
       trackRecord: trackCloud ? trackCloud.status() : { kept: DISK_LASTS ? "file" : "memory" },
     });
     return;
@@ -1191,7 +1327,9 @@ if (require.main === module) {
     backup.check(); // so /api/health can tell whether it answers from this host
     setInterval(() => {
       // a failure counts as a look too, or it would be repeated every few minutes
-      if (!inflight && scanDue(Date.now(), Math.max(cache.at, lastErrorAt))) refresh().catch((e) => console.error("scan failed:", e.message));
+      const [now, scannedAt] = [Date.now(), Math.max(cache.at, lastErrorAt)];
+      if (!inflight && (scanDue(now, scannedAt) || (auth.required && mail.on && closeDue(cache.payload, now, scannedAt)))) refresh().catch((e) => console.error("scan failed:", e.message));
+      sendAlerts();
     }, 5 * 60 * 1000).unref();
   });
   // on a deploy, finish the answers in progress before leaving
@@ -1202,4 +1340,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { runScreen, getScreen, scanDue, mergeRecent, sessionInfo, pctileBySym, attachFreshInfo, historyOf, server, WATCHLIST };
+module.exports = { runScreen, getScreen, scanDue, closeDue, mergeRecent, sessionInfo, pctileBySym, attachFreshInfo, historyOf, server, WATCHLIST };
