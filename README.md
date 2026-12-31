@@ -1074,7 +1074,9 @@ a restart does not send it twice. Kept in the table `alerts`, or `alerts.json`.
   month. `/api/health` says under `awake` whether that works. Under `memory` it
   gives the most the server has used since it started, and when that was: the host
   stops one that needs more than 512 MB. `pools` is `MALLOC_ARENA_MAX` from
-  `render.yaml`, which saves some 60 MB on Linux.
+  `render.yaml`, which saves some 60 MB on Linux. `earlier` lists the servers before
+  this one (`runs.js`, table `server_runs`): "asked to stop" is a deploy or a restart by
+  the host, "failed" an error of the app, and no ending means that it was cut off.
 - **After a restart** the page shows the last ranking made before it, marked with
   its time, until the new one is ready some minutes later (`last-scan.js`, table
   `last_scan`, one row). Nothing is recorded or sent from it.
@@ -1097,6 +1099,7 @@ the next run. A paid plan does not sleep.
 - `practice.js`, `gains.js` — the pretend book, and what a book made day by day.
 - `price-alerts.js`, `push.js` — prices someone waits for, and notifications.
 - `last-scan.js` — the last ranking, for the first minutes after a restart.
+- `runs.js` — how the servers before this one ended.
 - `past-calls.js` — every past buy and sell with its result.
 - `insiders.js` — insiders' purchases and sales, from SEC Form 4.
 - `tables.js` — a table in the accounts' database, made on first use.

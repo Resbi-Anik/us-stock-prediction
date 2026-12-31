@@ -75,6 +75,7 @@ const track = require("./track.js");
 const sources = require("./sources.js");
 const { attach: attachCopy, fromEnv: relayFromEnv } = require("./relay.js");
 const { fromEnv: lastScanFromEnv } = require("./last-scan.js");
+const { fromEnv: runsFromEnv, placeOf } = require("./runs.js");
 const news = require("./news.js");
 const edgar = require("./edgar.js");
 const mail = require("./mail.js").fromEnv();
@@ -192,6 +193,10 @@ const trackCloud = DISK_LASTS ? null : track.cloudFromEnv(process.env);
 const relay = DISK_LASTS ? null : relayFromEnv(process.env);
 // and what the page shows after a restart, until the first ranking is made
 const lastScan = DISK_LASTS ? null : lastScanFromEnv(process.env);
+// how the servers before this one ended
+const peakMb = () => Math.round(process.resourceUsage().maxRSS / 1024);
+let stray = null; // { at, error }: the last failure in the background that nothing waited for
+const runs = DISK_LASTS ? null : runsFromEnv(peakMb);
 
 function savePrices() {
   if (!DISK_LASTS) return;
@@ -1581,7 +1586,9 @@ async function handle(req, res) {
       awake: awake.url ? { answeredAt: awake.answeredAt, error: awake.error } : null,
       lastRanking: lastScan ? lastScan.status() : null,
       // the host stops a server that needs more than 512 MB; a start nobody asked for is the sign of it
-      memory: { peakMb: Math.round(process.resourceUsage().maxRSS / 1024), pools: Number(process.env.MALLOC_ARENA_MAX) || null, startedAt: new Date(Date.now() - process.uptime() * 1000).toISOString() },
+      memory: { peakMb: peakMb(), pools: Number(process.env.MALLOC_ARENA_MAX) || null, startedAt: new Date(Date.now() - process.uptime() * 1000).toISOString() },
+      stray: stray && { at: new Date(stray.at).toISOString(), error: stray.error },
+      earlier: runs ? runs.status() : null,
       trackRecord: trackCloud ? trackCloud.status() : { kept: DISK_LASTS ? "file" : "memory" },
     });
     return;
@@ -1628,12 +1635,24 @@ async function handle(req, res) {
 }
 
 if (require.main === module) {
+  // work in the background that fails unseen must not take the site down with it ...
+  process.on("unhandledRejection", (e) => {
+    stray = { at: Date.now(), error: placeOf(e) };
+    console.error("failed in the background:", e);
+  });
+  // ... but after an error in the middle of something nothing can be trusted: the host starts a new server
+  process.on("uncaughtException", (e) => {
+    console.error("the server stops:", e);
+    setTimeout(() => process.exit(1), 5000);
+    Promise.resolve(runs?.seen(`failed: ${placeOf(e)}`)).then(() => process.exit(1));
+  });
   server.listen(PORT, () => {
     console.log(`Stock Radar running at http://localhost:${PORT}`);
     // the track record first: it comes back long before the prices are in
     if (trackCloud) trackCloud.restore().catch((e) => console.error("track record not restored:", e.message));
     if (relay) relay.look();
     if (lastScan) lastScan.restore();
+    if (runs) runs.seen();
     // warm the cache so the first visitor doesn't wait for the full download
     refresh().catch((e) => console.error("initial scan failed:", e.message));
     backup.check(); // so /api/health can tell whether it answers from this host
@@ -1644,11 +1663,13 @@ if (require.main === module) {
       sendAlerts();
     }, 5 * 60 * 1000).unref();
     setInterval(stayAwake, 60 * 1000).unref();
+    if (runs) setInterval(() => runs.seen(), 5 * 60 * 1000).unref();
   });
   // on a deploy, finish the answers in progress before leaving
   process.on("SIGTERM", () => {
-    server.close(() => process.exit(0));
+    const closed = new Promise((done) => server.close(done));
     server.closeIdleConnections();
+    Promise.all([closed, runs?.seen("asked to stop")]).then(() => process.exit(0));
     setTimeout(() => process.exit(0), 10000).unref();
   });
 }
