@@ -498,7 +498,7 @@ export default function App({ mode, onToggleMode, user, mail, onSignOut, onRemov
         maxWidth: "110ch",
       }}
     >
-      Data: Yahoo Finance (prices, with {data?.backupPrices?.source || "CNBC"} as backup{data?.freshInfo?.coverage?.analyst ? ", analyst actions, estimates" : ""}){data?.filings?.covered ? " · SEC EDGAR (company financials and filings)" : ""} · Reuters,
+      Data: Yahoo Finance (prices, with {data?.backupPrices?.source || "CNBC"} as backup{data?.freshInfo?.coverage?.analyst ? ", analyst actions, estimates" : data?.freshInfo?.ratingsCopy ? "; analyst ratings and dates of results copied once a trading day" : ""}){data?.filings?.covered ? " · SEC EDGAR (company financials and filings)" : ""} · Reuters,
       Bloomberg, WSJ, FT, AP, CNBC, Barron&apos;s, MarketWatch (news; Yahoo Finance headlines where they have few){data?.model?.trainedThrough ? ` · Model retrained each trading day on ${data.model.trainedRows?.toLocaleString()} stock-days through ${data.model.trainedThrough}` : ""}{" "}
       · Live info refreshed every 30 minutes · Prices every 5 minutes{data ? `, last ${whenLabel(data.generatedAt)}` : ""}
     </Typography>

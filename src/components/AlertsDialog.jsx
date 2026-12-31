@@ -10,8 +10,7 @@ import { getAlerts, saveAlerts } from "../alerts.js";
 
 /**
  * Turns the email alerts on or off; an address nobody has confirmed yet gets a
- * code first. `resultsKnown`: the server has dates of quarterly results, which
- * its source does not give every host.
+ * code first. `resultsKnown`: the server has dates of quarterly results.
  */
 export default function AlertsDialog({ email, resultsKnown, onClose }) {
   const [state, setState] = useState(null); // { on, codeSent }, null until the server has answered

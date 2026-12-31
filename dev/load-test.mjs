@@ -74,7 +74,7 @@ const child = fork(path.join(app, "server.js"), {
   cwd: app,
   execArgv: ["-r", path.join(ROOT, "dev", "load-hook.cjs"), ...flags],
   // RENDER: as on the live host, prices are not saved to disk
-  env: { PATH: process.env.PATH, RENDER: "1", AUTH: "off", PORT: String(port), LOAD_TEST_ANSWERS: answers, ...(opts.filings ? { SEC_CONTACT_EMAIL: own.SEC_CONTACT_EMAIL } : {}) },
+  env: { PATH: process.env.PATH, RENDER: "1", AUTH: "off", PORT: String(port), LOAD_TEST_ANSWERS: answers, CLOUDFLARE_ACCOUNT_ID: "test", CLOUDFLARE_D1_DATABASE_ID: "test", CLOUDFLARE_API_TOKEN: "test", ...(opts.filings ? { SEC_CONTACT_EMAIL: own.SEC_CONTACT_EMAIL } : {}) },
   stdio: ["ignore", "ignore", "pipe", "ipc"],
 });
 let errors = "";

@@ -67,6 +67,7 @@ const backup = require("./cnbc.js");
 const store = require("./store.js");
 const track = require("./track.js");
 const sources = require("./sources.js");
+const { attach: attachCopy, fromEnv: relayFromEnv } = require("./relay.js");
 const news = require("./news.js");
 const edgar = require("./edgar.js");
 const mail = require("./mail.js").fromEnv();
@@ -167,6 +168,8 @@ const DISK_LASTS = !process.env.RENDER || !!process.env.DATA_DIR; // Render wipe
 
 // where the disk is wiped, the track record is kept in the accounts' database as well
 const trackCloud = DISK_LASTS ? null : track.cloudFromEnv(process.env);
+// and the analyst ratings come from there: Yahoo refuses them to that host
+const relay = DISK_LASTS ? null : relayFromEnv(process.env);
 
 function savePrices() {
   if (!DISK_LASTS) return;
@@ -784,6 +787,10 @@ async function runScreen() {
     const snap = track.record(sess.asOf, analyzed, { live: sess.liveBar });
     if (snap && trackCloud) trackCloud.save(snap);
   }
+  // for showing only: ranked and recorded above, without it
+  if (relay) relay.look();
+  const copied = relay?.current() || null;
+  const filled = attachCopy(analyzed, copied);
   if (trackCloud && !trackCloud.status().restored) trackCloud.restore().catch(() => {}); // asked again until it answers
   const trackRecord = track.summary(forwardReturnFn(sess.liveBar), spy.dates, analyzed.map((s) => s.symbol));
   // while the market trades a pick can be bought today, otherwise on the next trading day
@@ -836,6 +843,7 @@ async function runScreen() {
       fetchedAt: freshInfo.fetchedAt,
       mode: freshInfo.mode,
       loading: !!freshInfo.loading, // complete in a later scan
+      ratingsCopy: filled.ratings ? { day: copied.day, stocks: filled.ratings } : null, // read elsewhere (relay.js), not ranked on
       coverage: freshInfo.coverage,
       newsFailed: freshInfo.newsFailed || 0,
       blendWeight: tilt.weight,
@@ -910,10 +918,13 @@ function scanDue(now, scannedAt) {
 }
 
 /**
- * Whether the last scan was made during a session that has ended since. The
- * emails wait for the closing prices, and the scans above may stop short of them.
+ * Whether the emails need a scan nobody asked for: the last one was made during
+ * a session that has ended since (they wait for the closing prices, and the
+ * scans above may stop short of them), or before the filings were in, which
+ * give the dates of results (`filingsIn`: they are now).
  */
-function closeDue(payload, now, scannedAt) {
+function closeDue(payload, now, scannedAt, filingsIn = false) {
+  if (payload?.filings?.loading && filingsIn) return true;
   if (!payload?.liveBar || now - scannedAt < OWN_SCAN_MS) return false;
   const p = Object.fromEntries(newYork.formatToParts(now).map((x) => [x.type, x.value]));
   return `${p.year}-${p.month}-${p.day}` > payload.asOf || +p.hour * 60 + +p.minute >= 16 * 60 + 15;
@@ -1039,6 +1050,7 @@ async function answerFollow(req, send) {
 
 // ---------- email alerts ----------
 
+const FILINGS_WAIT_S = 60 * 60; // after a start the dates of results take minutes to load: longer than this they are not waited for
 const offUrl = (userId) => `${APP_URL}/api/alerts/off?u=${encodeURIComponent(userId)}&s=${auth.sign(`alerts-off|${userId}`)}`;
 const sender = alerts.createSender({ store: alerted, mail, urls: (userId) => ({ appUrl: APP_URL, offUrl: offUrl(userId) }) });
 
@@ -1050,6 +1062,7 @@ const sender = alerts.createSender({ store: alerted, mail, urls: (userId) => ({ 
 function sendAlerts() {
   const p = cache.payload;
   if (!auth.required || !mail.on || !p || !data || p.liveBar || p.marketState === "open" || p.freshInfo.loading || p.backupPrices?.noDividends) return;
+  if (p.filings.loading && process.uptime() < FILINGS_WAIT_S) return;
   const basket = p.model.basket;
   const rule = basket ? { n: basket.n, keepTop: basket.keep?.excessPct >= basket.excessPct ? basket.keep.top : basket.n, horizon: HORIZON } : null;
   let before;
@@ -1272,6 +1285,7 @@ async function handle(req, res) {
       signIn: auth.status(),
       mail: mail.status(),
       resultsDates: cache.payload ? cache.payload.stocks.filter((s) => s.earningsInDays != null).length : 0, // stocks with one: alerts need them
+      ratingsCopy: relay ? relay.status() : null,
       trackRecord: trackCloud ? trackCloud.status() : { kept: DISK_LASTS ? "file" : "memory" },
     });
     return;
@@ -1322,13 +1336,14 @@ if (require.main === module) {
     console.log(`Stock Radar running at http://localhost:${PORT}`);
     // the track record first: it comes back long before the prices are in
     if (trackCloud) trackCloud.restore().catch((e) => console.error("track record not restored:", e.message));
+    if (relay) relay.look();
     // warm the cache so the first visitor doesn't wait for the full download
     refresh().catch((e) => console.error("initial scan failed:", e.message));
     backup.check(); // so /api/health can tell whether it answers from this host
     setInterval(() => {
       // a failure counts as a look too, or it would be repeated every few minutes
       const [now, scannedAt] = [Date.now(), Math.max(cache.at, lastErrorAt)];
-      if (!inflight && (scanDue(now, scannedAt) || (auth.required && mail.on && closeDue(cache.payload, now, scannedAt)))) refresh().catch((e) => console.error("scan failed:", e.message));
+      if (!inflight && (scanDue(now, scannedAt) || (auth.required && mail.on && closeDue(cache.payload, now, scannedAt, edgar.stamp() !== cache.fundStamp)))) refresh().catch((e) => console.error("scan failed:", e.message));
       sendAlerts();
     }, 5 * 60 * 1000).unref();
   });

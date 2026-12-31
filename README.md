@@ -813,10 +813,23 @@ can be reached from the host (`backupPrices`).
 **Datacenter-IP fallback.** Some hosts (e.g. Render/AWS) get 429 from Yahoo's
 crumb endpoint, which blocks consensus, estimates and the analyst history. On
 such hosts the engine ranks on the price model alone (still validated),
-so what it shows is exactly the tested ranking, and analyst ratings and
-estimates are left blank. (Yahoo's *insights* endpoint used to offer one provider's rating
+so what it shows is exactly the tested ranking, and profit estimates are left
+blank. Analyst ratings can still be shown, from a daily copy (next paragraph). (Yahoo's *insights* endpoint used to offer one provider's rating
 without a crumb; it no longer returns ratings.) Company financials, news and
 estimated results dates still work there.
+
+**Ratings from another computer** (`relay.js`). Yahoo does answer an ordinary
+computer. One that runs the app each trading day can send what the host lacks (the
+consensus, price targets, latest broker actions and dates of results) to the
+accounts' D1 database, a table `relay` with one row:
+`node --env-file=<file with the three CLOUDFLARE_ settings> relay.js http://localhost:3000/api/screen`
+(with `--check` it only tries the settings). The live app asks for a newer copy
+once an hour, shows it with its day, and drops it after ten days without a new one.
+It is attached after the stocks are ranked and the ranking recorded, so it cannot
+move them. A target is compared with the price now, and left out when the
+price is 40% or more from the copy's, as after a split. `/api/health` shows the
+copy in use under `ratingsCopy`. The token can change the whole database, so keep
+that file readable by you alone.
 
 **Persistence.** The track record and analyst-history cache live in `data/`
 (git-ignored), or in `DATA_DIR` if set. On hosts with an ephemeral filesystem
@@ -946,9 +959,9 @@ stock they hold or follow: the monthly look of the tested routine says to sell, 
 fell 10% or more in a day or a week, its results are due within a week, or it
 came into the top picks, left them or moved a tenth of the ranking in a day. The
 last is told only when the day before was ranked by the same method from nearly
-the same stocks. Dates of results come from Yahoo, which refuses some hosts,
-Render's among them: there that alert is neither sent nor offered
-(`resultsDates` in `/api/health` counts the stocks with a date). Each email has a link that turns them off without signing in.
+the same stocks. Dates of results are Yahoo's where it gives them, else estimated from
+past filings; after a start the emails wait for those to load, an hour at most.
+Each email has a link that turns them off without signing in.
 They are sent by the first scan after the close, or, when the host has put the app
 to sleep by then, once it wakes. The day is claimed in the store before sending, so
 a restart does not send it twice. Kept in the table `alerts`, or `alerts.json`.
@@ -985,6 +998,8 @@ the record. A paid plan does not sleep.
 - `follow.js` — the stocks a signed-in person follows.
 - `alerts.js` — what an email alert says, who gets one, and sending each once.
 - `mail.js` — sends an email through Brevo.
+- `relay.js` — analyst ratings and dates of results, copied from a computer Yahoo
+  answers to a host it refuses.
 - `risk.js` — how rough a month what someone holds may have, all together.
 - `engine.js` — the model, pure functions with no I/O: indicators, feature
   panel, point-in-time analyst features, ridge fit, walk-forward validation,

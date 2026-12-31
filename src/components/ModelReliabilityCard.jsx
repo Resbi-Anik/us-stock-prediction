@@ -144,9 +144,9 @@ export default function ModelReliabilityCard({ model, fresh, study, filings, tra
           {!cmp?.blend && !fresh?.loading && !(liveCov.analyst > 0) && (
             <Metric
               label="Analyst ratings"
-              value="not available here"
+              value={fresh?.ratingsCopy ? "shown, not ranked on" : "not available here"}
               color="text.secondary"
-              help="Analyst ratings and profit estimates cannot be read from this server, so the rank uses prices only."
+              help={fresh?.ratingsCopy ? "A copy made once a trading day, shown with its date. The rank uses prices only: with ratings in it, the top picks did worse over the whole S&P 500." : "Analyst ratings and profit estimates cannot be read from this server, so the rank uses prices only."}
             />
           )}
           {hasLive && (

@@ -34,4 +34,8 @@ test("a scan made during a session is followed by one after its close, for the e
   assert.equal(due("2026-12-31T07:00:00Z", live), true, "the night after");
   assert.equal(due("2026-12-30T21:20:00Z", { ...live, liveBar: false }), false, "has the close already");
   assert.equal(due("2026-12-30T21:20:00Z", null), false);
+  // after a start: once the filings are in, however short ago the scan was
+  const early = { liveBar: false, asOf: "2026-12-30", filings: { loading: true } };
+  assert.equal(closeDue(early, 1000, 999, true), true);
+  assert.equal(closeDue(early, 1000, 999, false), false);
 });

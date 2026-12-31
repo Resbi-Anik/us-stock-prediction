@@ -14,7 +14,7 @@ import Follow from "./Follow.jsx";
 import Tag from "./Tag.jsx";
 import More from "./More.jsx";
 import {
-  fmtPct, fmtPrice, fmtPriceShort, fmtCap, fmtMoney, verdictMeta, riskMeta, analystMeta, estimatesMeta, newsMeta, actionLabel, summarize, eventLabel, runUp, fell, fmtGrowth, fmtWeight, tiltInputs,
+  dateLabel, fmtPct, fmtPrice, fmtPriceShort, fmtCap, fmtMoney, verdictMeta, riskMeta, analystMeta, estimatesMeta, newsMeta, actionLabel, summarize, eventLabel, runUp, fell, fmtGrowth, fmtWeight, tiltInputs,
 } from "../format.js";
 import { deltaColor } from "../theme.js";
 import ToneMark from "./ToneMark.jsx";
@@ -340,7 +340,7 @@ export default function StockDialog({ stock, model, fresh, stalePrice, leftOut, 
         )}
 
         {(a || pit || stock.analystActions?.length > 0) && (
-          <Section title="Analysts">
+          <Section title={stock.analystDay ? `Analysts, as of ${dateLabel(stock.analystDay)}` : "Analysts"}>
             <Box sx={grid}>
               {a && (
                 <Fact
