@@ -435,13 +435,15 @@ function sessionInfo(spy, nowSec = Date.now() / 1000) {
   };
 }
 
+let leaving = false; // asked to stop: the training pauses for good, or there would be no time to end properly
+const nextTurn = () => new Promise((r) => leaving || setImmediate(r));
 async function train(key) {
   const analyst = data.analyst;
   const stocks = usableStocks();
   const market = E.prepMarket(data.series.SPY);
   // a year of days at a time: every stock's features for ten years at once is the most memory the app would hold
   const ctx = E.prepareLazy(stocks, market, analyst.bySymbol, SECTOR_BY_SYMBOL);
-  const { model, validation } = await E.fitAsync(ctx);
+  const { model, validation } = await E.fitAsync(ctx, nextTurn);
   trained = {
     key: analyst === data.analyst ? key : null, // ratings arrived meanwhile: train again next time
     model,
@@ -1677,12 +1679,13 @@ if (require.main === module) {
     setInterval(stayAwake, 60 * 1000).unref();
     if (runs) setInterval(() => runs.seen(), 60 * 1000).unref();
   });
-  // on a deploy, finish the answers in progress before leaving
+  // on a deploy, finish the answers in progress before leaving; the host waits 30 seconds
   process.on("SIGTERM", () => {
+    leaving = true;
     const closed = new Promise((done) => server.close(done));
     server.closeIdleConnections();
     Promise.all([closed, runs?.seen("asked to stop")]).then(() => process.exit(0));
-    setTimeout(() => process.exit(0), 10000).unref();
+    setTimeout(() => process.exit(0), 25000).unref();
   });
 }
 

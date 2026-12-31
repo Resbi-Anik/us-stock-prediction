@@ -1004,13 +1004,13 @@ function fit(ctx) {
   }
 }
 
-/** The same, letting the server answer requests between chunks of days. */
-async function fitAsync(ctx) {
+/** The same, letting the server answer requests between chunks of days: `turn` resolves when the next may begin. */
+async function fitAsync(ctx, turn = () => new Promise((r) => setImmediate(r))) {
   const steps = fitSteps(ctx);
   for (;;) {
     const s = steps.next();
     if (s.done) return s.value;
-    await new Promise((r) => setImmediate(r));
+    await turn();
   }
 }
 
