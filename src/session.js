@@ -23,6 +23,10 @@ export const signUp = (email, password, name) => post("signup", { email, passwor
 export const signIn = (email, password) => post("signin", { email, password });
 export const signInWithGoogle = (credential) => post("google", { credential });
 export const signOut = () => post("signout");
+/** { email, password: whether it has one } */
+export const getAccount = () => send("/api/auth/account");
+/** Deletes the account: { password }, or { email } for one without a password. */
+export const removeAccount = (proof) => post("remove", proof);
 
 let script = null;
 /** Google's sign-in button comes from Google: loaded once, and only where it is shown. */

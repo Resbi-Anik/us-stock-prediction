@@ -116,7 +116,11 @@ let failed = 0;
 let reading = true;
 async function reader() {
   while (reading && !ended) {
-    await get("/api/screen").then((r) => (r.status === 200 ? times.push(r.ms) : failed++), () => failed++);
+    // the ranking, then one stock's ten years of prices, as when its details are opened
+    const symbol = WATCHLIST[Math.floor(Math.random() * WATCHLIST.length)];
+    for (const url of ["/api/screen", `/api/history?symbol=${encodeURIComponent(symbol)}`]) {
+      await get(url).then((r) => (r.status === 200 ? times.push(r.ms) : failed++), () => failed++);
+    }
     await wait(500);
   }
 }

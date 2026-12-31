@@ -53,12 +53,14 @@ const FIELD_WORDS = {
 export const FALLEN = "Fallen a lot, may recover";
 export const FALLEN_BY = 30; // %
 export const isFallen = (s) => s.fromHighPct != null && s.fromHighPct <= -FALLEN_BY && s.rankPct >= 50;
+/** The other choice beside the fields: the stocks the reader follows (App marks them `followed`). */
+export const FOLLOWING = "Following";
 // whole words only: "re" or "com" typed on the way to a name must not bring them all up
 const FALLEN_WORDS = new Set(["fallen", "beaten", "comeback", "comebacks", "rebound", "recover", "recovery"]);
 const fallenWord = (s, w) => FALLEN_WORDS.has(w) && isFallen(s);
 
-/** Whether a stock is in the chosen sector or field, or among the fallen ("" = any; no field has a sector's name). */
-export const inField = (s, choice) => !choice || (choice === FALLEN ? isFallen(s) : s.sector === choice || !!s.fields?.includes(choice));
+/** Whether a stock is in the chosen sector or field, among the fallen or followed ("" = any; no field has a sector's name). */
+export const inField = (s, choice) => !choice || (choice === FOLLOWING ? !!s.followed : choice === FALLEN ? isFallen(s) : s.sector === choice || !!s.fields?.includes(choice));
 
 const plain = (v) => String(v || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
 const wordsOf = (v) => String(v || "").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);

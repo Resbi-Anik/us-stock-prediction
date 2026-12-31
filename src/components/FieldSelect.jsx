@@ -2,12 +2,12 @@ import { useMemo } from "react";
 import Box from "@mui/material/Box";
 import MenuItem from "@mui/material/MenuItem";
 import TextField from "@mui/material/TextField";
-import { FALLEN, isFallen } from "../summary.js";
+import { FALLEN, FOLLOWING, isFallen } from "../summary.js";
 
 const byName = (a, b) => a[0].localeCompare(b[0]);
 
-/** The fallen stocks, then what the companies do: every sector with its fields under it, and how many of `stocks` each has. "" = all. */
-export default function FieldSelect({ stocks, value, onChange, sx }) {
+/** The stocks followed (null: not known yet), the fallen ones, then what the companies do: every sector with its fields under it, and how many of `stocks` each has. "" = all. */
+export default function FieldSelect({ stocks, followed, value, onChange, sx }) {
   const sectors = useMemo(() => {
     const found = new Map();
     for (const s of stocks) {
@@ -34,6 +34,7 @@ export default function FieldSelect({ stocks, value, onChange, sx }) {
       }}
     >
       <MenuItem value="">All fields</MenuItem>
+      {followed != null && <MenuItem value={FOLLOWING} divider={!fallen} sx={{ fontWeight: 650 }}>{FOLLOWING}{count(followed)}</MenuItem>}
       {fallen > 0 && <MenuItem value={FALLEN} divider sx={{ fontWeight: 650 }}>{FALLEN}{count(fallen)}</MenuItem>}
       {sectors.flatMap(({ sector, n, fields }) => [
         <MenuItem key={sector} value={sector} sx={{ fontWeight: 650 }}>{sector}{count(n)}</MenuItem>,

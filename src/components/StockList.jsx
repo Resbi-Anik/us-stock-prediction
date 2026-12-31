@@ -2,6 +2,7 @@ import { Fragment } from "react";
 import Box from "@mui/material/Box";
 import ButtonBase from "@mui/material/ButtonBase";
 import { alpha, useTheme } from "@mui/material/styles";
+import StarIcon from "@mui/icons-material/StarRounded";
 import Sparkline from "./Sparkline.jsx";
 import { MoveMarks } from "./MoveMarks.jsx";
 import NextRows, { useBatch } from "./NextRows.jsx";
@@ -37,7 +38,7 @@ export default function StockList({ stocks: all, selected, onSelect, ranks, grou
               data-row={s.symbol}
               onClick={() => onSelect(s.symbol)}
               aria-current={active ? "true" : undefined}
-              aria-label={`${s.symbol}, rank ${s.rank} of ${s.rankTotal}${held?.has(s.symbol) ? ", held" : ""}: open details`}
+              aria-label={`${s.symbol}, rank ${s.rank} of ${s.rankTotal}${held?.has(s.symbol) ? ", held" : ""}${s.followed ? ", followed" : ""}: open details`}
               sx={{
                 display: "grid", gridTemplateColumns: `${ranks ? "24px " : ""}minmax(0, 1fr) 56px 76px`, gap: 1.2, alignItems: "center", textAlign: "left",
                 px: 2, py: 1, minHeight: 56, fontVariantNumeric: "tabular-nums",
@@ -51,6 +52,7 @@ export default function StockList({ stocks: all, selected, onSelect, ranks, grou
                 <Box sx={{ fontSize: "0.92rem", display: "flex", flexWrap: "wrap", columnGap: 0.8, alignItems: "baseline" }}>
                   <Box component="span" sx={{ fontWeight: 650 }}>{s.symbol}</Box>
                   {held?.has(s.symbol) && <Box component="span" sx={{ fontSize: "0.75rem", fontWeight: 600, color: "primary.main" }}>held</Box>}
+                  {s.followed && <StarIcon aria-hidden sx={{ fontSize: 14, alignSelf: "center", color: "primary.main" }} />}
                   {fromHigh && s.fromHighPct != null && <Box component="span" sx={{ fontSize: "0.75rem", color: "text.secondary" }}>{fmtPct(s.fromHighPct, 0)} from high</Box>}
                   <MoveMarks stock={s} sx={{ fontSize: "0.75rem", fontWeight: 600 }} />
                 </Box>

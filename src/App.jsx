@@ -36,11 +36,15 @@ import FallenNote from "./components/FallenNote.jsx";
 import FieldSelect from "./components/FieldSelect.jsx";
 import StressTest from "./components/StressTest.jsx";
 import { atCost, basketPicks, mixedRisk, patientOf, shared, testedOrder } from "./basket.js";
-import { FALLEN, inField, rankAndTier, buildSummary, searchStocks } from "./summary.js";
+import { FALLEN, FOLLOWING, inField, rankAndTier, buildSummary, searchStocks } from "./summary.js";
 import { saved } from "./saved.js";
 import More from "./components/More.jsx";
 import AccountMenu from "./components/AccountMenu.jsx";
 import Holdings from "./components/Holdings.jsx";
+import Changes from "./components/Changes.jsx";
+import { changesSince, remember, resultsSoon } from "./changes.js";
+import { gradesOf } from "./grades.js";
+import { getFollowed, saveFollow } from "./follow.js";
 import { getHoldings, saveHoldings, saveTrades, plan } from "./holdings.js";
 
 const AUTO_REFRESH_SECONDS = 5 * 60;
@@ -54,6 +58,15 @@ const LIVE_FOR_MS = 10 * 60 * 1000; // older than this is no longer "live"
 
 const RETRY_SECONDS = 60; // after a failed update
 const REQUEST_TIMEOUT_MS = 120 * 1000; // a sleeping server needs up to a minute to start
+
+const SEEN = "rankingsSeen"; // the two rankings of changes.js
+function seenBefore() {
+  try {
+    return JSON.parse(saved.get(SEEN));
+  } catch {
+    return null;
+  }
+}
 
 /** Minutes and seconds until the next update; redraws only itself. */
 function Countdown({ until }) {
@@ -111,7 +124,7 @@ const whenLabel = (iso) =>
  * The app, for someone who is signed in (Root.jsx decides that and owns the theme).
  * user: { email, name }, or null where the server runs without sign-in.
  */
-export default function App({ mode, onToggleMode, user, onSignOut, onSignedOut }) {
+export default function App({ mode, onToggleMode, user, onSignOut, onRemoved, onSignedOut }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -231,6 +244,23 @@ export default function App({ mode, onToggleMode, user, onSignOut, onSignedOut }
     }
   }, [onSignedOut]);
   const held = useMemo(() => new Set(holdings?.map((h) => h.symbol)), [holdings]);
+  const [follows, setFollows] = useState(null); // symbols, null until the server has answered
+  const followsAsked = useRef(0);
+  useEffect(() => {
+    if (!madeAt || follows) return;
+    const mine = ++followsAsked.current;
+    getFollowed().then((list) => mine === followsAsked.current && setFollows(list), (e) => e.signedOut && onSignedOut());
+  }, [madeAt, follows, onSignedOut]);
+  const changeFollow = async (symbol, on) => {
+    const mine = ++followsAsked.current;
+    try {
+      const list = await saveFollow(symbol, on);
+      if (mine === followsAsked.current) setFollows(list);
+    } catch (e) {
+      if (e.signedOut) onSignedOut();
+      throw e; // shown beside the button
+    }
+  };
   // a change made in the list itself: what it says afterwards, { error } or { text, back: both lists before, for Undo }
   const [listNote, setListNote] = useState(null);
   const [listBusy, setListBusy] = useState(false);
@@ -282,8 +312,25 @@ export default function App({ mode, onToggleMode, user, onSignOut, onSignedOut }
     const visible = shariahOnly
       ? data.stocks.filter((s) => s.shariah)
       : data.stocks;
-    return rankAndTier(visible);
-  }, [data, shariahOnly]);
+    const mine = new Set(follows);
+    return rankAndTier(visible).map((s) => (mine.has(s.symbol) ? { ...s, followed: true } : s));
+  }, [data, shariahOnly, follows]);
+  const grades = useMemo(() => data && gradesOf(data.stocks), [data]);
+
+  // what changed since the trading day this browser showed before: all stocks are remembered, whatever is filtered
+  const [memory, setMemory] = useState(seenBefore);
+  const ranking = useMemo(
+    // a history without dividends ranks a little differently: not to be compared with one that has them
+    () => data && !data.backupPrices?.noDividends && { day: data.asOf, rankingId: data.rankingId, order: testedOrder(data.stocks).map((s) => s.symbol) },
+    [data],
+  );
+  useEffect(() => {
+    if (!ranking) return;
+    // read again: another tab may have shown a newer one
+    const next = remember(seenBefore(), ranking);
+    saved.set(SEEN, JSON.stringify(next));
+    setMemory(next);
+  }, [ranking]);
 
   const summary = data ? buildSummary(ranked) : null;
   // a detail stays open, with its last figures, if an update leaves its stock out
@@ -307,6 +354,12 @@ export default function App({ mode, onToggleMode, user, onSignOut, onSignedOut }
   const holdingPlan = useMemo(
     () => holdings && plan(holdings, testedOrder(ranked).map((s) => s.symbol), rule && { horizon: rule.horizon, keepTop: rule.keepTop }),
     [holdings, ranked, rule?.horizon, rule?.keepTop],
+  );
+
+  const mine = useMemo(() => new Set([...held, ...(follows || [])]), [held, follows]);
+  const changes = useMemo(
+    () => (ranking && basket ? changesSince(memory?.base, ranking, { shown: new Set(ranked.map((s) => s.symbol)), mine, n: basket.n }) : null),
+    [memory, ranking, ranked, mine, basket?.n],
   );
 
   // a look day is noticed from another tab as well
@@ -372,6 +425,9 @@ export default function App({ mode, onToggleMode, user, onSignOut, onSignedOut }
       stalePrice={data.stalePrices?.includes(selectedStock.symbol)}
       leftOut={!data.stocks.some((s) => s.symbol === selectedStock.symbol)}
       priceDay={priceDay}
+      asOf={data.asOf}
+      grades={grades.get(selectedStock.symbol)}
+      follow={follows && { on: follows.includes(selectedStock.symbol), onChange: (on) => changeFollow(selectedStock.symbol, on) }}
       hold={holdings && {
         holding: holdingPlan.rows.find((h) => h.symbol === selectedStock.symbol) || null,
         rule,
@@ -450,9 +506,9 @@ export default function App({ mode, onToggleMode, user, onSignOut, onSignedOut }
 
   const found = data ? basketPicks(ranked, basket) : null;
   // narrowed after ranking, so a stock keeps its rank among all
-  const field = ranked.some((s) => inField(s, fieldChosen)) ? fieldChosen : ""; // the Shariah filter may leave it empty
+  const field = fieldChosen === FOLLOWING || ranked.some((s) => inField(s, fieldChosen)) ? fieldChosen : ""; // the Shariah filter may leave it empty
   const listed = field ? ranked.filter((s) => inField(s, field)) : ranked;
-  const fieldSelect = data && <FieldSelect stocks={ranked} value={field} onChange={setField} sx={comparing ? { flex: "0 1 230px", minWidth: 150 } : undefined} />;
+  const fieldSelect = data && <FieldSelect stocks={ranked} followed={follows && ranked.filter((s) => s.followed).length} value={field} onChange={setField} sx={comparing ? { flex: "0 1 230px", minWidth: 150 } : undefined} />;
   const search = data && <StockSearch query={query} onQuery={setQuery} stocks={listed} ranked={ranked} field={field} all={data.stocks} failed={data.failed} onSelect={openDetail} />;
   const shariahSwitch = (
     <Box component="label" sx={{ flex: "0 1 auto", minHeight: { xs: 44, md: comparing ? 44 : 36 }, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1, cursor: "pointer" }}>
@@ -464,6 +520,9 @@ export default function App({ mode, onToggleMode, user, onSignOut, onSignedOut }
     </Box>
   );
   const noteText = { fontSize: "0.78rem", lineHeight: 1.5, color: "text.secondary", display: "grid", gap: 0.4 };
+  const followNote = field === FOLLOWING && !listed.length && (
+    <Box>{follows?.length ? "The Shariah filter hides the stocks you follow." : "You follow no stock yet. Open one and choose Follow: it is then listed here, and the Briefing says when it moves far or its results are due."}</Box>
+  );
   const picksNote = found && <Box>Judge these as a group{shariahOnly ? "" : ", as tested"}. {shared(found.picks)}</Box>;
 
   // the one list: the tested picks, or everything by rank, or one field, or what was searched for
@@ -484,7 +543,7 @@ export default function App({ mode, onToggleMode, user, onSignOut, onSignedOut }
       <Box sx={noteText}>
         {onlyPicks
           ? picksNote
-          : !typed && (
+          : !typed && !followNote && (
               <Box>
                 {field ? `${listed.length} of ${ranked.length} stocks` : `${ranked.length} stocks`} by rank for the next month{data.freshInfo?.blendWeight > 0 && ", with a small untested live adjustment"}.{" "}
                 <ButtonBase onClick={() => setWeakest(!weakest)} sx={{ fontSize: "inherit", fontWeight: 600, color: "primary.main", verticalAlign: "baseline", borderRadius: "4px" }}>
@@ -494,6 +553,7 @@ export default function App({ mode, onToggleMode, user, onSignOut, onSignedOut }
               </Box>
             )}
         {field === FALLEN && <FallenNote />}
+        {followNote}
         <MoveNotes stocks={rows} />
       </Box>
     </>
@@ -503,6 +563,7 @@ export default function App({ mode, onToggleMode, user, onSignOut, onSignedOut }
   const briefing = data && (
     <>
       <Briefing found={found} basket={basket} onCost={chooseCost} filtered={shariahOnly} look={data.reviewDay && { buyDay: data.buyDay, reviewDay: data.reviewDay, days: data.horizonDays }} />
+      {found && <Changes changes={changes} soon={resultsSoon(ranked, mine)} n={basket.n} any={mine.size > 0} onOpen={openDetail} />}
       <Holdings
         plan={holdingPlan}
         sold={book?.sold || []}
@@ -566,7 +627,7 @@ export default function App({ mode, onToggleMode, user, onSignOut, onSignedOut }
       search={search}
       fieldSelect={fieldSelect}
       filter={shariahSwitch}
-      notes={<>{field === FALLEN && <FallenNote />}<MoveNotes stocks={ranked} /></>}
+      notes={<>{field === FALLEN && <FallenNote />}{followNote}<MoveNotes stocks={ranked} /></>}
       showShariah={!shariahOnly}
       selected={selectedStock?.symbol}
       onSelect={openDetail}
@@ -631,7 +692,7 @@ export default function App({ mode, onToggleMode, user, onSignOut, onSignedOut }
                 <RefreshIcon fontSize="small" />
                 {!phone && !loading && <Box component="span" sx={{ ml: 0.7 }}>{refreshing ? "Updating…" : <>{failed && "Retry "}<Countdown until={nextAt} /></>}</Box>}
               </Button>
-              <AccountMenu user={user} onSignOut={onSignOut} />
+              <AccountMenu user={user} onSignOut={onSignOut} onRemoved={onRemoved} />
             </Box>
           </Box>
           {refreshing && <LinearProgress sx={{ height: 2 }} />}

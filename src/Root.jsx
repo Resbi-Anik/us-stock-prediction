@@ -44,18 +44,22 @@ export default function Root() {
   useEffect(ask, [ask]);
 
   const leave = useCallback(() => setSession((s) => s && { ...s, user: null }), []);
-  const onSignOut = useCallback(async () => {
-    await signOut().catch(() => {}); // the cookie could not be removed: the page still closes
+  /** On purpose, so Google must not sign the same person straight in again. */
+  const leaveForGood = useCallback(() => {
     window.google?.accounts?.id?.disableAutoSelect?.();
     leave();
   }, [leave]);
+  const onSignOut = useCallback(async () => {
+    await signOut().catch(() => {}); // the cookie could not be removed: the page still closes
+    leaveForGood();
+  }, [leaveForGood]);
 
   const inside = session && (!session.required || session.user);
   return (
     <ThemeProvider theme={theme}>
       <CssBaseline />
       {inside ? (
-        <App mode={mode} onToggleMode={toggleMode} user={session.user} onSignOut={onSignOut} onSignedOut={leave} />
+        <App mode={mode} onToggleMode={toggleMode} user={session.user} onSignOut={onSignOut} onRemoved={leaveForGood} onSignedOut={leave} />
       ) : session ? (
         <SignIn googleClientId={session.googleClientId} mode={mode} onToggleMode={toggleMode} onSignedIn={(user) => setSession({ ...session, user })} />
       ) : (

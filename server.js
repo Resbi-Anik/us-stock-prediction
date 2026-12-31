@@ -10,8 +10,10 @@
  *   GET /api/health  -> liveness + data freshness.
  *   /api/auth/*      -> sign-up, sign-in (password or Google), sign-out.
  *   /api/holdings    -> the stocks someone marked as bought (holdings.js).
+ *   /api/follow      -> the stocks someone follows (follow.js).
+ *   GET /api/history -> one stock's daily closes, for its chart.
  *
- * The ranking is served only to someone who is signed in (auth.js).
+ * The ranking and the prices are served only to someone who is signed in (auth.js).
  *
  * HOW A REFRESH WORKS
  *
@@ -68,6 +70,12 @@ const edgar = require("./edgar.js");
 const auth = require("./auth.js").fromEnv(store);
 const holdings = require("./holdings.js");
 const held = holdings.fromEnv(store);
+const following = require("./follow.js");
+const followed = following.fromEnv(store);
+auth.beforeRemoval(async (userId) => {
+  await followed.put(userId, []);
+  await held.put(userId, { holdings: [], sold: [] });
+});
 const { fromHigh, portfolioRisk, marketFalls, stressReader } = require("./risk.js");
 
 const PORT = process.env.PORT || 3000;
@@ -696,6 +704,8 @@ async function runScreen() {
       chg1d: spans(s, i, 1) ? fin((c[i] / c[i - 1] - 1) * 100) : null,
       chg5d: spans(s, i, 5) ? fin((c[i] / c[i - 5] - 1) * 100) : null, // plain prices, like the chart beside it
       chg20d: spans(s, i, 20) ? fin((c[i] / c[i - 20] - 1) * 100) : null,
+      chg6m: spans(s, i, 126) ? fin((s.adj[i] / s.adj[i - 126] - 1) * 100, 1) : null, // with dividends, for the grades
+      chg12m: spans(s, i, 252) ? fin((s.adj[i] / s.adj[i - 252] - 1) * 100, 1) : null,
       rsi: fin(m.rsi14[i], 1),
       fromHighPct: fromHigh(s.adj, i),
       fiftyTwoWeekHigh: s.quote?.fiftyTwoWeekHigh ?? null,
@@ -796,6 +806,7 @@ async function runScreen() {
       return from.length || data.noDividends ? { source: backup.NAME, symbols: from, noDividends: !!data.noDividends } : null;
     })(),
     horizonDays: HORIZON,
+    rankingId: E.RANKING_ID, // two rankings can be compared only when this is the same
     // the first day a pick can be bought, and the day the tested routine looks at it again
     buyDay: nextLook.start,
     reviewDay: nextLook.reviewDay,
@@ -922,7 +933,8 @@ async function getScreen() {
  *        the lists (without `sold`, what was sold stays as it is), or
  *        { trade: { sell: [...], buy: [...] } } records trades (holdings.js)
  */
-const HOLDINGS_CHANGES = 60; // how often one person may change the list in ten minutes
+const HOLDINGS_CHANGES = 60; // how often one person may change their lists in ten minutes
+const GONE = { error: "This account was deleted. Sign in again.", signIn: true };
 const changedBy = new Map(); // user id -> { n, until }
 function changesTooOften(userId, now = Date.now()) {
   if (changedBy.size > 5000) changedBy.clear();
@@ -950,6 +962,7 @@ async function answerHoldings(req, send) {
     if (!auth.sentByApp(req)) return send(403, { error: "This request was not sent by the app." });
     if (changesTooOften(user.id)) return send(429, { error: "Too many changes just now. Try again in a few minutes." });
     const input = await auth.readJson(req, holdings.BODY_LIMIT);
+    if (!(await auth.exists(user.id))) return send(401, GONE, auth.forget(req));
     const before = await held.get(user.id);
     const next = input.trade
       ? holdings.trade(before, input.trade, seriesOf, data ? usableStocks() : [])
@@ -961,6 +974,60 @@ async function answerHoldings(req, send) {
     console.error("holdings failed:", e.message);
     return send(503, { error: "Your holdings cannot be reached just now. Try again in a minute." });
   }
+}
+
+// ---------- what a person follows ----------
+
+const RANKED = new Set(WATCHLIST);
+
+/**
+ * /api/follow, for whoever is signed in; both answer { symbols }:
+ *   GET
+ *   PUT  { symbol, follow: true | false }
+ */
+async function answerFollow(req, send) {
+  const user = auth.required ? auth.userOf(req) : { id: "local" };
+  if (!user) return send(401, { error: "Sign in to follow stocks.", signIn: true });
+  try {
+    if (req.method === "GET" || req.method === "HEAD") return send(200, { symbols: await followed.get(user.id) });
+    if (req.method !== "PUT") return send(405, { error: "use GET or PUT" }, { Allow: "GET, HEAD, PUT" });
+    if (!auth.sentByApp(req)) return send(403, { error: "This request was not sent by the app." });
+    if (changesTooOften(user.id)) return send(429, { error: "Too many changes just now. Try again in a few minutes." });
+    const input = await auth.readJson(req);
+    if (!(await auth.exists(user.id))) return send(401, GONE, auth.forget(req));
+    const symbols = following.change(await followed.get(user.id), input, (s) => RANKED.has(s));
+    await followed.put(user.id, symbols);
+    return send(200, { symbols });
+  } catch (e) {
+    if (e.shown) return send(e.status, { error: e.message });
+    console.error("follow failed:", e.message);
+    return send(503, { error: "The stocks you follow cannot be reached just now. Try again in a minute." });
+  }
+}
+
+// ---------- one stock's prices ----------
+
+/**
+ * Daily closes on today's share basis, oldest first, and the S&P 500 fund's on
+ * the same days (null where it has none): { symbol, dates, closes, index }.
+ * Read from memory when asked for: with the ranking they would be 25 MB.
+ */
+function historyOf(symbol, series) {
+  const s = series[symbol];
+  if (!s?.dates?.length || s.disputed) return null;
+  const short = (v) => (v > 0 ? +v.toPrecision(6) : null);
+  const spy = series.SPY;
+  const at = new Map(spy?.dates.map((d, i) => [d, i]));
+  return { symbol, dates: s.dates, closes: Array.from(s.closes, short), index: s.dates.map((d) => short(spy?.closes[at.get(d)])) };
+}
+
+function answerHistory(req, send) {
+  if (auth.required && !auth.userOf(req)) return send(401, { error: "Sign in to see prices.", signIn: true });
+  const symbol = new URL(req.url, "http://localhost").searchParams.get("symbol") || "";
+  if (!RANKED.has(symbol)) return send(404, { error: "That is not a stock this app ranks." });
+  if (!data) return send(503, { error: "Prices are still being loaded." });
+  const found = historyOf(symbol, data.series);
+  return found ? send(200, found) : send(404, { error: `There is no usable price history for ${symbol} just now.` });
 }
 
 // ---------- HTTP server ----------
@@ -1028,6 +1095,10 @@ async function handle(req, res) {
     await answerHoldings(req, (status, obj, extra) => sendJson(req, res, status, obj, extra));
     return;
   }
+  if (pathname === "/api/follow") {
+    await answerFollow(req, (status, obj, extra) => sendJson(req, res, status, obj, extra));
+    return;
+  }
   if (req.method !== "GET" && req.method !== "HEAD") {
     res.writeHead(405, { Allow: "GET, HEAD" });
     res.end();
@@ -1044,6 +1115,11 @@ async function handle(req, res) {
     } catch (e) {
       sendJson(req, res, 502, { error: e.message });
     }
+    return;
+  }
+
+  if (pathname === "/api/history") {
+    answerHistory(req, (status, obj, extra) => sendJson(req, res, status, obj, extra));
     return;
   }
 
@@ -1126,4 +1202,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { runScreen, getScreen, scanDue, mergeRecent, sessionInfo, pctileBySym, attachFreshInfo, server, WATCHLIST };
+module.exports = { runScreen, getScreen, scanDue, mergeRecent, sessionInfo, pctileBySym, attachFreshInfo, historyOf, server, WATCHLIST };

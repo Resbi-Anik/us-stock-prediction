@@ -8,7 +8,9 @@ import Alert from "@mui/material/Alert";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import CloseIcon from "@mui/icons-material/Close";
 import { useTheme } from "@mui/material/styles";
-import Sparkline from "./Sparkline.jsx";
+import PriceChart from "./PriceChart.jsx";
+import Grades from "./Grades.jsx";
+import Follow from "./Follow.jsx";
 import Tag from "./Tag.jsx";
 import More from "./More.jsx";
 import {
@@ -79,7 +81,7 @@ function Layer({ label, value, note, color }) {
 }
 
 /** Everything about one stock: over the page, or `inline` as part of it. */
-export default function StockDialog({ stock, model, fresh, stalePrice, leftOut, priceDay, hold, onClose, inline }) {
+export default function StockDialog({ stock, model, fresh, stalePrice, leftOut, priceDay, asOf, hold, follow, grades, onClose, inline }) {
   const theme = useTheme();
   const fullScreen = useMediaQuery(theme.breakpoints.down("sm"));
   if (!stock) return null;
@@ -148,21 +150,18 @@ export default function StockDialog({ stock, model, fresh, stalePrice, leftOut, 
           )}
         </Box>
 
-        {hold && (
-          <Box sx={{ mt: 1.5 }}>
-            <Hold key={stock.symbol} {...hold} />
+        {(hold || follow) && (
+          <Box sx={{ mt: 1.5, display: "flex", flexWrap: "wrap", gap: 1, alignItems: "center" }}>
+            {hold && <Hold key={stock.symbol} {...hold} />}
+            {follow && <Follow key={`follow ${stock.symbol}`} {...follow} />}
           </Box>
         )}
 
         <Box sx={{ mt: 1.5 }}>
-          <Sparkline values={stock.spark} width={520} height={96} fluid />
-          <Box sx={{ display: "flex", flexWrap: "wrap", columnGap: 1.5, justifyContent: "space-between", fontSize: "0.75rem", color: "text.secondary", mt: 0.3 }}>
-            <span>{stock.spark?.length} trading days</span>
-            <span>
-              past week <Box component="b" sx={{ color: deltaColor(theme, stock.chg5d) }}>{fmtPct(stock.chg5d)}</Box> · past month{" "}
-              <Box component="b" sx={{ color: deltaColor(theme, stock.chg20d) }}>{fmtPct(stock.chg20d)}</Box>
-              {stock.rsi != null && <> · RSI {stock.rsi} {stock.rsi >= 70 ? "(risen fast)" : stock.rsi <= 30 ? "(fallen fast)" : ""}</>}
-            </span>
+          <PriceChart key={stock.symbol} symbol={stock.symbol} asOf={asOf} price={leftOut || stalePrice ? null : stock.price} spark={stock.spark} />
+          <Box sx={{ fontSize: "0.75rem", color: "text.secondary", mt: 0.8 }}>
+            Past week <Box component="b" sx={{ color: deltaColor(theme, stock.chg5d) }}>{fmtPct(stock.chg5d)}</Box>
+            {stock.rsi != null && <> · RSI {stock.rsi} {stock.rsi >= 70 ? "(risen fast)" : stock.rsi <= 30 ? "(fallen fast)" : ""}</>}
           </Box>
         </Box>
 
@@ -236,6 +235,12 @@ export default function StockDialog({ stock, model, fresh, stalePrice, leftOut, 
                     finished the month above it.
                   </Typography>
                 )}
+              </Section>
+            )}
+
+            {grades && (
+              <Section title={`Against its sector: ${stock.sector}`} note="A is the best fifth of the sector's companies here, E the last. For orientation: the rank does not use these grades.">
+                <Grades grades={grades} />
               </Section>
             )}
 

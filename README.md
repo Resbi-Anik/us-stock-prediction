@@ -402,7 +402,7 @@ node server.js     # serve app + API
 **Load test (for development).** `npm run load-test` checks that the app stays
 within the live host's 512 MB. It runs a copy of the server in a temporary folder
 with the start command of `render.yaml`, reloads every stock several times while
-readers keep asking for the ranking, prints the peak memory and the answer times,
+readers keep asking for the ranking and for price histories, prints the peak memory and the answer times,
 and fails above 470 MB. Nothing it does reaches the track record, the accounts or
 the live site. `-- --rounds 10 --readers 20` makes it harder, and `-- --filings`
 adds the SEC downloads. Run it after changing the list of stocks or how data is
@@ -470,6 +470,13 @@ planted signal out-of-sample, and reports *no* edge on pure noise.
   basket, the list of trades and the advice on what to keep are then counted with that cost, and
   the page says at what cost nothing was left of the advantage. The choice
   stays in the browser.
+- **What changed since you looked** — on the briefing, from the second trading day
+  you open it: which stocks came into the top picks and which left, which of the
+  stocks you hold or follow moved by a tenth of the ranking or more, and whose
+  results are due within a week. The browser remembers the tested ranking of the
+  last trading day it showed (`src/changes.js`); nothing about it is sent. Two
+  rankings are compared only when they were made the same way (`RANKING_ID`) from
+  nearly the same list of stocks.
 - **What you hold** — the stocks you marked as bought (open a stock and choose
   *I bought this*, or mark all the picks at once), each with the day and price,
   what it has done since beside the average stock, its place in the tested
@@ -529,16 +536,24 @@ planted signal out-of-sample, and reports *no* edge on pure noise.
   the ranking is made within sectors and never reads them. Gold has two, Newmont
   and Freeport-McMoRan (mainly copper): other large gold miners are not in the
   S&P 500, and a gold fund has no company results to rank.
+- **Following** — the first choice in the same filter: the stocks you chose
+  *Follow* on, without having bought them. Up to 100, kept with your account.
 - **Fallen a lot, may recover** — a choice at the top of the same filter: stocks
   30% or more below their highest close of the past year (dividends and splits
   counted) that are in the top half of the ranking, best rank first, each with its
   distance from the high. Searching for "fallen" or "comeback" finds them too. The
   page says how such stocks went on; see *Fallen stocks*.
-- **Stock detail** (tap any row) — the prediction in words, how the
+- **Stock detail** (tap any row) — a price chart from 1 month to 10 years, with what
+  the S&P 500 fund did over the same days (prices alone, without dividends; point
+  at a day, or use the arrow keys, to read it), the prediction in words, how the
   rank is built layer by layer, the largest model factors with their share, analyst
   consensus / target range / the latest broker actions, estimate revisions,
   key facts (market cap, P/E, growth, margins, short interest, 52-week range)
-  and linked headlines with their tone.
+  and linked headlines with their tone. **Grades** from A to E for value, growth,
+  profitability and momentum place the company in its own sector (A is the best
+  fifth of it, `src/grades.js`). They are for orientation: the rank does not use
+  them, and the company ratios they are made of did not improve it when tested
+  (see *Company financials*).
 - **Compare** — every stock with all its figures in a table, sortable by any
   column, with the same search and field filter.
 - **Shariah-compliant only toggle** — filters the whole app and re-ranks within
@@ -881,8 +896,15 @@ both made on first use), or in `holdings.json` in the data directory.
 `/api/holdings` reads both lists (`GET`), replaces them, or records trades
 (`PUT`), only for whoever is signed in and only from the app's own page, and
 answers each holding with what it has done since it was bought, dividends
-included, beside the average stock over the same days. To
-remove an account by hand, delete its row from `holdings` as well as from
+included, beside the average stock over the same days. The stocks they follow
+are a list of symbols of its own (`follow.js`, `/api/follow`, table `follows` or
+`follows.json`).
+
+**Deleting an account.** *Delete account* in the account menu removes the
+account and all its lists at once, after the password, or the address typed out
+for an account that signs in with Google. A session still open on another device
+can read the ranking until it runs out, but can store nothing any more. To remove
+an account by hand, delete its rows from `holdings` and `follows` as well as from
 `users` (the `user_id` there is the `id` here).
 
 **What it does not do.** The app sends no email, so an address is not
@@ -915,12 +937,14 @@ the record. A paid plan does not sleep.
 ## Architecture
 
 - `server.js` — zero-dependency Node server: orchestrates refreshes, builds the
-  per-stock payload, serves `/api/screen`, `/api/health` and the built app.
+  per-stock payload, serves `/api/screen`, `/api/history` (one stock's
+  daily closes), `/api/health` and the built app.
 - `auth.js` — sign-up, sign-in (password or Google), the session cookie, and
   the accounts in Cloudflare D1 or the data directory.
 - `holdings.js` — the stocks a signed-in person marked as bought or sold: where
   they are kept, what each has done against the average stock, and what a sale
   came to.
+- `follow.js` — the stocks a signed-in person follows.
 - `risk.js` — how rough a month what someone holds may have, all together.
 - `engine.js` — the model, pure functions with no I/O: indicators, feature
   panel, point-in-time analyst features, ridge fit, walk-forward validation,
@@ -942,7 +966,8 @@ the record. A paid plan does not sleep.
   page until someone is signed in), `App.jsx`, `components/`
   (SignIn, AccountMenu, Briefing, StockList, StockSearch, FieldSelect, AllStocks, StockTable,
   NextRows, StockDialog, SummaryCard, NewsCard, ModelReliabilityCard, TrackRecordCard,
-  Holdings, Hold, StressTest, FallenNote, SoldForm, Orders, Sparkline), `session.js`, `basket.js`, `holdings.js`,
+  Holdings, Hold, StressTest, FallenNote, SoldForm, Orders, Sparkline, PriceChart, Grades, Follow,
+  Changes, DeleteAccount), `session.js`, `follow.js`, `changes.js`, `grades.js`, `basket.js`, `holdings.js`,
   `stress.js`, `orders.js` (the list of trades), `calendar.js`, `theme.js`, `format.js`, `summary.js`. Below 1000 px wide (or
   600 px high) it is one column with Briefing, Stocks and Compare pages, on a
   phone from a bar at the bottom; above that the list stays beside the briefing

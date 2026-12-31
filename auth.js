@@ -30,6 +30,10 @@
  *     account becomes theirs and the unconfirmed password is removed: someone
  *     who registered another person's address first gains nothing.
  *   - Wrong passwords are counted per address, and requests per visitor.
+ *   - An account is removed only with its password, or its address typed out
+ *     when it has none. Nothing on the server ends the sessions still open on
+ *     other devices, so a change they ask for is refused once the account is
+ *     gone (exists, below), and they are not extended.
  */
 
 const crypto = require("crypto");
@@ -146,6 +150,7 @@ function fileUsers(files) {
     kind: "file",
     byEmail: async (email) => all().find((u) => u.email === email) || null,
     bySub: async (sub) => all().find((u) => u.sub === sub) || null,
+    byId: async (id) => all().find((u) => u.id === id) || null,
     /** False when the address is already taken. */
     async insert(user) {
       if (all().some((u) => u.email === user.email)) return false;
@@ -156,6 +161,10 @@ function fileUsers(files) {
     async update(id, patch) {
       const u = all().find((x) => x.id === id);
       if (u) Object.assign(u, patch);
+      save();
+    },
+    async remove(id) {
+      users = all().filter((x) => x.id !== id);
       save();
     },
   };
@@ -213,6 +222,8 @@ function d1Users(options) {
     kind: "cloudflare-d1",
     byEmail: async (email) => user((await query("SELECT * FROM users WHERE email = ? LIMIT 1", [email]))[0]) || null,
     bySub: async (sub) => user((await query("SELECT * FROM users WHERE google_sub = ? LIMIT 1", [sub]))[0]) || null,
+    byId: async (id) => user((await query("SELECT * FROM users WHERE id = ? LIMIT 1", [id]))[0]) || null,
+    remove: async (id) => void (await query("DELETE FROM users WHERE id = ?", [id])),
     async insert(u) {
       try {
         await query(
@@ -334,6 +345,8 @@ function createAuth({ required = true, secret, users, googleClientId = null, fet
   const setCookie = (req, value, maxAge) =>
     `${COOKIE}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure(req) ? "; Secure" : ""}`;
   const signedIn = (req, user) => ({ "Set-Cookie": setCookie(req, seal(user), Math.round(SESSION_MS / 1000)) });
+  /** The header that ends the session of this browser. */
+  const forget = (req) => ({ "Set-Cookie": setCookie(req, "", 0) });
   const shown = (u) => u && { email: u.email, name: u.name || null };
 
   /** Who is signed in on this request: { id, email, name }, or null. */
@@ -400,6 +413,31 @@ function createAuth({ required = true, secret, users, googleClientId = null, fet
     return { ...known, ...patch };
   }
 
+  // --- the way out for good ---
+  let clearLists = async () => {}; // what else is kept about a person: set by the server (beforeRemoval)
+
+  /** Whether the account of a session is still there. Fails when the accounts cannot be asked: that is not a no. */
+  const exists = async (id) => !required || !!(await kept(users.byId(id)));
+
+  /** Removes the account and everything kept with it, after { password }, or { email } for one without a password. */
+  async function removeAccount(session, input) {
+    const user = await kept(users.byId(session.id));
+    if (user?.hash) {
+      if (wrong.full(user.email)) throw fail(429, "Too many attempts. Try again in a few minutes.");
+      const password = typeof input.password === "string" ? input.password : "";
+      if (!password) throw fail(400, "Enter your password.");
+      if (password.length > PASSWORD_MAX || !(await verifyPassword(password, user.hash))) {
+        wrong.add(user.email);
+        throw fail(403, "Wrong password.");
+      }
+    } else if (user && cleanEmail(input.email) !== user.email) {
+      throw fail(400, "Type the email address of this account.");
+    }
+    // the lists first: if this stops halfway the account is still there to try again
+    await clearLists(session.id);
+    if (user) await kept(users.remove(user.id));
+  }
+
   // --- HTTP ---
   function readJson(req, limit = BODY_LIMIT) {
     return new Promise((resolve, reject) => {
@@ -450,22 +488,46 @@ function createAuth({ required = true, secret, users, googleClientId = null, fet
    *   POST signin    { email, password }
    *   POST google    { credential }  (the token Google's button hands over)
    *   POST signout
+   *   GET  account   { email, password: whether it has one }
+   *   POST remove    { password } or { email }: deletes the account
    */
   async function handle(req, pathname, send) {
     const what = pathname.slice("/api/auth/".length);
     if (what === "session" && req.method !== "POST") {
       const user = required ? userOf(req) : null;
       // a session in use is extended, so only someone away for a month signs in again
-      const renew = user && user.until - now() < RENEW_BELOW_MS ? signedIn(req, user) : undefined;
+      let renew;
+      if (user && user.until - now() < RENEW_BELOW_MS) {
+        // unless its account was removed; when that cannot be asked, it is looked at next time
+        const there = await exists(user.id).catch(() => null);
+        if (there === false) return send(200, { required, user: null, googleClientId }, forget(req));
+        if (there) renew = signedIn(req, user);
+      }
       return send(200, { required, user: shown(user), googleClientId: required ? googleClientId : null }, renew);
     }
-    if (!required || !["signup", "signin", "google", "signout"].includes(what)) return send(404, { error: "not found" });
+    if (required && what === "account" && req.method === "GET") {
+      const session = userOf(req);
+      try {
+        const user = session && (await kept(users.byId(session.id)));
+        return user ? send(200, { email: user.email, password: !!user.hash }) : send(401, { error: "Sign in again." });
+      } catch (e) {
+        console.error("account not read:", e.message);
+        return send(503, { error: "Accounts cannot be reached just now. Try again in a minute." });
+      }
+    }
+    if (!required || !["signup", "signin", "google", "signout", "remove"].includes(what)) return send(404, { error: "not found" });
     if (req.method !== "POST") return send(405, { error: "use POST" }, { Allow: "POST" });
     if (!sentByApp(req)) return send(403, { error: "This request was not sent by the app." });
     try {
-      if (what === "signout") return send(200, { user: null }, { "Set-Cookie": setCookie(req, "", 0) });
+      if (what === "signout") return send(200, { user: null }, forget(req));
       const input = await readJson(req);
       const visitor = visitorOf(req);
+      if (what === "remove") {
+        const session = userOf(req);
+        if (!session) return send(401, { error: "Sign in again." });
+        await removeAccount(session, input);
+        return send(200, { user: null }, forget(req));
+      }
       const user = what === "signup" ? await signUp(input, visitor) : what === "signin" ? await signIn(input, visitor) : await signInWithGoogle(input, visitor);
       return send(200, { user: shown(user) }, signedIn(req, user));
     } catch (e) {
@@ -486,6 +548,11 @@ function createAuth({ required = true, secret, users, googleClientId = null, fet
     signIn,
     signInWithGoogle,
     seal,
+    exists,
+    forget,
+    removeAccount,
+    /** `work(userId)` deletes what else is kept about a person, before their account is. */
+    beforeRemoval: (work) => (clearLists = work),
     /** For /api/health: nothing here is secret. */
     status: () => ({ required, accounts: users.kind, accountsReachable: usersOk, google: !!googleClientId }),
   };

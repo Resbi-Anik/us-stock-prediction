@@ -294,6 +294,7 @@ test("over the wire: only for whoever is signed in, only from the app, and each 
     const res = await fetch(at, { method, headers: { ...(who && { Cookie: cookieOf(who) }), ...(body !== undefined && headers) }, body: body === undefined ? undefined : JSON.stringify(body) });
     return [res.status, await res.json().catch(() => null)];
   };
+  for (const id of ["ada", "bob"]) await A.fileUsers(store).insert({ id, email: id + "@example.com", name: null, hash: null, sub: "g-" + id, createdAt: NOW });
   try {
     assert.equal((await ask(null))[0], 401);
     assert.equal((await ask(null, "PUT", { holdings: [] }))[0], 401);
@@ -318,6 +319,9 @@ test("over the wire: only for whoever is signed in, only from the app, and each 
     const many = Array.from({ length: 200 }, () => after.sold[0]);
     assert.equal((await ask("ada", "PUT", { holdings: mine, sold: many }))[1].sold.length, 200);
     assert.deepEqual(await ask("ada", "PUT", { holdings: [], sold: [] }), [200, none]);
+    // a session that outlived its account keeps nothing
+    assert.equal((await ask("gone", "PUT", { holdings: mine }))[0], 401);
+    assert.equal(store.readJson("holdings.json").byUser.gone, undefined);
   } finally {
     await new Promise((r) => server.close(r));
   }

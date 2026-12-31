@@ -6,9 +6,12 @@ import Menu from "@mui/material/Menu";
 import MenuItem from "@mui/material/MenuItem";
 import AccountIcon from "@mui/icons-material/AccountCircleOutlined";
 import LogoutIcon from "@mui/icons-material/LogoutOutlined";
+import DeleteIcon from "@mui/icons-material/DeleteOutlined";
+import DeleteAccount from "./DeleteAccount.jsx";
 
-/** Who is signed in, and the way out. Nothing where the app runs without sign-in. */
-export default function AccountMenu({ user, onSignOut }) {
+/** Who is signed in, and the two ways out: for now, and for good. Nothing where the app runs without sign-in. */
+export default function AccountMenu({ user, onSignOut, onRemoved }) {
+  const [deleting, setDeleting] = useState(false);
   const [anchor, setAnchor] = useState(null);
   if (!user) return null;
   return (
@@ -32,7 +35,18 @@ export default function AccountMenu({ user, onSignOut }) {
           <LogoutIcon fontSize="small" />
           Sign out
         </MenuItem>
+        <MenuItem
+          onClick={() => {
+            setAnchor(null);
+            setDeleting(true);
+          }}
+          sx={{ gap: 1.2, fontSize: "0.9rem" }}
+        >
+          <DeleteIcon fontSize="small" />
+          Delete account
+        </MenuItem>
       </Menu>
+      {deleting && <DeleteAccount onClose={() => setDeleting(false)} onRemoved={onRemoved} />}
     </>
   );
 }
