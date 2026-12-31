@@ -1070,7 +1070,9 @@ a restart does not send it twice. Kept in the table `alerts`, or `alerts.json`.
   GitHub wakes it (`keep-awake.yml`); once awake it asks for its own address every
   nine minutes from 08:00 to 04:00 in Bangladesh (`stayAwake` in `server.js`),
   which covers the US trading day and takes at most 620 of the 750 free hours a
-  month. `/api/health` says under `awake` whether that works.
+  month. `/api/health` says under `awake` whether that works. Under `memory` it
+  gives the most the server has used since it started, and when that was: the host
+  stops one that needs more than 512 MB.
 - **After a restart** the page shows the last ranking made before it, marked with
   its time, until the new one is ready some minutes later (`last-scan.js`, table
   `last_scan`, one row). Nothing is recorded or sent from it.

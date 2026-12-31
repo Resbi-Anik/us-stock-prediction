@@ -1580,6 +1580,8 @@ async function handle(req, res) {
       ratingsCopy: relay ? relay.status() : null,
       awake: awake.url ? { answeredAt: awake.answeredAt, error: awake.error } : null,
       lastRanking: lastScan ? lastScan.status() : null,
+      // the host stops a server that needs more than 512 MB; a start nobody asked for is the sign of it
+      memory: { peakMb: Math.round(process.resourceUsage().maxRSS / 1024), startedAt: new Date(Date.now() - process.uptime() * 1000).toISOString() },
       trackRecord: trackCloud ? trackCloud.status() : { kept: DISK_LASTS ? "file" : "memory" },
     });
     return;
