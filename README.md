@@ -1011,9 +1011,10 @@ table `push`, or `push.json`. `/api/health` says under `push` when one was last 
 
 ## Email
 
-Off until it is set up: without a mail service there is no *Forgot password?* and
-no *Email alerts* in the page, and someone who forgot a password can only sign in
-with Google, if the address is a Google account.
+Off until it is set up: without a mail service there are no *Email alerts* in the
+page, and no code can be sent to someone who forgot a password. *Forgot password?*
+then says what is left: signing in with Google, if the address is a Google account,
+opens the same account. The sign-up form says so beforehand.
 
 **Setting it up (once).**
 

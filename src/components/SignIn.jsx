@@ -60,6 +60,7 @@ function GoogleButton({ clientId, mode, onCredential, onShown }) {
 /** The only page a visitor sees before signing in. `mail`: the server can send a code to someone who forgot their password. */
 export default function SignIn({ googleClientId, mail, mode, onToggleMode, onSignedIn }) {
   const [creating, setCreating] = useState(false);
+  const [stuck, setStuck] = useState(false); // forgotten while no code can be sent: what to do instead is shown
   const [forgot, setForgot] = useState(null); // "ask" for the address, then "code"; null = not forgotten
   const [code, setCode] = useState("");
   const [name, setName] = useState("");
@@ -143,6 +144,7 @@ export default function SignIn({ googleClientId, mail, mode, onToggleMode, onSig
           onChange={(e, next) => {
             if (!next || busy) return;
             setCreating(next === "create");
+            setStuck(false);
             setError(null);
           }}
           aria-label="Sign in or create an account"
@@ -180,7 +182,7 @@ export default function SignIn({ googleClientId, mail, mode, onToggleMode, onSig
             autoComplete={creating || forgot ? "new-password" : "current-password"}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            helperText={creating || forgot ? `At least ${PASSWORD_MIN} characters.` : undefined}
+            helperText={creating || forgot ? `At least ${PASSWORD_MIN} characters.${mail ? "" : " Keep it safe: it cannot be reset by email yet."}` : undefined}
             slotProps={{
               htmlInput: { minLength: creating || forgot ? PASSWORD_MIN : undefined, maxLength: 200 },
               input: {
@@ -197,6 +199,19 @@ export default function SignIn({ googleClientId, mail, mode, onToggleMode, onSig
           <Button type="submit" variant="contained" disableElevation disabled={busy} sx={{ height: 48, fontSize: "0.95rem" }}>
             {busy ? <CircularProgress size={20} color="inherit" /> : forgot === "ask" ? "Send the code" : forgot ? "Save and sign in" : creating ? "Create account" : "Sign in"}
           </Button>
+          {!mail && !creating && (
+            <Box>
+              <Button size="small" onClick={() => setStuck(!stuck)} aria-expanded={stuck}>Forgot password?</Button>
+              {stuck && (
+                <Typography role="status" sx={{ color: "text.secondary", fontSize: "0.88rem", lineHeight: 1.5, mt: 0.6 }}>
+                  A password cannot be reset by email yet.
+                  {googleClientId
+                    ? " If your address is also a Google account, use the Google button above: it opens the same account, with your lists. From then on you sign in with Google. If it is not, create a new account with another address."
+                    : " Create a new account with another address."}
+                </Typography>
+              )}
+            </Box>
+          )}
           {mail && !creating && (
             <Box sx={{ display: "flex", justifyContent: "space-between" }}>
               <Button size="small" disabled={busy} onClick={() => turnTo(forgot ? null : "ask")}>{forgot ? "Back to sign in" : "Forgot password?"}</Button>
