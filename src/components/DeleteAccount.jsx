@@ -34,7 +34,7 @@ export default function DeleteAccount({ onClose, onRemoved }) {
       <form onSubmit={submit}>
         <DialogTitle id="delete-account-title" sx={{ fontSize: "1.1rem", fontWeight: 650 }}>Delete your account?</DialogTitle>
         <DialogContent sx={{ fontSize: "0.9rem" }}>
-          This deletes {account ? <b>{account.email}</b> : "the account"} with the stocks you hold, sold and follow. It cannot be undone.
+          This deletes {account ? <b>{account.email}</b> : "the account"} with everything kept for it: the stocks you hold, sold and follow, your alerts and your practice money. It cannot be undone.
           {account && (
             <TextField
               key={account.password ? "password" : "email"}

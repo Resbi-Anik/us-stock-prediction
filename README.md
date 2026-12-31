@@ -537,6 +537,24 @@ planted signal out-of-sample, and reports *no* edge on pure noise.
   on average to −23, −40, −22 and −24%, and it said −21, −37, −27 and −22%; eight
   in ten were within 10 points, except in 2022, when it was up to 16 too gloomy.
   Plain beta times the fall missed the wildest stocks by 12 points on average, this by 3.
+  A **chart** shows the gain in dollars day by day, with what was sold, beside the
+  same money put into an S&P 500 fund on the same days (`gains.js`). Its last point
+  is the gain the lists show.
+- **Practice** — the same routine with $10,000 that is not real (`practice.js`). The
+  server sets the day and the price of every trade, the latest it has, so nobody
+  can buy yesterday what rose today; no trading costs are taken off. Its lists are
+  kept apart from the real ones, and alerts never read them.
+- **Results** — which companies report their quarterly results on which day of the
+  next six weeks, your own first. *Expected* marks a date worked out from last
+  year's filings.
+- **Price alerts** — on a stock's page: be told once when it falls or rises to a
+  price (`price-alerts.js`). Checked at every scan, so about every half hour of the
+  trading day with nobody looking: a price touched only between two scans is missed. A
+  reached one is shown on the briefing, and sent
+  as a notification or an email where those are on. The price asked for moves with a
+  share split.
+- **Guide** — six steps for someone new: shown once, and again from the line under
+  the header.
 - **What the routine would trade** — on a look day the sales and what their
   money buys, or an amount spread over the picks to begin with: in shares, in
   equal parts, with the cost you chose, for whole shares or parts of one. It can
@@ -555,7 +573,10 @@ planted signal out-of-sample, and reports *no* edge on pure noise.
   Each day also says how it was ranked. Only the days ranked as stocks are
   ranked now, from nearly the same list of stocks (nine in ten shared), are
   scored: change the list or the ranking and the record starts again, with the
-  other days counted as left out. The ranking is named by its features and
+  other days counted as left out. *See every past Buy and Sell* lists each call a
+  reader who held nothing was shown, with its day, price and result, good or bad
+  (`past-calls.js`): bought on entering the top 10, looked at after 21 trading days,
+  sold if it then left the places kept that day. The ranking is named by its features and
   settings (`RANKING_ID` in `engine.js`); raise `RANKING_REVISION` there by
   hand after a change those do not show.
 - **Stock list** — the top picks, or all stocks by rank in fifths (strongest or
@@ -586,7 +607,10 @@ planted signal out-of-sample, and reports *no* edge on pure noise.
   profitability and momentum place the company in its own sector (A is the best
   fifth of it, `src/grades.js`). They are for orientation: the rank does not use
   them, and the company ratios they are made of did not improve it when tested
-  (see *Company financials*).
+  (see *Company financials*). **Insiders buying and selling** reads, when asked, the
+  company's Form 4 reports of the past 90 days from the SEC (`insiders.js`): only
+  purchases and sales in the open market, with sales planned earlier marked. It was
+  not tested and is not used in the rank; it needs `SEC_CONTACT_EMAIL`.
 - **Compare** — every stock with all its figures in a table, sortable by any
   column, with the same search and field filter.
 - **Shariah-compliant only toggle** — filters the whole app and re-ranks within
@@ -950,13 +974,30 @@ are a list of symbols of its own (`follow.js`, `/api/follow`, table `follows` or
 account and all its lists at once, after the password, or the address typed out
 for an account that signs in with Google. A session still open on another device
 can read the ranking until it runs out, but can store nothing any more. To remove
-an account by hand, delete its rows from `holdings`, `follows` and `alerts` as well as from
+an account by hand, delete its rows from `holdings` (also the one named `practice:` and
+the id), `follows`, `alerts`, `push` and `price_alerts` as well as from
 `users` (the `user_id` there is the `id` here).
 
 **Unconfirmed addresses.** Nobody confirms the address of a password account
 at sign-up. So the first Google sign-in with that address takes the account over
 and removes its password: whoever registered someone else's address first gains
 nothing.
+
+## Notifications
+
+On a phone or computer, also while the app is closed: *Notifications* in the account
+menu (`push.js`, `public/sw.js`). They follow the Web Push standard and need **no
+account and no setting**: the app's key is made from `SESSION_SECRET`. If that secret
+changes, everyone has to turn them on again. An iPhone allows them only for an app
+added to the home screen.
+
+What is sent: a price alert that was reached, and after a trading day the same news as
+the email alerts below, at most once a day. A message is encrypted for the one browser
+it goes to (RFC 8291; the test runs the standard's own example), so the push service
+that carries it cannot read it. The address a browser hands over is a place the server
+sends requests to, so only those of Google, Mozilla, Apple and Microsoft are accepted.
+An address its service no longer knows is dropped; signing out drops it too. Kept in the
+table `push`, or `push.json`. `/api/health` says under `push` when one was last accepted.
 
 ## Email
 
@@ -1029,6 +1070,11 @@ the record. A paid plan does not sleep.
   they are kept, what each has done against the average stock, and what a sale
   came to.
 - `follow.js` — the stocks a signed-in person follows.
+- `practice.js`, `gains.js` — the pretend book, and what a book made day by day.
+- `price-alerts.js`, `push.js` — prices someone waits for, and notifications.
+- `past-calls.js` — every past buy and sell with its result.
+- `insiders.js` — insiders' purchases and sales, from SEC Form 4.
+- `tables.js` — a table in the accounts' database, made on first use.
 - `alerts.js` — what an email alert says, who gets one, and sending each once.
 - `mail.js` — sends an email through Brevo.
 - `relay.js` — analyst ratings and dates of results, copied from a computer Yahoo
@@ -1055,14 +1101,15 @@ the record. A paid plan does not sleep.
   (SignIn, AccountMenu, Briefing, StockList, StockSearch, FieldSelect, AllStocks, StockTable,
   NextRows, StockDialog, SummaryCard, NewsCard, ModelReliabilityCard, TrackRecordCard,
   Holdings, Hold, StressTest, FallenNote, SoldForm, Orders, Sparkline, PriceChart, Grades, Follow,
-  Changes, DeleteAccount), `session.js`, `follow.js`, `changes.js`, `grades.js`, `basket.js`, `holdings.js`,
+  Changes, DeleteAccount, GainsChart, Practice, ResultsCalendar, PastCalls, PriceAlert, Insiders,
+  NotifyDialog, Guide), `session.js`, `own.js`, `push.js`, `results.js`, `follow.js`, `changes.js`, `grades.js`, `basket.js`, `holdings.js`,
   `stress.js`, `orders.js` (the list of trades), `calendar.js`, `theme.js`, `format.js`, `summary.js`. Below 1000 px wide (or
-  600 px high) it is one column with Briefing, Stocks and Compare pages, on a
-  phone from a bar at the bottom; above that the list stays beside the briefing
+  600 px high) it is one column with Briefing, Stocks, Compare, Results and Practice pages, below
+  820 px from a bar at the bottom; above that the list stays beside the briefing
   or a stock's details; from 1800 px all three show at once.
 - `test/` — unit and end-to-end tests (`npm test`).
 - `dev/` — the load test (`npm run load-test`, see *Load test*).
-- `public/` — PWA manifest and icons.
+- `public/` — PWA manifest, icons, the service worker that shows notifications, the privacy page.
 
 ## Customize
 

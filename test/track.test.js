@@ -30,6 +30,7 @@ function database({ old = false } = {}) {
     calls.push(sql.split(/\s+/).slice(0, 2).join(" "));
     if (down) throw new Error("track record database: HTTP 500");
     if (/^CREATE TABLE IF NOT EXISTS track/.test(sql)) return [];
+    if (sql === "SELECT keep_top FROM track LIMIT 1") return [];
     if (sql === "SELECT model FROM track LIMIT 1") {
       if (!hasModel) throw new Error("track record database: no such column: model");
       return [];
@@ -41,13 +42,13 @@ function database({ old = false } = {}) {
     }
     if (!hasModel && /\bmodel\b/.test(sql)) throw new Error("track record database: no such column: model");
     if (/^INSERT INTO track/.test(sql)) {
-      const [day, live, picks, savedAt, model] = params;
+      const [day, live, picks, savedAt, model, keep_top] = params;
       const before = rows.get(day);
       // ... WHERE excluded.live = 1 OR track.live = 0
-      if (!before || Number(live) === 1 || before.live === 0) rows.set(day, { day, live: Number(live), picks, saved_at: Number(savedAt), model });
+      if (!before || Number(live) === 1 || before.live === 0) rows.set(day, { day, live: Number(live), picks, saved_at: Number(savedAt), model, keep_top });
       return [];
     }
-    if (/^SELECT day, live, picks, model FROM track WHERE day < \? ORDER BY day DESC LIMIT 100$/.test(sql)) {
+    if (/^SELECT day, live, picks, model, keep_top FROM track WHERE day < \? ORDER BY day DESC LIMIT 100$/.test(sql)) {
       return [...rows.values()].filter((r) => r.day < params[0]).sort((a, b) => (a.day < b.day ? 1 : -1)).slice(0, 100);
     }
     throw new Error("unexpected SQL: " + sql);
@@ -347,4 +348,23 @@ test("the basket is also set against the index fund, with the part of it that is
   const gap = T.scoreBaskets([day(100, 0.005), day(121, null)]);
   assert.deepEqual([gap.days, gap.indexExcessPct], [2, 4.3]);
   assert.equal(T.scoreBaskets([day(100)]).indexExcessPct, null);
+});
+
+test("the place down to which a stock was kept is on file with the day, and in the copy", async () => {
+  forget();
+  const db = database();
+  const c = clock();
+  const copy = T.cloudCopy(db.run, { now: c.now, later: c.later });
+  const snap = T.record("2026-12-30", stocks(20), { live: true, keepTop: 30 });
+  assert.equal(snap.keepTop, 30);
+  copy.save(snap);
+  await c.tick(0);
+  assert.equal(db.rows.get("2026-12-30").keep_top, 30);
+  forget();
+  const again = T.cloudCopy(db.run, { now: c.now, later: c.later });
+  await again.restore();
+  assert.deepEqual(onDisk().map((s) => s.keepTop), [30]);
+  const symbols = stocks(20).map((s) => s.symbol);
+  assert.equal(T.comparable(symbols).snapshots.length, 1);
+  assert.deepEqual([T.comparable(["OTHER"]).snapshots.length, T.comparable(["OTHER"]).leftOut], [0, 1]);
 });

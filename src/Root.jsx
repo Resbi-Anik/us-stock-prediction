@@ -10,6 +10,7 @@ import SignIn from "./components/SignIn.jsx";
 import { getTheme } from "./theme.js";
 import { saved } from "./saved.js";
 import { getSession, signOut } from "./session.js";
+import { forgetDevice } from "./push.js";
 
 const SLOW_AFTER_MS = 4000; // the host puts an unused server to sleep; say so instead of looking stuck
 
@@ -50,6 +51,7 @@ export default function Root() {
     leave();
   }, [leave]);
   const onSignOut = useCallback(async () => {
+    await forgetDevice().catch(() => {}); // while the session still counts
     await signOut().catch(() => {}); // the cookie could not be removed: the page still closes
     leaveForGood();
   }, [leaveForGood]);

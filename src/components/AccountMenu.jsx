@@ -7,14 +7,17 @@ import MenuItem from "@mui/material/MenuItem";
 import AccountIcon from "@mui/icons-material/AccountCircleOutlined";
 import LogoutIcon from "@mui/icons-material/LogoutOutlined";
 import DeleteIcon from "@mui/icons-material/DeleteOutlined";
+import BellIcon from "@mui/icons-material/NotificationsNoneOutlined";
 import MailIcon from "@mui/icons-material/MailOutlined";
 import AlertsDialog from "./AlertsDialog.jsx";
+import NotifyDialog from "./NotifyDialog.jsx";
 import DeleteAccount from "./DeleteAccount.jsx";
 
-/** Who is signed in, the email alerts where the server can send any (`mail`), and the two ways out: for now, and for good. Nothing where the app runs without sign-in. */
+/** Who is signed in, notifications on this device, the email alerts where the server can send any (`mail`), and the two ways out: for now, and for good. Nothing where the app runs without sign-in. */
 export default function AccountMenu({ user, mail, resultsKnown, onSignOut, onRemoved }) {
   const [deleting, setDeleting] = useState(false);
   const [alerting, setAlerting] = useState(false);
+  const [notifying, setNotifying] = useState(false);
   const [anchor, setAnchor] = useState(null);
   if (!user) return null;
   return (
@@ -28,6 +31,16 @@ export default function AccountMenu({ user, mail, resultsKnown, onSignOut, onRem
           <Box sx={{ color: "text.secondary", fontSize: "0.82rem" }}>{user.email}</Box>
         </Box>
         <Divider />
+        <MenuItem
+          onClick={() => {
+            setAnchor(null);
+            setNotifying(true);
+          }}
+          sx={{ gap: 1.2, fontSize: "0.9rem", mt: 0.5 }}
+        >
+          <BellIcon fontSize="small" />
+          Notifications
+        </MenuItem>
         {mail && (
           <MenuItem
             onClick={() => {
@@ -61,6 +74,7 @@ export default function AccountMenu({ user, mail, resultsKnown, onSignOut, onRem
           Delete account
         </MenuItem>
       </Menu>
+      {notifying && <NotifyDialog resultsKnown={resultsKnown} onClose={() => setNotifying(false)} />}
       {alerting && <AlertsDialog email={user.email} resultsKnown={resultsKnown} onClose={() => setAlerting(false)} />}
       {deleting && <DeleteAccount onClose={() => setDeleting(false)} onRemoved={onRemoved} />}
     </>

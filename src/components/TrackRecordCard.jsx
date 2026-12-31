@@ -1,8 +1,11 @@
+import { useState } from "react";
+import Button from "@mui/material/Button";
 import Typography from "@mui/material/Typography";
 import Box from "@mui/material/Box";
 import { useTheme } from "@mui/material/styles";
 import { deltaColor } from "../theme.js";
 import Block from "./Block.jsx";
+import PastCalls from "./PastCalls.jsx";
 
 function Tile({ value, label, color }) {
   return (
@@ -15,6 +18,7 @@ function Tile({ value, label, color }) {
 
 export default function TrackRecordCard({ track, horizonDays = 21 }) {
   const theme = useTheme();
+  const [listing, setListing] = useState(false); // every past call
   if (!track || !(track.snapshots || track.leftOut)) return null;
 
   const fmt = (v) => (v == null ? "–" : (v > 0 ? "+" : "") + v + "%");
@@ -108,6 +112,8 @@ export default function TrackRecordCard({ track, horizonDays = 21 }) {
             {leftOut}
           </Typography>
         )}
+        {track.snapshots > 0 && <Button size="small" onClick={() => setListing(true)} sx={{ ml: -0.6, mt: 0.6 }}>See every past Buy and Sell</Button>}
+        {listing && <PastCalls onClose={() => setListing(false)} />}
       </Block>
   );
 }

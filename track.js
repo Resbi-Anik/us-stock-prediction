@@ -56,16 +56,18 @@ function keep(snapshots, snap) {
 
 /**
  * Record the ranking for one trading day; `live` = its session is still open,
- * `model` = how it was ranked. Returns the snapshot when it became the day's
+ * `model` = how it was ranked, `keepTop` = the place down to which the tested
+ * routine kept a stock that day (past-calls.js). Returns the snapshot when it became the day's
  * record, else null.
  */
-function record(asOfDate, stocks, { live = false, model = RANKING_ID } = {}) {
+function record(asOfDate, stocks, { live = false, model = RANKING_ID, keepTop = null } = {}) {
   if (!asOfDate || !stocks || !stocks.length) return null;
   const data = load();
   const snap = {
     date: asOfDate,
     ...(live ? { live: true } : {}),
     model,
+    ...(keepTop && { keepTop }),
     picks: stocks.map((s) => ({
       sym: s.symbol,
       price: s.price,
@@ -108,6 +110,13 @@ function orderBefore(day, symbols, model = RANKING_ID) {
   return [...snap.picks].sort((a, b) => b.v - a.v).map((p) => p.sym);
 }
 
+/** The days ranked as today, from nearly the same stocks, oldest first, and how many were not. */
+function comparable(symbols, model = RANKING_ID) {
+  const all = load().snapshots;
+  const snapshots = all.filter((s) => sameRanking(s, symbols, model));
+  return { snapshots, leftOut: all.length - snapshots.length };
+}
+
 // ---------- a copy that outlives the disk ----------
 
 const CLOUD_TABLE = `CREATE TABLE IF NOT EXISTS track (
@@ -115,15 +124,15 @@ const CLOUD_TABLE = `CREATE TABLE IF NOT EXISTS track (
   live INTEGER NOT NULL,
   picks TEXT NOT NULL,
   saved_at INTEGER NOT NULL,
-  model TEXT
+  model TEXT,
+  keep_top TEXT
 )`;
-// a table made before snapshots said how they were ranked has no column for it
-const CLOUD_HAS_MODEL = "SELECT model FROM track LIMIT 1";
-const CLOUD_ADD_MODEL = "ALTER TABLE track ADD COLUMN model TEXT";
+// a table made before snapshots said these things has no columns for them
+const CLOUD_ADDED = ["model", "keep_top"];
 // a snapshot taken during the session is never replaced by one taken after it
 // (the database is sent text only: an empty one stands for no stamp)
-const CLOUD_SAVE = `INSERT INTO track (day, live, picks, saved_at, model) VALUES (?, CAST(? AS INTEGER), ?, CAST(? AS INTEGER), NULLIF(?, ''))
-  ON CONFLICT(day) DO UPDATE SET live = excluded.live, picks = excluded.picks, saved_at = excluded.saved_at, model = excluded.model
+const CLOUD_SAVE = `INSERT INTO track (day, live, picks, saved_at, model, keep_top) VALUES (?, CAST(? AS INTEGER), ?, CAST(? AS INTEGER), NULLIF(?, ''), NULLIF(?, ''))
+  ON CONFLICT(day) DO UPDATE SET live = excluded.live, picks = excluded.picks, saved_at = excluded.saved_at, model = excluded.model, keep_top = excluded.keep_top
   WHERE excluded.live = 1 OR track.live = 0`;
 const CLOUD_PAGE = 100;
 const CLOUD_EVERY_MS = 5 * 60 * 1000; // while the market is open the day's snapshot changes every refresh
@@ -143,10 +152,12 @@ function cloudCopy(run, { now = Date.now, every = CLOUD_EVERY_MS, later = (fn, m
   const ready = () =>
     (table ||= (async () => {
       await run(CLOUD_TABLE);
-      try {
-        await run(CLOUD_HAS_MODEL);
-      } catch {
-        await run(CLOUD_ADD_MODEL); // fails too when the database did not answer: asked again next time
+      for (const column of CLOUD_ADDED) {
+        try {
+          await run(`SELECT ${column} FROM track LIMIT 1`);
+        } catch {
+          await run(`ALTER TABLE track ADD COLUMN ${column} TEXT`); // fails too when the database did not answer: asked again next time
+        }
       }
     })().catch((e) => {
       table = null; // ask again next time
@@ -163,10 +174,10 @@ function cloudCopy(run, { now = Date.now, every = CLOUD_EVERY_MS, later = (fn, m
           const found = [];
           let before = "9999";
           while (found.length < MAX_SNAPSHOTS) {
-            const rows = await run("SELECT day, live, picks, model FROM track WHERE day < ? ORDER BY day DESC LIMIT " + CLOUD_PAGE, [before]);
+            const rows = await run("SELECT day, live, picks, model, keep_top FROM track WHERE day < ? ORDER BY day DESC LIMIT " + CLOUD_PAGE, [before]);
             for (const r of rows) {
               try {
-                found.push({ date: r.day, ...(Number(r.live) ? { live: true } : {}), ...(r.model ? { model: r.model } : {}), picks: JSON.parse(r.picks) });
+                found.push({ date: r.day, ...(Number(r.live) ? { live: true } : {}), ...(r.model ? { model: r.model } : {}), ...(Number(r.keep_top) > 0 ? { keepTop: Number(r.keep_top) } : {}), picks: JSON.parse(r.picks) });
               } catch {
                 /* a damaged row is left out */
               }
@@ -199,7 +210,7 @@ function cloudCopy(run, { now = Date.now, every = CLOUD_EVERY_MS, later = (fn, m
     busy = true;
     try {
       await ready();
-      await run(CLOUD_SAVE, [snap.date, snap.live ? 1 : 0, JSON.stringify(snap.picks), now(), snap.model ?? null]);
+      await run(CLOUD_SAVE, [snap.date, snap.live ? 1 : 0, JSON.stringify(snap.picks), now(), snap.model ?? null, snap.keepTop ?? null]);
       state.savedAt = now();
       state.error = null;
     } catch (e) {
@@ -438,4 +449,4 @@ function summary(forwardReturn, calendar = null, symbols = null) {
   };
 }
 
-module.exports = { record, summary, sameRanking, orderBefore, scoreRanking, scoreBaskets, separateMonths, keep, merge, cloudCopy, cloudFromEnv };
+module.exports = { record, summary, sameRanking, orderBefore, comparable, scoreRanking, scoreBaskets, separateMonths, keep, merge, cloudCopy, cloudFromEnv };

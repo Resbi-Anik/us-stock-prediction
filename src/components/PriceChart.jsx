@@ -21,7 +21,7 @@ const HEIGHT = 170;
 const GUTTER = 52; // for the prices at the right
 
 /** Two to four round prices between the lowest and the highest. */
-function ticksOf(low, high) {
+export function ticksOf(low, high) {
   const rough = (high - low) / 3 || high / 10 || 1;
   const ten = 10 ** Math.floor(Math.log10(rough));
   const step = [1, 2, 5, 10].map((k) => k * ten).find((s) => s >= rough);

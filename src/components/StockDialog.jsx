@@ -19,6 +19,8 @@ import {
 import { deltaColor } from "../theme.js";
 import ToneMark from "./ToneMark.jsx";
 import Hold from "./Hold.jsx";
+import PriceAlert from "./PriceAlert.jsx";
+import Insiders from "./Insiders.jsx";
 
 function toneColor(theme, tone) {
   return tone > 0 ? deltaColor(theme, 1) : tone < 0 ? theme.palette.error.main : theme.palette.text.primary;
@@ -81,7 +83,7 @@ function Layer({ label, value, note, color }) {
 }
 
 /** Everything about one stock: over the page, or `inline` as part of it. */
-export default function StockDialog({ stock, model, fresh, stalePrice, leftOut, priceDay, asOf, call, hold, follow, grades, onClose, inline }) {
+export default function StockDialog({ stock, model, fresh, stalePrice, leftOut, priceDay, asOf, call, hold, follow, alert, insiders, grades, onClose, inline }) {
   const theme = useTheme();
   const fullScreen = useMediaQuery(theme.breakpoints.down("sm"));
   if (!stock) return null;
@@ -151,10 +153,11 @@ export default function StockDialog({ stock, model, fresh, stalePrice, leftOut, 
 
         {call && !leftOut && <Call stock={stock} model={model} {...call} />}
 
-        {(hold || follow) && (
+        {(hold || follow || alert) && (
           <Box sx={{ mt: 1.5, display: "flex", flexWrap: "wrap", gap: 1, alignItems: "center" }}>
             {hold && <Hold key={stock.symbol} {...hold} />}
             {follow && <Follow key={`follow ${stock.symbol}`} {...follow} />}
+            {alert && <PriceAlert key={`alert ${stock.symbol}`} symbol={stock.symbol} price={stock.price} {...alert} />}
           </Box>
         )}
 
@@ -392,6 +395,12 @@ export default function StockDialog({ stock, model, fresh, stalePrice, leftOut, 
                 />
               )}
             </Box>
+          </Section>
+        )}
+
+        {insiders && (
+          <Section title="Insiders buying and selling" note="The company's own directors and officers, from their reports to the US regulator. Sales are common, as much of their pay is in shares. Not tested, and not used in the rank.">
+            <Insiders key={stock.symbol} symbol={stock.symbol} />
           </Section>
         )}
 

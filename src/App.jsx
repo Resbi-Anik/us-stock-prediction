@@ -16,6 +16,8 @@ import LightModeIcon from "@mui/icons-material/LightMode";
 import ShowChartIcon from "@mui/icons-material/ShowChart";
 import ArticleIcon from "@mui/icons-material/ArticleOutlined";
 import ListIcon from "@mui/icons-material/FormatListBulleted";
+import CalendarIcon from "@mui/icons-material/CalendarMonthOutlined";
+import PracticeIcon from "@mui/icons-material/SchoolOutlined";
 import TableIcon from "@mui/icons-material/TableChartOutlined";
 import SwapVertIcon from "@mui/icons-material/SwapVert";
 import WarningIcon from "@mui/icons-material/WarningAmberRounded";
@@ -46,6 +48,11 @@ import { changesSince, remember, resultsSoon } from "./changes.js";
 import { gradesOf } from "./grades.js";
 import { getFollowed, saveFollow } from "./follow.js";
 import { callsOf } from "./call.js";
+import { getPriceAlerts, savePriceAlert } from "./own.js";
+import { Reached } from "./components/PriceAlert.jsx";
+import ResultsCalendar from "./components/ResultsCalendar.jsx";
+import Practice from "./components/Practice.jsx";
+import Guide from "./components/Guide.jsx";
 import { getHoldings, saveHoldings, saveTrades, plan } from "./holdings.js";
 
 const AUTO_REFRESH_SECONDS = 5 * 60;
@@ -84,6 +91,8 @@ const PAGES = [
   { key: "briefing", label: "Briefing", Icon: ArticleIcon },
   { key: "stocks", label: "Stocks", Icon: ListIcon },
   { key: "compare", label: "Compare", Icon: TableIcon },
+  { key: "results", label: "Results", Icon: CalendarIcon },
+  { key: "practice", label: "Practice", Icon: PracticeIcon },
 ];
 /** The pages: in the header, or as a bar along the bottom of a phone. */
 function Nav({ pages, value, onChange, bottom }) {
@@ -148,6 +157,12 @@ export default function App({ mode, onToggleMode, user, mail, onSignOut, onRemov
   const [fieldChosen, setField] = useState(""); // a sector, a field of one or FALLEN, "" = all
   const [page, setPage] = useState("briefing"); // a key of PAGES
   const phone = useMediaQuery("(max-width:599px)", { noSsr: true });
+  const narrow = useMediaQuery("(max-width:819px)", { noSsr: true }); // no room for the pages in the header
+  const [guiding, setGuiding] = useState(() => saved.get("guideSeen") !== "1");
+  const closeGuide = () => {
+    saved.set("guideSeen", "1");
+    setGuiding(false);
+  };
   const panes = useMediaQuery(PANES, { noSsr: true });
   const three = useMediaQuery(THREE_PANES, { noSsr: true });
   const loadingRef = useRef(false);
@@ -257,6 +272,23 @@ export default function App({ mode, onToggleMode, user, mail, onSignOut, onRemov
     try {
       const list = await saveFollow(symbol, on);
       if (mine === followsAsked.current) setFollows(list);
+    } catch (e) {
+      if (e.signedOut) onSignedOut();
+      throw e; // shown beside the button
+    }
+  };
+  const [priceAlerts, setPriceAlerts] = useState(null); // null until the server has answered
+  const alertsAsked = useRef(0);
+  useEffect(() => {
+    if (!madeAt) return;
+    const mine = ++alertsAsked.current;
+    getPriceAlerts().then((a) => mine === alertsAsked.current && setPriceAlerts(a.alerts), (e) => e.signedOut && onSignedOut());
+  }, [madeAt, onSignedOut]);
+  const changePriceAlert = async (what) => {
+    const mine = ++alertsAsked.current;
+    try {
+      const { alerts } = await savePriceAlert(what);
+      if (mine === alertsAsked.current) setPriceAlerts(alerts);
     } catch (e) {
       if (e.signedOut) onSignedOut();
       throw e; // shown beside the button
@@ -446,6 +478,8 @@ export default function App({ mode, onToggleMode, user, mail, onSignOut, onRemov
         filtered: shariahOnly && calls.has(selectedStock.symbol),
       }}
       follow={follows && { on: follows.includes(selectedStock.symbol), onChange: (on) => changeFollow(selectedStock.symbol, on) }}
+      alert={priceAlerts && { alerts: priceAlerts.filter((a) => a.symbol === selectedStock.symbol), onChange: changePriceAlert }}
+      insiders={!!data.filings?.enabled}
       hold={holdings && {
         holding: holdingPlan.rows.find((h) => h.symbol === selectedStock.symbol) || null,
         asOf: data.asOf,
@@ -579,6 +613,7 @@ export default function App({ mode, onToggleMode, user, mail, onSignOut, onRemov
 
   const briefing = data && (
     <>
+      {priceAlerts && <Reached alerts={priceAlerts} onOpen={openDetail} onChange={changePriceAlert} />}
       <Briefing found={found} basket={basket} onCost={chooseCost} filtered={shariahOnly} look={data.reviewDay && { buyDay: data.buyDay, reviewDay: data.reviewDay, days: data.horizonDays }} />
       {found && <Changes changes={changes} soon={resultsSoon(ranked, mine)} n={basket.n} any={mine.size > 0} onOpen={openDetail} />}
       <Holdings
@@ -594,6 +629,7 @@ export default function App({ mode, onToggleMode, user, mail, onSignOut, onRemov
         live={data.liveBar}
         error={listNote?.error}
         busy={listBusy}
+        stamp={book}
         undo={listNote?.back && { text: listNote.text, run: () => changeInList(saveHoldings(listNote.back)) }}
         buyAll={found && noneHeld && {
           n: found.picks.length,
@@ -653,6 +689,12 @@ export default function App({ mode, onToggleMode, user, mail, onSignOut, onRemov
     />
   );
 
+  const results = data && <ResultsCalendar stocks={ranked} mine={mine} today={new Date().toLocaleDateString("en-CA")} onOpen={openDetail} />;
+  const practice = data && (
+    <Practice order={order} rule={rule} picks={found?.picks} stockOf={stockOf} filtered={shariahOnly} stamp={data.generatedAt} priceDay={data.liveBar ? "the latest price" : `the ${priceDay}`} onOpen={openDetail} onSignedOut={onSignedOut} />
+  );
+  const pageShown = { compare, results, practice }[shownPage] || briefing;
+
   const pane = { minHeight: 0, minWidth: 0, overflowY: "auto", overscrollBehavior: "contain" };
   const side = { ...pane, bgcolor: "surface.side", borderRight: 1, borderColor: "divider" };
   const fixed = panes && !!data && !loading; // the window itself does not scroll, only the panes
@@ -664,7 +706,7 @@ export default function App({ mode, onToggleMode, user, mail, onSignOut, onRemov
     : old
       ? `Prices from ${whenLabel(data.generatedAt)}, ${failed ? "update failed" : "being updated"}`
       : `${marketStateLabel(data.marketState, data.liveBar)}, ${dayLabel(data.asOf)}`;
-  const nav = data && !loading && <Nav pages={panes ? PAGES.filter((x) => x.key !== "stocks") : PAGES} value={covered ? null : shownPage} onChange={showPage} bottom={phone} />;
+  const nav = data && !loading && <Nav pages={panes ? PAGES.filter((x) => x.key !== "stocks") : PAGES} value={covered ? null : shownPage} onChange={showPage} bottom={narrow} />;
 
   return (
       <Box onKeyDown={onEscape} sx={fixed ? { height: "100dvh", display: "flex", flexDirection: "column", overflow: "hidden" } : undefined}>
@@ -693,7 +735,7 @@ export default function App({ mode, onToggleMode, user, mail, onSignOut, onRemov
                 {status}
               </Typography>
             </Box>
-            {!phone && nav}
+            {!narrow && nav}
             <Box sx={{ ml: "auto", display: "flex", alignItems: "center", gap: 0.5 }}>
               <IconButton onClick={onToggleMode} aria-label={`Switch to ${mode === "light" ? "dark" : "light"} theme`}>
                 {mode === "light" ? <DarkModeIcon fontSize="small" /> : <LightModeIcon fontSize="small" />}
@@ -721,7 +763,7 @@ export default function App({ mode, onToggleMode, user, mail, onSignOut, onRemov
             <Box sx={{ display: "flex", flexWrap: "wrap", columnGap: 2, alignItems: "baseline" }}>
               <span>
                 <b>Not financial advice.</b> The measured edge is <b>small and may partly be luck</b>: even a top-ranked stock has only
-                about a 50% chance of beating the average stock, and any single stock can lose a lot.
+                about a 50% chance of beating the average stock, and any one can lose a lot.
               </span>
               <More label="How to read this page" color="inherit" sx={{ mt: 0, "&[open]": { flexBasis: "100%" }, "&& > summary": { py: 0 } }}>
                 <Box sx={{ maxWidth: "110ch" }}>
@@ -730,10 +772,20 @@ export default function App({ mode, onToggleMode, user, mail, onSignOut, onRemov
                   stock can land far from its prediction, and higher-risk stocks can fall much further.
                 </Box>
               </More>
+              <Button size="small" color="inherit" onClick={() => setGuiding(true)} sx={{ p: 0, minWidth: 0, fontSize: "0.8rem", fontWeight: 600, lineHeight: 1.5 }}>Guide</Button>
             </Box>
           </Alert>
           {messages}
         </Box>
+        {guiding && (
+          <Guide
+            onClose={closeGuide}
+            onPractice={() => {
+              closeGuide();
+              showPage("practice");
+            }}
+          />
+        )}
         {loading && (
           <Box sx={{ textAlign: "center", py: 10, px: 2, color: "text.secondary" }}>
             <CircularProgress size={30} sx={{ mb: 1.5 }} />
@@ -757,11 +809,11 @@ export default function App({ mode, onToggleMode, user, mail, onSignOut, onRemov
               }}
               tabIndex={0}
               role="region"
-              aria-label={comparing ? "Compare all stocks" : "Briefing"}
+              aria-label={comparing ? "Compare all stocks" : PAGES.find((x) => x.key === shownPage).label}
               sx={{ ...pane, display: covered ? "none" : "block" }}
             >
               <Box sx={{ containerType: "inline-size", px: comparing ? 2 : { md: 4, xl: 5 }, pt: comparing ? 2 : 4, ...(comparing ? { height: "100%" } : { maxWidth: 2100 }) }}>
-                {comparing ? compare : briefing}
+                {pageShown}
               </Box>
             </Box>
             {selectedStock && (
@@ -773,10 +825,9 @@ export default function App({ mode, onToggleMode, user, mail, onSignOut, onRemov
         )}
 
         {!fixed && data && !loading && (
-          <Box component="main" sx={{ ...sides, pt: 3, pb: phone ? "calc(74px + env(safe-area-inset-bottom))" : "env(safe-area-inset-bottom)" }}>
+          <Box component="main" sx={{ ...sides, pt: 3, pb: narrow ? "calc(74px + env(safe-area-inset-bottom))" : "env(safe-area-inset-bottom)" }}>
             <Box sx={{ containerType: "inline-size", maxWidth: 1200, mx: "auto" }}>
-              {shownPage === "briefing" && briefing}
-              {shownPage === "stocks" && (
+              {shownPage !== "stocks" ? pageShown : (
                 <>
                   <Box sx={{ display: "grid", gap: 1 }}>
                     {search}
@@ -785,12 +836,11 @@ export default function App({ mode, onToggleMode, user, mail, onSignOut, onRemov
                   <Box sx={{ mx: -2, mt: 1 }}>{list}</Box>
                 </>
               )}
-              {comparing && compare}
             </Box>
             {detail}
           </Box>
         )}
-        {phone && nav}
+        {narrow && nav}
       </Box>
   );
 }

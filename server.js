@@ -12,6 +12,12 @@
  *   /api/holdings    -> the stocks someone marked as bought (holdings.js).
  *   /api/follow      -> the stocks someone follows (follow.js).
  *   /api/alerts      -> email alerts about them, on or off (alerts.js).
+ *   /api/push        -> notifications on this browser, on or off (push.js).
+ *   /api/price-alerts -> prices someone waits for (price-alerts.js).
+ *   /api/practice    -> the same lists with pretend money (practice.js).
+ *   GET /api/gains   -> what someone's stocks made, day by day (gains.js).
+ *   GET /api/calls   -> every past buy and sell, with its result (past-calls.js).
+ *   GET /api/insiders -> a company's insiders buying and selling (insiders.js).
  *   GET /api/history -> one stock's daily closes, for its chart.
  *
  * The ranking and the prices are served only to someone who is signed in (auth.js).
@@ -78,9 +84,20 @@ const following = require("./follow.js");
 const followed = following.fromEnv(store);
 const alerts = require("./alerts.js");
 const alerted = alerts.fromEnv(store);
+const pushing = require("./push.js");
+const devices = pushing.fromEnv(store);
+const priceAlerts = require("./price-alerts.js");
+const awaited = priceAlerts.fromEnv(store);
+const practice = require("./practice.js");
+const { gainsOver } = require("./gains.js");
+const { pastCalls } = require("./past-calls.js");
+const insiders = require("./insiders.js").createInsiders();
 auth.beforeRemoval(async (userId) => {
   await alerted.remove(userId);
+  await devices.put(userId, []);
+  await awaited.clear(userId);
   await followed.put(userId, []);
+  await held.put(practice.bookOf(userId), practice.EMPTY);
   await held.put(userId, { holdings: [], sold: [] });
 });
 const { fromHigh, portfolioRisk, marketFalls, stressReader } = require("./risk.js");
@@ -380,6 +397,9 @@ async function lightRefresh() {
 
 /** Stocks whose price history can be used. */
 const usableStocks = () => WATCHLIST.map((s) => data.series[s]).filter((s) => s && !s.disputed);
+const seriesOf = (sym) => (!data || data.series[sym]?.disputed ? null : data.series[sym] || null);
+/** The tested routine: `n` stocks, each kept while in the top `keepTop`, looked at every `horizon` days; null when none was tested. */
+const ruleOf = (basket) => (basket ? { n: basket.n, keepTop: basket.keep?.excessPct >= basket.excessPct ? basket.keep.top : basket.n, horizon: HORIZON } : null);
 const isCurrent = (s) => Date.now() - (s.checkedAt || 0) <= PRICE_STALE_MS;
 
 /** Regular-session state from the index quote. */
@@ -784,7 +804,7 @@ async function runScreen() {
   // a scan still waiting for its live inputs is not the ranking to be judged
   // nor is one built without dividends
   if (!freshInfo.loading && !data.noDividends) {
-    const snap = track.record(sess.asOf, analyzed, { live: sess.liveBar });
+    const snap = track.record(sess.asOf, analyzed, { live: sess.liveBar, keepTop: ruleOf(validation.basket)?.keepTop });
     if (snap && trackCloud) trackCloud.save(snap);
   }
   // for showing only: ranked and recorded above, without it
@@ -885,6 +905,7 @@ function refresh() {
         cache = { at: Date.now(), payload, freshStamp: payload.freshInfo.fetchedAt, fundStamp: payload.filings.fetchedAt ? Date.parse(payload.filings.fetchedAt) : 0 };
         lastError = null;
         sendAlerts();
+        watchPrices().then((n) => n && console.log(`price alerts reached: ${n}`), (e) => console.error("price alerts failed:", e.message));
         return payload;
       })
       .catch((e) => {
@@ -918,7 +939,7 @@ function scanDue(now, scannedAt) {
 }
 
 /**
- * Whether the emails need a scan nobody asked for: the last one was made during
+ * Whether the daily alerts need a scan nobody asked for: the last one was made during
  * a session that has ended since (they wait for the closing prices, and the
  * scans above may stop short of them), or before the filings were in, which
  * give the dates of results (`filingsIn`: they are now).
@@ -981,14 +1002,15 @@ function changesTooOften(userId, now = Date.now()) {
   return ++e.n > HOLDINGS_CHANGES;
 }
 
+const described = (list) => holdings.describe(list, seriesOf, usableStocks(), { calendar: data.series.SPY?.dates, horizon: HORIZON, isHoliday: Y.isHoliday });
+
 async function answerHoldings(req, send) {
   const user = auth.required ? auth.userOf(req) : { id: "local" };
   if (!user) return send(401, { error: "Sign in to keep what you hold.", signIn: true });
-  const seriesOf = (sym) => (!data || data.series[sym]?.disputed ? null : data.series[sym] || null);
   // before the first scan there are no prices: the lists are shown without their returns
   const shown = (state) => {
     if (!data) return { ...state, risk: null };
-    const list = holdings.describe(state.holdings, seriesOf, usableStocks(), { calendar: data.series.SPY?.dates, horizon: HORIZON, isHoliday: Y.isHoliday });
+    const list = described(state.holdings);
     return { holdings: list, sold: state.sold, risk: portfolioRisk(list, seriesOf, (sym) => sigmaBySymbol.get(sym), data.series.SPY) };
   };
   try {
@@ -1048,6 +1070,177 @@ async function answerFollow(req, send) {
   }
 }
 
+// ---------- what else is kept for a person ----------
+
+/**
+ * Answers a request about the person who is signed in (where the app runs
+ * without sign-in, the one at the computer).
+ *   what    for the message when it cannot be reached
+ *   read    (userId) -> what a GET answers
+ *   change  (userId, input) -> what a PUT answers; without it there is only GET
+ */
+async function answerOwn(req, send, { what, read, change }) {
+  const user = auth.required ? auth.userOf(req) : { id: "local" };
+  if (!user) return send(401, { error: "Sign in first.", signIn: true });
+  try {
+    if (req.method === "PUT" && change) {
+      if (!auth.sentByApp(req)) return send(403, { error: "This request was not sent by the app." });
+      if (changesTooOften(user.id)) return send(429, { error: "Too many changes just now. Try again in a few minutes." });
+      const input = await auth.readJson(req);
+      if (!(await ifCurrent(user, null))) return send(401, GONE, auth.forget(req));
+      return send(200, await change(user.id, input));
+    }
+    if (req.method !== "GET" && req.method !== "HEAD") return send(405, { error: change ? "use GET or PUT" : "use GET" }, { Allow: change ? "GET, HEAD, PUT" : "GET, HEAD" });
+    const mine = await ifCurrent(user, read(user.id));
+    return mine ? send(200, mine.out) : send(401, GONE, auth.forget(req));
+  } catch (e) {
+    if (e.shown) return send(e.status, { error: e.message });
+    console.error(`${what} failed:`, e.message);
+    return send(503, { error: `${what} cannot be reached just now. Try again in a minute.` });
+  }
+}
+
+/** /api/practice: { start, cash, holdings, sold }; PUT as change in practice.js takes it. */
+const practiceShown = (state) => ({ start: practice.START, cash: practice.cashOf(state), holdings: data ? described(state.holdings) : state.holdings, sold: state.sold });
+const answerPractice = (req, send) =>
+  answerOwn(req, send, {
+    what: "Your practice money",
+    read: async (id) => practiceShown(await held.get(practice.bookOf(id))),
+    async change(id, input) {
+      const book = practice.bookOf(id);
+      const next = practice.change(await held.get(book), input, { seriesOf, stocks: data ? usableStocks() : [], day: data?.series.SPY?.dates.at(-1), known: (s) => RANKED.has(s) });
+      await held.put(book, next);
+      return practiceShown(next);
+    },
+  });
+
+/** /api/gains, or /api/gains?book=practice: { gains }, null when there is nothing to draw. */
+const answerGains = (req, send) =>
+  answerOwn(req, send, {
+    what: "Your gains",
+    async read(id) {
+      const mine = new URL(req.url, "http://localhost").searchParams.get("book") === "practice" ? practice.bookOf(id) : id;
+      return { gains: data ? gainsOver(await held.get(mine), seriesOf, data.series.SPY) : null };
+    },
+  });
+
+/** /api/price-alerts: { alerts }; PUT { add: { symbol, price } } or { remove: id }. */
+const alertsShown = async (id) => ({
+  alerts: (await awaited.get(id)).map(({ setDay, ...a }) => ({ ...a, price: priceAlerts.askedNow({ ...a, setDay }, data?.series[a.symbol]?.splits), hitAt: a.hitAt ? new Date(a.hitAt).toISOString() : null })),
+});
+const answerPriceAlerts = (req, send) =>
+  answerOwn(req, send, {
+    what: "Your price alerts",
+    read: alertsShown,
+    async change(id, input) {
+      if (typeof input.remove === "string") await awaited.remove(id, input.remove);
+      else {
+        const day = data?.series.SPY?.dates.at(-1);
+        await awaited.add(id, priceAlerts.make(input.add, await awaited.get(id), { known: (s) => RANKED.has(s), priceOf: (s) => (day && seriesOf(s)?.closes.at(-1)) || null, day }));
+      }
+      return alertsShown(id);
+    },
+  });
+
+// ---------- the same for everyone ----------
+
+let callsAt = 0; // the scan they were worked out from
+let calls = null;
+/** Every past buy and sell, worked out once a scan. */
+function callsNow() {
+  const p = cache.payload;
+  const rule = p && ruleOf(p.model.basket);
+  if (!rule || !data?.series.SPY) return { calls: null };
+  if (callsAt !== cache.at) {
+    const { snapshots, leftOut } = track.comparable(p.stocks.map((s) => s.symbol));
+    calls = { ...rule, leftOut, ...pastCalls({ ...rule, snapshots, calendar: data.series.SPY.dates, seriesOf, stocks: usableStocks() }) };
+    callsAt = cache.at;
+  }
+  return calls;
+}
+
+/** For the signed-in only, though it is the same for all of them. */
+async function answerShared(req, send, work) {
+  if (auth.required && !auth.userOf(req)) return send(401, { error: "Sign in first.", signIn: true });
+  try {
+    return send(200, await work(new URL(req.url, "http://localhost").searchParams));
+  } catch (e) {
+    if (e.shown) return send(e.status, { error: e.message });
+    console.error("not answered:", e.message);
+    return send(500, { error: "This could not be worked out just now." });
+  }
+}
+const refuse = (status, message) => {
+  throw Object.assign(new Error(message), { status, shown: true });
+};
+const answerInsiders = (req, send) =>
+  answerShared(req, send, (q) => {
+    const symbol = q.get("symbol") || "";
+    if (!RANKED.has(symbol)) refuse(404, "That is not a stock this app ranks.");
+    if (!insiders.enabled()) refuse(404, "Reports to the SEC are not set up here.");
+    return insiders.get(symbol);
+  });
+
+// ---------- notifications ----------
+
+// the app's key is made from the secret of the sessions, so there is nothing to set up
+const push = pushing.createPush({ store: devices, seed: () => auth.sign("push"), contact: APP_URL.startsWith("https:") ? APP_URL : "https://stock-radar-us.onrender.com" });
+const pushed = alerts.createSender({
+  store: devices,
+  most: 2000,
+  async deliver(row, day, lines) {
+    if (!(await push.send(row.userId, alerts.note(day, lines), row))) throw Object.assign(new Error("no device took it"), { letter: true });
+  },
+});
+
+/**
+ * /api/push: { key, devices }, the app's public key and a fingerprint of each
+ * address kept, by which a browser finds its own.
+ *   PUT  { add: subscription }, { remove: endpoint } or { test: true }: the last answers { sent } too
+ */
+const pushShown = async (id) => ({ key: push.publicKey(), devices: ((await devices.get(id))?.devices || []).map((d) => crypto.createHash("sha256").update(d.endpoint).digest("base64url")) });
+const answerPush = (req, send) =>
+  answerOwn(req, send, {
+    what: "Notifications",
+    read: pushShown,
+    async change(id, input) {
+      if (input.test === true) {
+        const sent = await push.send(id, { title: "Stock Radar", body: "Notifications work on this device.", tag: "test" });
+        return { ...(await pushShown(id)), sent };
+      }
+      if (input.add) {
+        await push.add(id, input.add);
+        pushed.again();
+      } else if (typeof input.remove === "string") await push.drop(id, input.remove);
+      else refuse(400, "The request could not be read.");
+      return pushShown(id);
+    },
+  });
+
+/** Prices someone waits for, against those of the scan just made. */
+const MOST_PRICE_MAILS = 60; // a day, of what the mail service sends
+let priceMails = { day: null, n: 0 };
+const watchPrices = priceAlerts.createWatch({
+  store: awaited,
+  pricesOf: async (symbols) => new Map(symbols.map((s) => [s, seriesOf(s)]).filter(([, s]) => s && isCurrent(s)).map(([symbol, s]) => [symbol, s.closes.at(-1)])),
+  splitsOf: (symbol) => data.series[symbol]?.splits,
+  async tell(userId, message) {
+    // it is on their list in the app either way
+    await push.send(userId, message).catch((e) => console.error("price alert not pushed:", e.message));
+    if (!mail.on) return;
+    try {
+      const row = await alerted.get(userId);
+      const day = new Date().toISOString().slice(0, 10);
+      if (priceMails.day !== day) priceMails = { day, n: 0 };
+      if (!row || priceMails.n >= MOST_PRICE_MAILS) return;
+      priceMails.n++;
+      await mail.send({ to: row.email, subject: message.title, text: `${message.title}.\n\n${message.body}\n\nThe app: ${APP_URL}\n\nTurn these emails off: ${offUrl(userId)}` });
+    } catch (e) {
+      console.error("price alert not mailed:", e.message);
+    }
+  },
+});
+
 // ---------- email alerts ----------
 
 const FILINGS_WAIT_S = 60 * 60; // after a start the dates of results take minutes to load: longer than this they are not waited for
@@ -1061,10 +1254,9 @@ const sender = alerts.createSender({ store: alerted, mail, urls: (userId) => ({ 
  */
 function sendAlerts() {
   const p = cache.payload;
-  if (!auth.required || !mail.on || !p || !data || p.liveBar || p.marketState === "open" || p.freshInfo.loading || p.backupPrices?.noDividends) return;
+  if (!auth.required || !p || !data || p.liveBar || p.marketState === "open" || p.freshInfo.loading || p.backupPrices?.noDividends) return;
   if (p.filings.loading && process.uptime() < FILINGS_WAIT_S) return;
-  const basket = p.model.basket;
-  const rule = basket ? { n: basket.n, keepTop: basket.keep?.excessPct >= basket.excessPct ? basket.keep.top : basket.n, horizon: HORIZON } : null;
+  const rule = ruleOf(p.model.basket);
   let before;
   const about = async (userId) => {
     const [mine, symbols] = await Promise.all([held.get(userId), followed.get(userId)]);
@@ -1072,7 +1264,9 @@ function sendAlerts() {
     const list = holdings.describe(mine.holdings, (sym) => data.series[sym] || null, [], { calendar: data.series.SPY?.dates, horizon: HORIZON, isHoliday: Y.isHoliday });
     return { held: list, followed: symbols, stocks: p.stocks, before: before || null, rule };
   };
-  sender.run(p.asOf, about).then((n) => n && console.log(`alerts for ${p.asOf}: ${n} sent`), (e) => console.error("alerts failed:", e.message));
+  for (const [how, one] of [["email", sender], ["notification", pushed]]) {
+    one.run(p.asOf, about).then((n) => n && console.log(`alerts for ${p.asOf} by ${how}: ${n} sent`), (e) => console.error(`alerts by ${how} failed:`, e.message));
+  }
 }
 
 /**
@@ -1246,6 +1440,11 @@ async function handle(req, res) {
     await answerFollow(req, (status, obj, extra) => sendJson(req, res, status, obj, extra));
     return;
   }
+  const own = { "/api/practice": answerPractice, "/api/gains": answerGains, "/api/price-alerts": answerPriceAlerts, "/api/push": answerPush }[pathname];
+  if (own) {
+    await own(req, (status, obj, extra) => sendJson(req, res, status, obj, extra));
+    return;
+  }
   if (req.method !== "GET" && req.method !== "HEAD") {
     res.writeHead(405, { Allow: "GET, HEAD" });
     res.end();
@@ -1270,6 +1469,16 @@ async function handle(req, res) {
     return;
   }
 
+  if (pathname === "/api/calls") {
+    await answerShared(req, (status, obj, extra) => sendJson(req, res, status, obj, extra), callsNow);
+    return;
+  }
+
+  if (pathname === "/api/insiders") {
+    await answerInsiders(req, (status, obj, extra) => sendJson(req, res, status, obj, extra));
+    return;
+  }
+
   if (pathname === "/api/health") {
     sendJson(req, res, 200, {
       ok: true,
@@ -1284,6 +1493,7 @@ async function handle(req, res) {
         : null,
       signIn: auth.status(),
       mail: mail.status(),
+      push: push.status(),
       resultsDates: cache.payload ? cache.payload.stocks.filter((s) => s.earningsInDays != null).length : 0, // stocks with one: alerts need them
       ratingsCopy: relay ? relay.status() : null,
       trackRecord: trackCloud ? trackCloud.status() : { kept: DISK_LASTS ? "file" : "memory" },
@@ -1343,7 +1553,7 @@ if (require.main === module) {
     setInterval(() => {
       // a failure counts as a look too, or it would be repeated every few minutes
       const [now, scannedAt] = [Date.now(), Math.max(cache.at, lastErrorAt)];
-      if (!inflight && (scanDue(now, scannedAt) || (auth.required && mail.on && closeDue(cache.payload, now, scannedAt, edgar.stamp() !== cache.fundStamp)))) refresh().catch((e) => console.error("scan failed:", e.message));
+      if (!inflight && (scanDue(now, scannedAt) || (auth.required && closeDue(cache.payload, now, scannedAt, edgar.stamp() !== cache.fundStamp)))) refresh().catch((e) => console.error("scan failed:", e.message));
       sendAlerts();
     }, 5 * 60 * 1000).unref();
   });

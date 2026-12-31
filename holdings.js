@@ -389,4 +389,4 @@ function trade(state, trades, seriesOf, stocks, now = Date.now()) {
   return { holdings, sold };
 }
 
-module.exports = { clean, cleanSold, trade, describe, review, dayAfter, fileHoldings, d1Holdings, fromEnv, MAX_HOLDINGS, MAX_SOLD, BODY_LIMIT };
+module.exports = { barOf, splitsSince, averageOver, firstFrom, clean, cleanSold, trade, describe, review, dayAfter, fileHoldings, d1Holdings, fromEnv, MAX_HOLDINGS, MAX_SOLD, BODY_LIMIT };

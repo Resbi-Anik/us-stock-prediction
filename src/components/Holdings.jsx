@@ -5,6 +5,7 @@ import Button from "@mui/material/Button";
 import ButtonBase from "@mui/material/ButtonBase";
 import { useTheme } from "@mui/material/styles";
 import More from "./More.jsx";
+import GainsChart from "./GainsChart.jsx";
 import Orders from "./Orders.jsx";
 import SoldForm from "./SoldForm.jsx";
 import { mainSector, soldTotals, totals } from "../holdings.js";
@@ -124,16 +125,18 @@ function Sold({ sold, busy, onRemove }) {
  *   stockOf   (symbol) -> the stock as it is ranked today, if it is
  *   orders    { picks, costBps, priceDay } for the list of trades, or null when there is no tested routine
  *   live      whether the market is trading, so that the prices shown can be had
+ *   stamp     changes with the lists and the prices: the chart of the gains is read again then
  *   undo      { text, run } after a change that can be taken back
  *   buyAll    { n, day, run } while nothing is held: marks today's picks as bought
  *   onSell(holding, { day, price, shares }), onDrop(holding)  each a promise that fails with the message to show
  *   onPlaced(orders), onForget(i)  records trades; removes a sale from the record
  */
-export default function Holdings({ plan, sold, risk, rule, total, filtered, stockOf, orders, asOf, live, error, busy, undo, buyAll, onOpen, onSell, onDrop, onPlaced, onForget }) {
+export default function Holdings({ plan, sold, risk, rule, total, filtered, stockOf, orders, asOf, live, error, busy, stamp, undo, buyAll, onOpen, onSell, onDrop, onPlaced, onForget }) {
   const [selling, setSelling] = useState(null); // the symbol whose sale is being entered
   const theme = useTheme();
   if (!plan) return null;
   const { rows } = plan;
+  const gains = (rows.length > 0 || sold.length > 0) && <GainsChart stamp={stamp} />;
   const results = rows
     .map((r) => stockOf(r.symbol))
     .filter((x) => x?.earningsDate && x.earningsInDays != null)
@@ -197,6 +200,7 @@ export default function Holdings({ plan, sold, risk, rule, total, filtered, stoc
             )}
           </Typography>
           <Overview rows={rows} risk={risk} sectorOf={(symbol) => stockOf(symbol)?.sector} />
+          {gains}
           <Box sx={{ mt: 1, borderTop: 1, borderColor: "divider", fontVariantNumeric: "tabular-nums" }}>
             {rows.map((r) => {
               const v = verdict(r, rule, total);
@@ -269,6 +273,7 @@ export default function Holdings({ plan, sold, risk, rule, total, filtered, stoc
       {orders && (rows.length === 0 ? buy.length > 0 : sell.length > 0) && (
         <Orders sell={sell} buy={buy} costBps={orders.costBps} priceDay={orders.priceDay} filtered={filtered} busy={busy} onPlaced={live ? onPlaced : null} />
       )}
+      {rows.length === 0 && gains}
       {sold.length > 0 && <Sold sold={sold} busy={busy} onRemove={onForget} />}
       {undo && (
         <Typography role="status" sx={{ ...small, mt: 0.8 }}>

@@ -87,6 +87,16 @@ function digest({ day, held, followed, stocks, before, rule, told = {} }) {
   return { lines, told: next };
 }
 
+/** The same as a notification: the first few, and how many more. */
+function note(day, lines) {
+  const some = lines.slice(0, 4);
+  return {
+    title: `Stock Radar: ${lines.length === 1 ? lines[0].symbol : `${lines.length} things about your stocks`}`,
+    body: [...some.map((l) => l.text), ...(lines.length > some.length ? [`And ${lines.length - some.length} more in the app.`] : [])].join("\n"),
+    tag: `day-${day}`,
+  };
+}
+
 /** The email for some lines. */
 function letter(day, lines, { appUrl, offUrl }) {
   const names = [...new Set(lines.map((l) => l.symbol))];
@@ -189,20 +199,22 @@ function fromEnv(files, env = process.env) {
 // ---------- sending ----------
 
 /**
- * Sends a day's emails, once. `run(day, about)` may be called as often as one
+ * Sends a day's messages, once. `run(day, about)` may be called as often as one
  * likes: it does nothing while at work, once the day is done, or for half an
  * hour after a failure.
  *   store   where the rows are;  mail  mail.js;  urls(userId) -> { appUrl, offUrl }
  *   about(userId) -> what digest needs about a person, besides `told`
+ *   deliver(row, day, lines)  sends them another way than by email (push.js); `most` messages a day
  */
-function createSender({ store, mail, urls, now = Date.now }) {
+function createSender({ store, mail, urls, deliver, most = MAX_A_DAY, now = Date.now }) {
+  const send = deliver || ((row, day, lines) => mail.send({ to: row.email, ...letter(day, lines, urls(row.userId)) }));
   let busy = false;
   let doneDay = null;
   let notBefore = 0;
   let sent = { day: null, n: 0 };
   const mailed = new Map(); // person -> the day of their last email: turning alerts off and on again forgets the row
   async function run(day, about) {
-    if (!mail.on || busy || doneDay === day || now() < notBefore) return 0;
+    if ((!deliver && !mail.on) || busy || doneDay === day || now() < notBefore) return 0;
     busy = true;
     let n = 0;
     try {
@@ -210,13 +222,13 @@ function createSender({ store, mail, urls, now = Date.now }) {
         if (row.lastDay >= day || mailed.get(row.userId) === day) continue;
         const today = new Date(now()).toISOString().slice(0, 10);
         if (sent.day !== today) sent = { day: today, n: 0 };
-        if (sent.n >= MAX_A_DAY) throw new Error("enough emails for today");
+        if (sent.n >= most) throw new Error("enough messages for today");
         const { lines, told } = digest({ day, told: row.told, ...(await about(row.userId)) });
         if (!(await store.claim(row.userId, day))) continue;
         if (lines.length) {
           sent.n++;
           try {
-            await mail.send({ to: row.email, ...letter(day, lines, urls(row.userId)) });
+            await send(row, day, lines);
             n++;
             mailed.set(row.userId, day);
           } catch (e) {
@@ -258,4 +270,4 @@ function offPage(done) {
 ${body}<p><a href="/">Stock Radar</a></p></html>`;
 }
 
-module.exports = { digest, letter, fileAlerts, d1Alerts, fromEnv, createSender, offPage };
+module.exports = { digest, letter, note, fileAlerts, d1Alerts, fromEnv, createSender, offPage };

@@ -724,6 +724,12 @@ async function getCikMap() {
   return m;
 }
 
+/** The SEC's number for a stock, or undefined. */
+async function cikOf(symbol) {
+  const map = await getCikMap();
+  return map[symbol.toUpperCase()] ?? map[symbol.toUpperCase().replace("-", ".")];
+}
+
 const FILING_LABELS = {
   "10-K": "Annual report",
   "10-Q": "Quarterly report",
@@ -830,8 +836,7 @@ function reportsToRead(facts, reports, needsClass) {
 }
 
 async function fetchCompany(symbol) {
-  const map = await getCikMap();
-  const cik = map[symbol.toUpperCase()] ?? map[symbol.toUpperCase().replace("-", ".")];
+  const cik = await cikOf(symbol);
   if (!cik) throw new Error("no CIK for " + symbol);
   let facts = extractFacts(await getJson(`https://data.sec.gov/api/xbrl/companyfacts/CIK${pad(cik)}.json`));
   await sleep(REQUEST_GAP_MS);
@@ -1131,6 +1136,11 @@ module.exports = {
   ratios,
   splitFactorAfter,
   parseFilings,
+  // for reading other filings (insiders.js)
+  getJson,
+  getText,
+  cikOf,
+  pad,
   dayNum,
   isoOf,
 };
