@@ -39,7 +39,7 @@ export default function Briefing({ found, basket, onCost, filtered, look }) {
           </Typography>
           <Box sx={{ display: "grid", gridTemplateColumns: { "@": "repeat(2, minmax(0, 1fr))", "@600": "repeat(5, minmax(0, 1fr))" }, columnGap: 2.5, rowGap: 2.2, mt: 3, maxWidth: 1100 }}>
             <Stat first value={signed(basket.strictPct)} label="a month against the average stock, counting companies that later shrank or failed" color={basket.strictPct > 0 ? "success.main" : "error.main"} />
-            <Stat value={signed(basket.excessPct)} label="the same among today's largest companies only, which is hindsight" />
+            <Stat value={signed(basket.excessPct)} label="the same among today's S&P 500 companies only, which is hindsight" />
             <Stat value={`${basket.lossMonthsPct}%`} label="of months it lost money" />
             <Stat value={`${basket.worstMonthPct}%`} label="in its worst month" color="error.main" />
             {basket.pickLostPct != null && <Stat value={`${basket.pickLostPct}%`} label="of months a single pick lost money" />}
@@ -93,7 +93,7 @@ export default function Briefing({ found, basket, onCost, filtered, look }) {
           <More label="How this was tested" sx={{ mt: 0.6 }}>
             <Typography sx={{ ...small, maxWidth: "80ch" }}>
               Walk-forward test over {basket.months} months, re-formed monthly, after {basket.costBps / 100}% trading costs per trade:
-              among today&apos;s largest companies the basket averaged <b>{signed(basket.avgPct)}</b> a month against <b>{signed(basket.universeAvgPct)}</b> for the average
+              among today&apos;s S&amp;P 500 companies the basket averaged <b>{signed(basket.avgPct)}</b> a month against <b>{signed(basket.universeAvgPct)}</b> for the average
               stock and <b>{signed(basket.marketAvgPct)}</b> for the S&amp;P 500, and beat the average stock in {basket.beatUniversePct}% of
               months. For each 1% that its months swung it returned {basket.perSwing}%, the average stock {basket.universePerSwing}%, the
               S&amp;P 500 {basket.marketPerSwing}%. Its months swung more (typically ±{basket.volPct}% vs ±

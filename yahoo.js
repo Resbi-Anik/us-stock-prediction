@@ -165,7 +165,7 @@ async function quoteSummary(symbol, modules) {
 
 // ---------- price history ----------
 
-// one string a day, shared by every stock's history: 250 ten-year histories would
+// one string a day, shared by every stock's history: 500 ten-year histories would
 // otherwise each keep their own copy of the same 2,500 dates
 const DAY_NAMES = new Map();
 function isoDay(tsSec) {
@@ -249,11 +249,30 @@ function fillYesterday(h, prev) {
   }
   if (named.length > 1) return; // which day it belongs to is unknown: leave the gap
   const at = h.dates.length - 1;
-  h.dates.splice(at, 0, named[0].date);
+  h.dates = h.dates.toSpliced(at, 0, named[0].date); // the list may be shared (see compact)
   for (const k of ["closes", "adj", "lows"]) h[k].splice(at, 0, prev);
   h.volumes.splice(at, 0, named[0].volume || h.volumes[at - 1]);
   h.empty = h.empty.filter((e) => e !== named[0]);
   h.hole = null;
+}
+
+const BARS = ["closes", "adj", "lows", "volumes"];
+let sharedDates = []; // the list of days most stocks have in common
+/**
+ * Give back the memory a history does not use. A list that grew by one day
+ * keeps room for half as many again: 23 MB over 500 stocks. Stocks with the
+ * same days share one list of them, so copy `dates` before changing it.
+ */
+function compact(h) {
+  for (const k of BARS) if (h[k]) h[k] = h[k].slice();
+  const { dates } = h;
+  if (dates === sharedDates) return h;
+  if (dates.length === sharedDates.length && dates.every((d, i) => d === sharedDates[i])) h.dates = sharedDates;
+  else {
+    h.dates = dates.slice();
+    if (dates.length > 300) sharedDates = h.dates; // not the five-day answers
+  }
+  return h;
 }
 
 /** One chart answer as daily bars. */
@@ -329,7 +348,7 @@ function readHistory(symbol, result) {
   if (quoteDay === dates.at(-1) && m.regularMarketChangePercent != null && m.regularMarketChangePercent > -100) {
     fillYesterday(h, +(m.regularMarketPrice / (1 + m.regularMarketChangePercent / 100)).toFixed(4));
   }
-  return h;
+  return compact(h);
 }
 
 module.exports = {
@@ -341,7 +360,7 @@ module.exports = {
   getSession,
   quoteSummary,
   fetchHistory,
-  readHistory,
+  readHistory, compact,
   isHoliday,
   isoDay,
 };

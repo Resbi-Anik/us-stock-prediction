@@ -298,3 +298,21 @@ test("quote and data pages are not news", () => {
   assert.ok(!N.isJunk("Consumer price data lifts Walmart and Target shares"));
   assert.ok(!N.isJunk("Lam Research sinks as House sends chip bill to Trump"));
 });
+
+test("a company named with everyday words is not every headline that has them", () => {
+  const about = (symbol, name, title) => N.isRelevant(title, N.relevanceKeys(symbol, name));
+  for (const [symbol, name, yes, no] of [
+    ["FRT", "Federal Realty Investment Trust", "Federal Realty Investment Trust raises its dividend", "Federal Reserve holds rates steady"],
+    ["DOW", "Dow Inc.", "Dow Inc cuts 800 jobs in Europe", "Dow falls 400 points as tariffs bite"],
+    ["KEY", "KeyCorp", "KeyCorp profit beats estimates", "Nvidia faces key test this week"],
+    ["ALL", "The Allstate Corporation", "Allstate raises home insurance prices", "Stocks fall in all sectors"],
+    ["NWSA", "News Corporation", "News Corp profit rises on Dow Jones growth", "Good news for stocks"],
+    ["XYZ", "Block, Inc.", "Block Inc lifts profit forecast", "Judge moves to block merger"],
+    ["AWK", "American Water Works Company, Inc.", "American Water Works agrees merger", "American Airlines cuts outlook"],
+  ]) {
+    assert.ok(about(symbol, name, yes), yes);
+    assert.ok(!about(symbol, name, no), no);
+  }
+  // no company is left without a name to be found by
+  for (const s of require("../universe.js").WATCHLIST) assert.ok(N.relevanceKeys(s, "Some Company Name").length, s);
+});

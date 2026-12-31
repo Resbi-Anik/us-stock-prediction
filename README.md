@@ -1,7 +1,7 @@
 # 📈 Stock Radar
 
 A React + Material UI web app (responsive, installable as a home-screen PWA)
-that ranks **the 250 largest S&P 500 companies, across all 11 GICS sectors,**
+that ranks **every S&P 500 company (497 today), across all 11 GICS sectors,**
 for the next month and turns each rank into a **calibrated prediction built from real
 data**:
 
@@ -41,7 +41,7 @@ fully matured before that year began.
 | **Price model + analyst targets/ratings** (live rank) | 0.028 (t 1.9) | +0.94 %/mo (t 1.7) | 6 of 7 |
 
 (Figures as measured when this version shipped, on the 126 stocks the app then
-ranked; *From 126 stocks to 250* has the ones for today's list. The app
+ranked; *From 250 stocks to 497* has the ones for today's list. The app
 recomputes and displays the current ones on every retrain. The t-values average all 21
 possible start days of a monthly test; an earlier version used a single start
 day, which happened to look better, at 2.2 to 2.6. A value of 2 or more is
@@ -105,7 +105,7 @@ What did hold up, and was added:
   after 32% of "stressed" readings vs 16% of "calm" ones). It says little
   about direction, and the app shows both facts.
 
-**Known limitation — survivorship.** Because the universe is today's large
+**Known limitation — survivorship.** Because the universe is today's S&P 500
 companies, past losers that shrank or were delisted are missing from the
 history. That flatters any backtest (especially of volatile names), so treat
 the numbers above as an upper bound. The next section puts a number on it. The
@@ -316,6 +316,44 @@ JavaScript heap at 215 of its 224 MB. Three changes brought that to 401 to
 - **One string per calendar day**, shared by every stock's history, where each
   history used to keep its own copy of the same 2,500 dates.
 
+### From 250 stocks to 497 (31 December 2026)
+
+The list is now the whole S&P 500: 500 companies, one share class each, less
+three listed for under a year that cannot be ranked yet (`universe.js` names
+them). It was done to have **information on more stocks, not a better ranking**.
+On the ten years of prices of 31 December, after costs, a month:
+
+| The app's own 7-year test | 250 stocks | 497 stocks |
+| --- | --- | --- |
+| *Prices alone (the live app)* | | |
+| Rank IC | 0.012 (t 0.7) | 0.004 (t 0.2) |
+| Top 10 against the average stock | +1.11% (t 1.4) | +0.81% (t 1.1) |
+| ...kept while in the top 30 | +1.05% (t 1.2) | +0.70% (t 0.9) |
+| Top 10's monthly swing | 10.2% | 9.5% |
+| Deepest fall of the top 10 | −48% | −50% |
+| Cost of a trade that leaves nothing | 0.78% | 0.57% |
+| Volatility forecast: typical miss | 33.6% | 33.6% |
+| *With analyst ratings (a computer Yahoo answers)* | | |
+| Top 10 against the average stock | +0.65% (t 0.8) | +0.23% (t 0.3) |
+
+None of these leads can be told from luck. The risk figures are as good as before.
+
+**Memory.** As the code stood, 497 stocks took 491 MB at the peak where 250 took
+391 MB, too near the 512 MB limit. Two changes brought it back, with the test
+results the same to the last digit:
+
+- **One block of memory for the features** of every page of training, used again
+  and again. With a new one each, two or three waited to be cleared at once.
+- **Price histories hold no spare room** (`compact` in `yahoo.js`). A list that
+  grows by one day keeps room for half as many again, 23 MB over all stocks;
+  and stocks with the same days now share one list of them.
+
+Measured with the live app's memory settings and no analyst ratings (what Render
+gets), over 14 full re-downloads in a row with the news loaded: a peak of 446 MB,
+the JavaScript heap at 185 of its 224 MB, neither growing from one to the next.
+Two limits to that: it was on a Mac, not in a container as above, and the SEC
+filings were stand-ins held in memory, so their downloads are not in it.
+
 In the browser, the stock list and the Compare table draw 50 rows at a time and
 the rest as the reader scrolls to them (`NextRows.jsx`).
 
@@ -377,7 +415,7 @@ planted signal out-of-sample, and reports *no* edge on pure noise.
   mix (with a warning when most of it is one sector), and what that basket
   did in the tests. The first figure is its lead over the average stock with the
   companies the S&P 500 later dropped counted (`STRICT_TEST` in `engine.js`:
-  measured once, see *A second round*); beside it the same among today's largest
+  measured once, see *A second round*); beside it the same among today's S&P 500
   companies, which is hindsight; then the share of losing months, the worst
   month and how often one pick on its own lost money. It also says what two
   lists that take no model did on the same stocks (see *Two lists that take no
@@ -433,14 +471,20 @@ planted signal out-of-sample, and reports *no* edge on pure noise.
   weakest first), drawn 50 rows at a time as you scroll. Each row has the price and day change, a sparkline, results
   due within two weeks, and a mark when the stock just fell or has already
   risen 10% or more. It stays beside the page on wide screens. One search
-  narrows the list or the table, whichever is on screen.
+  and one field filter narrow the list or the table, whichever is on screen.
+- **Fields** — what a company does, in plain words: Gold, Banks, Chips, Oil & gas
+  and so on, listed under the 11 sectors. Pick one from the filter, or type it in the
+  search. Stocks keep their rank among all. Fields are only for finding stocks:
+  the ranking is made within sectors and never reads them. Gold has two, Newmont
+  and Freeport-McMoRan (mainly copper): other large gold miners are not in the
+  S&P 500, and a gold fund has no company results to rank.
 - **Stock detail** (tap any row) — the prediction in words, how the
   rank is built layer by layer, the largest model factors with their share, analyst
   consensus / target range / the latest broker actions, estimate revisions,
   key facts (market cap, P/E, growth, margins, short interest, 52-week range)
   and linked headlines with their tone.
 - **Compare** — every stock with all its figures in a table, sortable by any
-  column, with a sector filter.
+  column, with the same search and field filter.
 - **Shariah-compliant only toggle** — filters the whole app and re-ranks within
   the filtered set. Classification lives in `universe.js` and is **approximate
   and informational — not a religious ruling**; verify with a screening service
@@ -833,10 +877,10 @@ the record. A paid plan does not sleep.
   event-aware headline scorer, and the results of its back-test.
 - `track.js` — the forward-only live track record.
 - `store.js` — tiny JSON file store for `data/`.
-- `universe.js` — the universe with sector and approximate Shariah tags.
+- `universe.js` — the universe with sector, field and approximate Shariah tags.
 - `src/` — React app (Vite + Material UI): `Root.jsx` (theme, and the sign-in
   page until someone is signed in), `App.jsx`, `components/`
-  (SignIn, AccountMenu, Briefing, StockList, StockSearch, AllStocks, StockTable,
+  (SignIn, AccountMenu, Briefing, StockList, StockSearch, FieldSelect, AllStocks, StockTable,
   NextRows, StockDialog, SummaryCard, NewsCard, ModelReliabilityCard, TrackRecordCard,
   Holdings, Hold, SoldForm, Orders, Sparkline), `session.js`, `basket.js`, `holdings.js`,
   `orders.js` (the list of trades), `calendar.js`, `theme.js`, `format.js`, `summary.js`. Below 1000 px wide (or
@@ -848,8 +892,9 @@ the record. A paid plan does not sleep.
 
 ## Customize
 
-- **Universe / sectors / Shariah tags:** edit `universe.js`. More stocks need
-  more memory: see *From 126 stocks to 250* for what 250 take.
+- **Universe / sectors / fields / Shariah tags:** edit `universe.js` (other words to
+  search a field by: `FIELD_WORDS` in `src/summary.js`). More stocks need
+  more memory: see *From 250 stocks to 497* for what they take.
 - **Horizon, walk-forward folds, ridge strength, analyst blend weight:**
   constants at the top of `engine.js` (`HORIZON`, `FOLD_BARS`, `MAX_FOLDS`,
   `RIDGE_LAMBDA`, `ANALYST_BLEND`).

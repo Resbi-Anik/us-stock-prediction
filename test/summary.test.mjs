@@ -3,16 +3,16 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 
-const { WATCHLIST } = createRequire(import.meta.url)("../universe.js");
+const { WATCHLIST, FIELDS, FIELDS_BY_SYMBOL, SECTOR_BY_SYMBOL } = createRequire(import.meta.url)("../universe.js");
 // the page's source is ES modules without a package type: load it as one
 const src = readFileSync(new URL("../src/summary.js", import.meta.url), "utf8");
 const load = (text) => import("data:text/javascript," + encodeURIComponent(text));
-const { searchStocks } = await load(src);
+const { searchStocks, inField } = await load(src);
 const { fmtGrowth, estimatesMeta, runUp, fell } = await load(readFileSync(new URL("../src/format.js", import.meta.url), "utf8"));
 
 test("typing a symbol always finds that stock first", () => {
   const names = { V: "Visa Inc.", NVDA: "NVIDIA Corporation", F: "Ford Motor Company", GE: "GE Aerospace" };
-  const stocks = [...WATCHLIST].reverse().map((symbol) => ({ symbol, name: names[symbol] || "Company " + symbol }));
+  const stocks = [...WATCHLIST].reverse().map((symbol) => ({ symbol, name: names[symbol] || "Company " + symbol, fields: FIELDS_BY_SYMBOL[symbol] }));
   for (const s of WATCHLIST) assert.equal(searchStocks(stocks, s)[0].symbol, s);
   assert.equal(searchStocks(stocks, "visa")[0].symbol, "V");
   assert.equal(searchStocks(stocks, "ford")[0].symbol, "F");
@@ -30,6 +30,34 @@ test("a symbol and a name typed together find the stock", () => {
   assert.equal(first("J&J"), "JNJ");
   assert.equal(searchStocks([{ symbol: "RTX", name: "RTX Corporation" }], "raytheon").length, 1);
   for (const q of ["zzz", "stock", "apple amazon"]) assert.equal(first(q), undefined, q);
+});
+
+test("every stock has a field, and every field is known stocks of one sector", () => {
+  for (const s of WATCHLIST) assert.ok(FIELDS_BY_SYMBOL[s].length, s);
+  const sectors = new Set(Object.values(SECTOR_BY_SYMBOL));
+  for (const [field, symbols] of Object.entries(FIELDS)) {
+    assert.ok(!sectors.has(field), field);
+    assert.equal(new Set(symbols).size, symbols.length, field);
+    for (const s of symbols) assert.ok(SECTOR_BY_SYMBOL[s], `${field}: ${s}`);
+    assert.equal(new Set(symbols.map((s) => SECTOR_BY_SYMBOL[s])).size, 1, field);
+  }
+});
+
+test("a search for what companies do finds them", () => {
+  const names = { GS: "The Goldman Sachs Group, Inc.", NEM: "Newmont Corporation", FCX: "Freeport-McMoRan Inc.", TGT: "Target Corporation" };
+  const stocks = ["GS", ...WATCHLIST.filter((s) => s !== "GS")].map((symbol) => ({
+    symbol, name: names[symbol] || "Company " + symbol, sector: SECTOR_BY_SYMBOL[symbol], fields: FIELDS_BY_SYMBOL[symbol],
+  }));
+  const found = (q) => searchStocks(stocks, q).map((s) => s.symbol);
+  for (const q of ["gold", "Gold stocks"]) assert.deepEqual(found(q), ["NEM", "FCX", "GS"], q);
+  for (const q of ["gold miner", "gold mining"]) assert.deepEqual(found(q), ["NEM", "FCX"], q);
+  assert.equal(found("goldman")[0], "GS");
+  assert.equal(found("target")[0], "TGT");
+  for (const f of Object.keys(FIELDS)) for (const s of FIELDS[f]) assert.ok(found(f).includes(s), `${f}: ${s}`);
+  assert.deepEqual(stocks.filter((s) => inField(s, "Gold")).map((s) => s.symbol), ["NEM", "FCX"]);
+  assert.equal(stocks.filter((s) => inField(s, "Materials")).length, WATCHLIST.filter((s) => SECTOR_BY_SYMBOL[s] === "Materials").length);
+  assert.equal(stocks.filter((s) => inField(s, "")).length, stocks.length);
+  assert.ok(!inField({ symbol: "X", sector: "Energy" }, "Gold")); // an answer from before there were fields
 });
 
 test("extreme growth is put in words that are true", () => {

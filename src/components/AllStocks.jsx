@@ -1,38 +1,16 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import Box from "@mui/material/Box";
-import MenuItem from "@mui/material/MenuItem";
-import TextField from "@mui/material/TextField";
 import StockTable from "./StockTable.jsx";
-import { matchesQuery } from "../summary.js";
+import { inField, matchesQuery } from "../summary.js";
 
-/** Every stock with all its figures, to sort and compare. `search`, `filter` and `notes` come from the page. */
-export default function AllStocks({ stocks, query, search, filter, notes, showShariah, selected, onSelect, fill }) {
-  const [sector, setSector] = useState("");
-  const sectors = useMemo(() => [...new Set(stocks.map((s) => s.sector).filter(Boolean))].sort(), [stocks]);
-  const activeSector = sectors.includes(sector) ? sector : ""; // it may have no stocks after filtering
-  const rows = useMemo(
-    () => stocks.filter((s) => (!activeSector || s.sector === activeSector) && matchesQuery(s, query)),
-    [stocks, query, activeSector],
-  );
+/** Every stock with all its figures, to sort and compare. `search`, `fieldSelect`, `filter` and `notes` come from the page. */
+export default function AllStocks({ stocks, query, field, search, fieldSelect, filter, notes, showShariah, selected, onSelect, fill }) {
+  const rows = useMemo(() => stocks.filter((s) => inField(s, field) && matchesQuery(s, query)), [stocks, query, field]);
   return (
     <Box sx={fill ? { height: "100%", display: "flex", flexDirection: "column" } : undefined}>
       <Box sx={{ display: "flex", columnGap: 2, rowGap: 1, flexWrap: "wrap", alignItems: "flex-start" }}>
         {search}
-        <TextField
-          select
-          size="small"
-          value={activeSector}
-          onChange={(e) => setSector(e.target.value)}
-          sx={{ flex: "0 1 200px", minWidth: 150, "& .MuiInputBase-root": { minHeight: 44 } }}
-          slotProps={{ select: { displayEmpty: true }, htmlInput: { "aria-label": "Filter by sector" } }}
-        >
-          <MenuItem value="">All sectors</MenuItem>
-          {sectors.map((x) => (
-            <MenuItem key={x} value={x}>
-              {x}
-            </MenuItem>
-          ))}
-        </TextField>
+        {fieldSelect}
         {filter}
       </Box>
       <Box sx={{ fontSize: "0.78rem", lineHeight: 1.5, color: "text.secondary", my: 1.2 }}>

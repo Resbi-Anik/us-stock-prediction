@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { readHistory, fetchHistory, isHoliday } = require("../yahoo");
+const { readHistory, fetchHistory, isHoliday, compact } = require("../yahoo");
 
 const at = (iso) => Date.parse(iso) / 1000;
 const chart = (closes, quoteTime) => ({
@@ -110,4 +110,17 @@ test("exchange holidays", () => {
   assert.equal(all(2026), "01-01 01-19 02-16 04-03 05-25 06-19 07-03 09-07 11-26 12-25");
   assert.equal(all(2027), "01-01 01-18 02-15 03-26 05-31 06-18 07-05 09-06 11-25 12-24");
   assert.equal(all(2022), "01-17 02-21 04-15 05-30 06-20 07-04 09-05 11-24 12-26");
+});
+
+test("stocks with the same days share one list of them, and a new day for one leaves the others alone", () => {
+  const days = Array.from({ length: 400 }, (_, i) => new Date(Date.UTC(2024, 0, 1 + i)).toISOString().slice(0, 10));
+  const stock = () => compact({ dates: [...days], closes: days.map(() => 10), adj: days.map(() => 9), lows: days.map(() => 8), volumes: days.map(() => 1) });
+  const [a, b] = [stock(), stock()];
+  assert.equal(a.dates, b.dates);
+  const { mergeRecent } = require("../server.js");
+  assert.equal(mergeRecent(a, { dates: [days.at(-1), "2025-02-05"], closes: [10, 11], lows: [8, 10], volumes: [1, 2], quote: {} }), "ok");
+  assert.deepEqual([a.dates.length, a.closes.length, a.adj.length, a.lows.length, a.volumes.length], [401, 401, 401, 401, 401]);
+  assert.equal(a.dates.at(-1), "2025-02-05");
+  assert.equal(b.dates.length, 400);
+  assert.equal(b.dates.at(-1), days.at(-1));
 });

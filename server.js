@@ -56,7 +56,7 @@ const http = require("http");
 const fs = require("fs");
 const path = require("path");
 const zlib = require("zlib");
-const { WATCHLIST, SECTOR_BY_SYMBOL, SHARIAH_BY_SYMBOL } = require("./universe.js");
+const { WATCHLIST, SECTOR_BY_SYMBOL, SHARIAH_BY_SYMBOL, FIELDS_BY_SYMBOL } = require("./universe.js");
 const E = require("./engine.js");
 const Y = require("./yahoo.js");
 const backup = require("./cnbc.js");
@@ -257,8 +257,10 @@ function mergeRecent(s, r) {
   const end = s.dates[s.dates.length - 1];
   const cutShort = s.quote?.time < s.quote?.sessionEnd && Y.isoDay(s.quote.sessionStart) === end;
   if (cutShort && r.dates.at(-1) > end && !r.dates.includes(end)) {
-    for (const k of ["dates", "closes", "adj", "lows", "volumes"]) s[k]?.pop();
+    for (const k of ["closes", "adj", "lows", "volumes"]) s[k]?.pop();
+    s.dates = s.dates.slice(0, -1); // the list may be shared with other stocks (see compact in yahoo.js)
   }
+  const before = s.dates;
   for (let j = 0; j < r.dates.length; j++) {
     const d = r.dates[j];
     const n = s.dates.length;
@@ -269,7 +271,7 @@ function mergeRecent(s, r) {
       // a new day, or one that was missing when the others arrived
       if (i < n - 1 && state !== "ok") continue;
       const f = s.adj[i] / s.closes[i]; // carry the dividend factor forward
-      s.dates.splice(i + 1, 0, d);
+      s.dates = s.dates.toSpliced(i + 1, 0, d);
       s.closes.splice(i + 1, 0, r.closes[j]);
       s.adj.splice(i + 1, 0, r.closes[j] * f);
       if (s.lows) s.lows.splice(i + 1, 0, r.lows?.[j] ?? r.closes[j]);
@@ -292,6 +294,7 @@ function mergeRecent(s, r) {
     if (s.lows) s.lows[i] = compareOnly ? Math.min(s.lows[i], r.closes[j]) : r.lows?.[j] ?? r.closes[j];
     if (!compareOnly) s.volumes[i] = r.volumes[j];
   }
+  if (s.dates !== before) Y.compact(s);
   s.quote = r.quote;
   s.checkedAt = Date.now();
   s.from = r.from; // where the latest price came from: undefined = Yahoo
@@ -684,6 +687,7 @@ async function runScreen() {
       symbol: s.symbol,
       name: s.name,
       sector: m.sector,
+      fields: FIELDS_BY_SYMBOL[s.symbol] || [], // for finding it; the ranking does not read them
       shariah: !!SHARIAH_BY_SYMBOL[s.symbol],
       price: +price.toFixed(2),
       // blank while a day is missing: it would cover more days than it says

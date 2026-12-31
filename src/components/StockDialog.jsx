@@ -139,6 +139,7 @@ export default function StockDialog({ stock, model, fresh, stalePrice, leftOut, 
           <Tag color={stock.verdict === "HOLD" ? undefined : v.color}>#{stock.rank} of {stock.rankTotal}, {v.label}</Tag>
           <Tag color={risk.color}>{risk.label}</Tag>
           {stock.sector && <Tag>{stock.sector}</Tag>}
+          {stock.fields?.map((f) => <Tag key={f}>{f}</Tag>)}
           {stock.shariah && <Tag>☪ approx. Shariah</Tag>}
           {stock.earningsDate && stock.earningsInDays != null && (
             <Tag color={stock.earningsInDays <= 14 ? "warning" : undefined}>

@@ -108,7 +108,33 @@ const PRESS_NAMES = {
   CMG: ["chipotle"], MAR: ["marriott"], LIN: ["linde"], APD: ["air products"],
   FCX: ["freeport-mcmoran", "freeport"], DOW: ["dow inc", "dow chemical"], NEE: ["nextera"],
   SO: ["southern co", "southern company"], AMT: ["american tower"], PLD: ["prologis"],
+  XYZ: ["block inc", "cash app", "jack dorsey"], BALL: ["ball corp"], FOXA: ["fox corp", "fox news", "fox sports"], NWSA: ["news corp"],
+  FLEX: ["flex ltd"], HPQ: ["hp inc", "hp"], GEN: ["gen digital"], UAL: ["united airlines"], LUV: ["southwest airlines"],
+  SMCI: ["super micro", "supermicro"], P: ["everpure", "pure storage"], FFIV: ["f5"], L: ["loews corp"], J: ["jacobs solutions"],
+  DD: ["dupont"], EL: ["estée lauder", "estee lauder"], BEN: ["franklin templeton", "franklin resources"],
+  HIG: ["hartford insurance", "the hartford"], EG: ["everest group", "everest re"], WTW: ["willis towers watson", "wtw"],
+  FIS: ["fidelity national information", "fis"], CARR: ["carrier global"], DOV: ["dover corp"], TSN: ["tyson foods"],
+  SKYD: ["skydance", "paramount"], SJM: ["j.m. smucker", "smucker"], EIX: ["edison international", "southern california edison"],
+  EQT: ["eqt corp"], KEY: ["keycorp", "keybank"], AOS: ["a.o. smith", "a. o. smith"], WRB: ["w.r. berkley", "w. r. berkley"],
+  TROW: ["t. rowe price", "t. rowe"], JBHT: ["j.b. hunt", "jb hunt"], DHI: ["d.r. horton", "dr horton"], CHRW: ["c.h. robinson", "ch robinson"],
+  ADM: ["archer daniels", "archer-daniels", "adm"], LULU: ["lululemon"], BG: ["bunge"], FICO: ["fico", "fair isaac"], GEHC: ["ge healthcare"],
+  MGM: ["mgm resorts"], COIN: ["coinbase"], PKG: ["packaging corp"], SW: ["smurfit westrock"], ON: ["on semiconductor", "onsemi"],
+  RKT: ["rocket companies", "rocket mortgage"], PEG: ["public service enterprise", "pseg"], DOC: ["healthpeak"], RF: ["regions financial", "regions bank"],
+  EXPD: ["expeditors"], MTD: ["mettler-toledo"], ERIE: ["erie indemnity", "erie insurance"], COO: ["cooper companies", "coopercompanies"], ALL: ["allstate"],
 };
+// Tickers that are also words, first names or something else's initials ("dow", "key", "has").
+const WORD_TICKERS = new Set(
+  ("all now low cost fast ice met well app cat dash mar tel lin dow ter flex gen echo yum has len deck ball key ben ares amp coin bro ste coo fix luv " +
+    "rol mas txt hal exe peg doc kim reg ess erie eqt cms cnc alb iff dri hig a on it").split(" "),
+);
+// First words that say little about which company is meant: "Federal Realty" is not "Federal Reserve".
+const ORDINARY = new Set(
+  ("bank first fair super general texas american international global federal public state fifth united universal news best genuine tractor dollar church " +
+    "constellation rocket arch willis raymond northern cincinnati huntington brown citizens principal regions franklin fidelity jack globe quest west charles " +
+    "cooper align henry comfort carrier crown iron extra essex host invitation regency camden martin vulcan steel packaging consolidated edison pinnacle expand " +
+    "stanley jacobs tyler zebra ralph norwegian everest avery capital digital realty boston simon applied interactive automatic royal live waste cardinal intuitive " +
+    "marathon phillips baker williams dominion johnson parker illinois republic norfolk analog").split(" "),
+);
 const GENERIC = new Set(["the", "inc", "corp", "corporation", "company", "group", "holdings", "plc", "and"]);
 const SUFFIX = /[,.]? (Inc|Incorporated|Corporation|Corp|Company|Co|plc|PLC|Ltd|Limited|Holdings|Holding|Group|N\.V|NV|S\.A|SE|L\.P)\.?(?=$|,| )/g;
 
@@ -130,12 +156,12 @@ function searchName(symbol, name) {
 /** Lower-case phrases that mark a headline as being about this company. */
 function relevanceKeys(symbol, name) {
   const keys = new Set(PRESS_NAMES[symbol] || []);
-  if (symbol.length >= 3) keys.add(symbol.toLowerCase());
+  if (symbol.length >= 3 && !WORD_TICKERS.has(symbol.toLowerCase())) keys.add(symbol.toLowerCase());
   if (!PRESS_NAMES[symbol] && name) {
     const clean = cleanName(name).toLowerCase();
     if (clean.length >= 3) keys.add(clean);
     const first = clean.split(/[\s,.]+/).filter((w) => w && !GENERIC.has(w))[0];
-    if (first && first.length >= 4) keys.add(first);
+    if (first && first.length >= 4 && !ORDINARY.has(first)) keys.add(first);
   }
   return [...keys];
 }

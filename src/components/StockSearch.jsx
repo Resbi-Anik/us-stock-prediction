@@ -6,8 +6,8 @@ import { searchStocks } from "../summary.js";
 
 const spokenOnly = { position: "absolute", width: "1px", height: "1px", overflow: "hidden", clipPath: "inset(50%)", whiteSpace: "nowrap" };
 
-/** The one search: it narrows the rows below it, and Enter opens the best match. */
-export default function StockSearch({ query, onQuery, stocks, all, failed = [], onSelect }) {
+/** The one search: it narrows the rows below it, and Enter opens the best match. `ranked` = `stocks` before the chosen `field` narrowed them. */
+export default function StockSearch({ query, onQuery, stocks, ranked, field, all, failed = [], onSelect }) {
   const typed = query.trim();
   const found = searchStocks(stocks, query);
   // the stock meant, when it is not among those shown
@@ -18,7 +18,9 @@ export default function StockSearch({ query, onQuery, stocks, all, failed = [], 
   const note = !typed
     ? null
     : hidden
-      ? `${hidden.symbol} is hidden by the Shariah filter.`
+      ? ranked.some((s) => s.symbol === hidden.symbol)
+        ? `${hidden.symbol} is not in ${field}, the field chosen.`
+        : `${hidden.symbol} is hidden by the Shariah filter.`
       : leftOut
         ? `${leftOut} is left out for now: its prices could not be loaded.`
         : found.length

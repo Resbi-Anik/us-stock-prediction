@@ -32,8 +32,9 @@ import { MoveNotes } from "./components/MoveMarks.jsx";
 import NewsCard from "./components/NewsCard.jsx";
 import { dayLabel, marketStateLabel } from "./format.js";
 import StockSearch from "./components/StockSearch.jsx";
+import FieldSelect from "./components/FieldSelect.jsx";
 import { atCost, basketPicks, mixedRisk, patientOf, shared, testedOrder } from "./basket.js";
-import { rankAndTier, buildSummary, searchStocks } from "./summary.js";
+import { inField, rankAndTier, buildSummary, searchStocks } from "./summary.js";
 import { saved } from "./saved.js";
 import More from "./components/More.jsx";
 import AccountMenu from "./components/AccountMenu.jsx";
@@ -128,6 +129,7 @@ export default function App({ mode, onToggleMode, user, onSignOut, onSignedOut }
   const [view, setView] = useState("picks"); // which stocks the side list shows: "picks" or "all"
   const [weakest, setWeakest] = useState(false); // the whole ranking from its other end
   const [query, setQuery] = useState("");
+  const [fieldChosen, setField] = useState(""); // a sector or a field of one, "" = all
   const [page, setPage] = useState("briefing"); // a key of PAGES
   const phone = useMediaQuery("(max-width:599px)", { noSsr: true });
   const panes = useMediaQuery(PANES, { noSsr: true });
@@ -445,7 +447,11 @@ export default function App({ mode, onToggleMode, user, onSignOut, onSignedOut }
   );
 
   const found = data ? basketPicks(ranked, basket) : null;
-  const search = data && <StockSearch query={query} onQuery={setQuery} stocks={ranked} all={data.stocks} failed={data.failed} onSelect={openDetail} />;
+  // narrowed after ranking, so a stock keeps its rank among all
+  const field = ranked.some((s) => inField(s, fieldChosen)) ? fieldChosen : ""; // the Shariah filter may leave it empty
+  const listed = field ? ranked.filter((s) => inField(s, field)) : ranked;
+  const fieldSelect = data && <FieldSelect stocks={ranked} value={field} onChange={setField} sx={comparing ? { flex: "0 1 230px", minWidth: 150 } : undefined} />;
+  const search = data && <StockSearch query={query} onQuery={setQuery} stocks={listed} ranked={ranked} field={field} all={data.stocks} failed={data.failed} onSelect={openDetail} />;
   const shariahSwitch = (
     <Box component="label" sx={{ flex: "0 1 auto", minHeight: { xs: 44, md: comparing ? 44 : 36 }, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1, cursor: "pointer" }}>
       <Box>
@@ -458,14 +464,15 @@ export default function App({ mode, onToggleMode, user, onSignOut, onSignedOut }
   const noteText = { fontSize: "0.78rem", lineHeight: 1.5, color: "text.secondary", display: "grid", gap: 0.4 };
   const picksNote = found && <Box>Judge these as a group{shariahOnly ? "" : ", as tested"}. {shared(found.picks)}</Box>;
 
-  // the one list: the tested picks, or everything by rank, or what was searched for
+  // the one list: the tested picks, or everything by rank, or one field, or what was searched for
   const typed = query.trim();
-  const onlyPicks = panes && !!found && view === "picks" && !typed;
-  const inOrder = weakest ? [...ranked].reverse() : ranked;
-  const rows = typed ? searchStocks(ranked, query) : onlyPicks ? found.picks : inOrder;
+  const onlyPicks = panes && !!found && view === "picks" && !typed && !field;
+  const inOrder = weakest ? [...listed].reverse() : listed;
+  const rows = typed ? searchStocks(listed, query) : onlyPicks ? found.picks : inOrder;
   const listHead = data && (
     <>
-      {panes && found && !typed && (
+      {fieldSelect}
+      {panes && found && !typed && !field && (
         <ToggleButtonGroup exclusive fullWidth value={view} onChange={(e, next) => next && setView(next)} aria-label="Stocks to list">
           <ToggleButton value="picks">Top {found.picks.length} picks</ToggleButton>
           <ToggleButton value="all">All {ranked.length}</ToggleButton>
@@ -477,7 +484,7 @@ export default function App({ mode, onToggleMode, user, onSignOut, onSignedOut }
           ? picksNote
           : !typed && (
               <Box>
-                {ranked.length} stocks by rank for the next month{data.freshInfo?.blendWeight > 0 && ", with a small untested live adjustment"}.{" "}
+                {field ? `${listed.length} of ${ranked.length} stocks` : `${ranked.length} stocks`} by rank for the next month{data.freshInfo?.blendWeight > 0 && ", with a small untested live adjustment"}.{" "}
                 <ButtonBase onClick={() => setWeakest(!weakest)} sx={{ fontSize: "inherit", fontWeight: 600, color: "primary.main", verticalAlign: "baseline", borderRadius: "4px" }}>
                   <SwapVertIcon sx={{ fontSize: 16, mr: 0.2 }} />
                   {weakest ? "Strongest first" : "Weakest first"}
@@ -551,7 +558,9 @@ export default function App({ mode, onToggleMode, user, onSignOut, onSignedOut }
     <AllStocks
       stocks={ranked}
       query={query}
+      field={field}
       search={search}
+      fieldSelect={fieldSelect}
       filter={shariahSwitch}
       notes={<MoveNotes stocks={ranked} />}
       showShariah={!shariahOnly}

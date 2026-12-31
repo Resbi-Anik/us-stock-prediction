@@ -386,7 +386,7 @@ function prepMarket(spy) {
  * used as-is, but its volume is only part of a day, so the volume features
  * for that bar are taken from the previous (complete) bar instead.
  */
-function featureSeries(stock, market, { liveBar = false } = {}) {
+function featureSeries(stock, market, { liveBar = false, room = (length) => new Float32Array(length) } = {}) {
   const c = stock.adj;
   const n = c.length;
   const r = logReturns(c);
@@ -438,7 +438,7 @@ function featureSeries(stock, market, { liveBar = false } = {}) {
   }
 
   // flat storage: feat[i * TECH_D + j], with ok[i] = 1 where the row is complete
-  const feat = new Float32Array(n * TECH_D);
+  const feat = room(n * TECH_D);
   const ok = new Uint8Array(n);
   for (let i = 0; i < n; i++) {
     if (
@@ -693,6 +693,9 @@ function* pages(ctx, tEnd) {
     return;
   }
   const { market, stocks } = ctx;
+  // One block of memory for the features of every page in turn. With a new one
+  // each, two or three pages waited to be cleared at once: 95 MB for 500 stocks.
+  const block = new Float32Array(stocks.length * (PAGE_WARMUP + PAGE_DAYS + HORIZON + 1) * TECH_D);
   for (let g0 = 0; g0 < tEnd; g0 += PAGE_DAYS) {
     const g1 = Math.min(tEnd, g0 + PAGE_DAYS);
     const first = market.dates[g0], last = market.dates[g1 - 1];
@@ -711,7 +714,10 @@ function* pages(ctx, tEnd) {
     }
     const span = (v) => v && v.slice(start, g1);
     const pageMarket = prepMarket({ dates: span(market.dates), adj: span(market.adj), closes: span(market.closes), lows: span(market.lows) });
-    const page = prepare(cut, pageMarket, null, ctx.sectorOf, { evsOf: (symbol) => ctx.evs.get(symbol) });
+    block.fill(0);
+    let used = 0;
+    const room = (length) => block.subarray(used, (used += length));
+    const page = prepare(cut, pageMarket, null, ctx.sectorOf, { evsOf: (symbol) => ctx.evs.get(symbol), room });
     page.hasAnalyst = ctx.hasAnalyst; // decided once, over every stock
     yield { ctx: page, off: start, from: g0 - start, to: g1 - start };
   }
@@ -973,7 +979,7 @@ function tallyDay(tally, t, fold, sc, lab, uniPath, simple) {
 /**
  * What two lists anyone can make without a model did from the same day: the
  * BASKET_N stocks that had risen most in a year (before the latest month), and
- * the BASKET_N most volatile. The test's stocks are today's largest companies,
+ * the BASKET_N most volatile. The test's stocks are today's S&P 500 companies,
  * which is hindsight, and it flatters exactly such lists: a basket that does
  * no better than these has shown no skill on this list of stocks.
  */

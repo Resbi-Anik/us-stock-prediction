@@ -24,33 +24,62 @@ const ALIASES = {
   GOOGL: "google youtube", META: "facebook instagram whatsapp", "BRK-B": "berkshire brkb", JPM: "jp morgan chase",
   MCD: "mcdonalds", KO: "coke", JNJ: "johnson and johnson j&j", RTX: "raytheon", GE: "general electric", PG: "procter and gamble",
 };
+/** Other words for a field (universe.js has the list), so that a search finds it. */
+const FIELD_WORDS = {
+  "Gold": "miner miners mine mining precious metal metals", "Copper": "miner miners mine mining metal metals", "Steel": "metal metals",
+  "Chips": "chip semiconductor semiconductors", "Chip-making equipment": "semiconductor semiconductors", "Cybersecurity": "cyber security",
+  "Computers & phones": "computer phone hardware", "Internet & advertising": "ads social media", "TV, film & music": "streaming movies entertainment media",
+  "Telecom": "telecoms mobile wireless broadband", "Cars": "car auto autos ev electric vehicles", "Car sales & parts": "auto autos",
+  "Online shopping & delivery": "ecommerce retail", "Home improvement & furniture": "diy retail", "Clothing": "clothes fashion shoes retail", "Restaurants": "restaurant coffee fast food",
+  "Travel & hotels": "hotel cruise cruises tourism", "Supermarkets & big stores": "supermarket grocery groceries retail", "Food & drinks": "drink beverages soda snacks",
+  "Tobacco": "cigarettes", "Banks": "bank banking", "Brokers & trading": "broker brokerage", "Asset managers": "private equity funds", "Cards & payments": "card payment credit fintech",
+  "Insurance": "insurer insurers", "Exchanges & market data": "exchange ratings", "Drugmakers": "drug drugs pharma pharmaceutical pharmaceuticals medicine", "Biotech": "biotechnology vaccines",
+  "Health insurance": "insurer insurers", "Hospitals & clinics": "hospital", "Pharmacies & medical supply": "pharmacy drug", "Aerospace & defence": "defense weapons military planes aircraft",
+  "Airlines": "airline", "Railways": "railway railroad railroads rail trains", "Parcels & freight": "delivery shipping logistics transport trucking", "Taxis & rides": "taxi transport",
+  "Machinery & trucks": "machines tractors construction", "Electrical & power equipment": "electric grid automation", "Heating & cooling": "hvac air conditioning",
+  "Oil & gas": "petroleum", "Oil refining": "refiner refiners refinery gasoline petrol", "Pipelines & gas export": "pipeline oil lng", "Oilfield services": "oil drilling",
+  "Chemicals & gases": "chemical", "Paint & building materials": "cement construction", "Electricity & gas supply": "electric utility", "Power plants": "nuclear electricity",
+  "Data centres": "data center centers reit", "Phone towers": "tower reit", "Warehouses & storage": "warehouse reit", "Shops & malls": "mall reit", "Senior housing & clinics": "reit", "Rental homes": "housing apartments reit",
+  "Internet infrastructure": "domains hosting cloud", "Solar panels": "renewable energy", "Video games": "gaming", "News & publishing": "newspapers books media", "Home builders": "homebuilder homebuilders housing construction",
+  "Speciality shops": "retail specialty", "Casinos": "casino gambling", "Gadgets & appliances": "electronics", "Toys": "games", "Crops & farm products": "agriculture farming grain", "Alcohol": "beer wine spirits drinks", "Beauty": "cosmetics makeup",
+  "Crypto": "bitcoin cryptocurrency", "Mortgages": "mortgage loans", "Animal health": "pets vet veterinary", "Building & engineering": "construction", "Building products": "construction", "Water equipment": "pumps",
+  "Lithium": "battery batteries mining", "Fertiliser": "fertilizer agriculture", "Packaging": "paper boxes", "Water supply": "utility", "Property services": "real estate", "Offices": "office reit", "Hotels & casino property": "hotel reit", "Timber": "wood forest reit",
+};
+/** Whether a stock is in the chosen sector or field ("" = any; no field has a sector's name). */
+export const inField = (s, choice) => !choice || s.sector === choice || !!s.fields?.includes(choice);
+
 const plain = (v) => String(v || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
 const wordsOf = (v) => String(v || "").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
 const FILLER = new Set(["stock", "stocks", "share", "shares", "price", "inc", "corp", "co", "company", "nasdaq", "nyse", "the", "and"]);
+const fieldWords = (s) => (s.fields || []).flatMap((f) => wordsOf(f + " " + (FIELD_WORDS[f] || "")));
 /**
  * Symbol, company name or everyday name, ignoring spaces and punctuation; or
  * several of them together ("Apple (AAPL)", "NASDAQ:AAPL", "AMZN stock").
+ * Or what the company does ("gold", "oil stocks").
  */
 export function matchesQuery(s, query) {
   const q = plain(query);
   const texts = [s.symbol, s.name, ALIASES[s.symbol]];
   if (!q || texts.some((v) => plain(v).includes(q))) return true;
   const typed = wordsOf(query).filter((w) => !FILLER.has(w));
-  const own = texts.flatMap(wordsOf);
+  const own = [...texts.flatMap(wordsOf), ...fieldWords(s)];
   return typed.length > 0 && typed.every((w) => own.some((o) => o.startsWith(w)));
 }
 
-/** Matches, best first: the exact symbol, then symbols and words that start with the query. */
+/** Matches, best first: the exact symbol, a name, a field by its own words, then symbols and words that start with the query. */
 export function searchStocks(stocks, query) {
   const q = plain(query);
   if (!q) return [];
+  const typed = wordsOf(query).filter((w) => !FILLER.has(w));
   const score = (s) => {
     if (plain(s.symbol) === q || wordsOf(query).includes(plain(s.symbol))) return 0;
     const names = [s.name, ALIASES[s.symbol]].map((v) => String(v || "").toLowerCase());
     if (names.some((v) => plain(v).startsWith(q) || v.split(/\s+/).some((w) => plain(w) === q))) return 1;
-    if (plain(s.symbol).startsWith(q)) return 2;
-    if (names.some((v) => v.split(/\s+/).some((w) => plain(w).startsWith(q)))) return 3;
-    return 4;
+    const field = fieldWords(s);
+    if (typed.length && typed.every((w) => field.includes(w))) return 2; // "gold": the miners before Goldman Sachs
+    if (plain(s.symbol).startsWith(q)) return 3;
+    if (names.some((v) => v.split(/\s+/).some((w) => plain(w).startsWith(q)))) return 4;
+    return 5;
   };
   return stocks
     .filter((s) => matchesQuery(s, query))
