@@ -357,6 +357,39 @@ filings were stand-ins held in memory, so their downloads are not in it.
 In the browser, the stock list and the Compare table draw 50 rows at a time and
 the rest as the reader scrolls to them (`NextRows.jsx`).
 
+### One word for each stock: Buy, Hold, Sell (31 December 2026)
+
+Rating sites put one word on every stock. Here the word is the tested routine
+and nothing else (`src/call.js`), so it always agrees with *What you hold*:
+
+- **Buy**: the best-ranked for each free place. With nothing held that is the top
+  10, bought together in equal parts; with ten held, only what replaces a stock to
+  sell. More buying than that was not tested.
+- **Top pick**: in the top 10, but every place is taken.
+- **Hold**: held and nothing to sell; or not held and ranked 11 to 30, when keeping
+  such a pick did at least as well in the test. That depends on the day's test and on
+  the cost of a trade the reader chose, and so does whether a held stock says Sell.
+- **Sell**: held for a month or more and no longer ranked high enough. A stock that
+  is not held never says Sell.
+- **Not a buy**: all the others. It is not a forecast of a fall.
+
+There is no "Avoid", because the test gives no reason for one. By place in the
+ranking, prices alone, 497 stocks, before costs:
+
+| Place that day | Next month against the average stock | Lost money |
+| --- | --- | --- |
+| 1 to 10 | +0.99% (t 1.3) | 44% |
+| 11 to 30 | +0.57% (t 1.3) | 44% |
+| 31 to the last fifth | −0.06% (t −1.2) | 44% |
+| The last fifth | −0.01% (t 0.0) | 44% |
+
+Left out on purpose: stop-loss and profit-taking prices (no such rule beat having
+none, see above); a score mixing in analysts, news or grades (untested as one, and
+analyst ratings made the top 10 worse); past Buy and Sell marks on the price chart
+(marking the past with today's model would be hindsight). Poor analyst ratings,
+bad headlines and results due within two weeks are named beside a Buy as things to
+check, and do not change the word.
+
 ### Fallen stocks: which ones come back? (31 December 2026)
 
 Looked at once a month from January 2018, 107 times: every stock then in the

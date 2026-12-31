@@ -12,9 +12,9 @@ import PriceChart from "./PriceChart.jsx";
 import Grades from "./Grades.jsx";
 import Follow from "./Follow.jsx";
 import Tag from "./Tag.jsx";
-import More from "./More.jsx";
+import Call, { Reasons } from "./Call.jsx";
 import {
-  dateLabel, fmtPct, fmtPrice, fmtPriceShort, fmtCap, fmtMoney, verdictMeta, riskMeta, analystMeta, estimatesMeta, newsMeta, actionLabel, summarize, eventLabel, runUp, fell, fmtGrowth, fmtWeight, tiltInputs,
+  dateLabel, fmtPct, fmtPrice, fmtPriceShort, fmtCap, fmtMoney, riskMeta, analystMeta, estimatesMeta, newsMeta, actionLabel, summarize, eventLabel, runUp, fell, fmtGrowth, fmtWeight, tiltInputs,
 } from "../format.js";
 import { deltaColor } from "../theme.js";
 import ToneMark from "./ToneMark.jsx";
@@ -81,7 +81,7 @@ function Layer({ label, value, note, color }) {
 }
 
 /** Everything about one stock: over the page, or `inline` as part of it. */
-export default function StockDialog({ stock, model, fresh, stalePrice, leftOut, priceDay, asOf, hold, follow, grades, onClose, inline }) {
+export default function StockDialog({ stock, model, fresh, stalePrice, leftOut, priceDay, asOf, call, hold, follow, grades, onClose, inline }) {
   const theme = useTheme();
   const fullScreen = useMediaQuery(theme.breakpoints.down("sm"));
   if (!stock) return null;
@@ -89,7 +89,6 @@ export default function StockDialog({ stock, model, fresh, stalePrice, leftOut, 
   const frame = inline
     ? { component: "section", "aria-labelledby": "stock-dialog-title" }
     : { open: true, onClose, fullScreen, maxWidth: "sm", fullWidth: true, scroll: "paper", "aria-labelledby": "stock-dialog-title" };
-  const v = verdictMeta(stock.verdict);
   const risk = riskMeta(stock.riskTier);
   const a = analystMeta(stock.analyst);
   const e = estimatesMeta(stock.estimates);
@@ -138,7 +137,7 @@ export default function StockDialog({ stock, model, fresh, stalePrice, leftOut, 
         </Box>
 
         <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.7, mt: 1 }}>
-          <Tag color={stock.verdict === "HOLD" ? undefined : v.color}>#{stock.rank} of {stock.rankTotal}, {v.label}</Tag>
+          {(!call || leftOut || call.place !== stock.rank) && <Tag>Rank {stock.rank} of {stock.rankTotal}{call && !leftOut && ", with the live adjustment"}</Tag>}
           <Tag color={risk.color}>{risk.label}</Tag>
           {stock.sector && <Tag>{stock.sector}</Tag>}
           {stock.fields?.map((f) => <Tag key={f}>{f}</Tag>)}
@@ -149,6 +148,8 @@ export default function StockDialog({ stock, model, fresh, stalePrice, leftOut, 
             </Tag>
           )}
         </Box>
+
+        {call && !leftOut && <Call stock={stock} model={model} {...call} />}
 
         {(hold || follow) && (
           <Box sx={{ mt: 1.5, display: "flex", flexWrap: "wrap", gap: 1, alignItems: "center" }}>
@@ -276,26 +277,7 @@ export default function StockDialog({ stock, model, fresh, stalePrice, leftOut, 
               <Typography sx={{ ...prose, fontSize: "0.78rem" }}>
                 {`100 = strongest. The first layers compare all the stocks the app covers; the final rank is the place among the ${stock.rankTotal} shown, so it is not an average of the layers.`}
               </Typography>
-              {stock.factors?.length > 0 && (
-                <More label="What drives the price model" sx={{ mt: 0.8 }}>
-                  <Typography sx={{ ...prose, mt: 0, mb: 0.6, fontSize: "0.78rem" }}>Each factor compares this stock with its peers today; the percentage is its share of the model score. Only the largest are listed.</Typography>
-            {stock.factors.map((f, i) => (
-              <Box key={i} sx={{ display: "grid", gridTemplateColumns: "14px minmax(0, 1fr) 70px 30px", alignItems: "center", gap: 0.8, py: 0.25 }}>
-                <Typography sx={{ fontSize: "0.75rem", color: f.effect > 0 ? good : bad }} aria-hidden>
-                  {f.effect > 0 ? "▲" : "▼"}
-                </Typography>
-                <Typography sx={{ fontSize: "0.8rem" }}>
-                  {f.text}
-                  <Box component="span" sx={{ color: "text.secondary", fontSize: "0.75rem" }}> — {f.effect > 0 ? "lifts" : "lowers"} rank</Box>
-                </Typography>
-                <Box sx={{ height: 5, borderRadius: 999, bgcolor: "action.hover" }}>
-                  <Box sx={{ width: `${Math.min(100, f.share)}%`, height: "100%", borderRadius: 999, bgcolor: f.effect > 0 ? good : bad }} />
-                </Box>
-                <Typography sx={{ fontSize: "0.75rem", textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{f.share}%</Typography>
-              </Box>
-            ))}
-                </More>
-              )}
+              {(!call || leftOut) && <Reasons stock={stock} />}
             </Section>
           </Box>
 

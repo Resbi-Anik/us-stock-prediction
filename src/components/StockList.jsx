@@ -8,15 +8,17 @@ import { MoveMarks } from "./MoveMarks.jsx";
 import NextRows, { useBatch } from "./NextRows.jsx";
 import { fmtPct, fmtPrice, riskMeta } from "../format.js";
 import { deltaColor } from "../theme.js";
+import { CALLS } from "../call.js";
 
 const GROUPS = { BUY: "Top fifth", HOLD: "Middle", SELL: "Bottom fifth" };
 
 /**
  * The stocks as rows, the same on every screen. `ranks` adds the rank numbers, `groups` the fifths, `risk` each risk tier,
  * `held` (a Set of symbols) a mark on the ones the reader holds, `fromHigh` how far each is below its high of the past year.
+ * `calls` (callsOf, in call.js) the word on the ones to buy, keep or sell.
  * A long list is drawn a batch at a time, the rest as the reader gets to it.
  */
-export default function StockList({ stocks: all, selected, onSelect, ranks, groups, risk, held, fromHigh }) {
+export default function StockList({ stocks: all, selected, onSelect, ranks, groups, risk, held, calls, fromHigh }) {
   const theme = useTheme();
   const accent = theme.palette.primary.main;
   const { shown, left, more } = useBatch(all.length, selected ? all.findIndex((s) => s.symbol === selected) : -1);
@@ -25,6 +27,8 @@ export default function StockList({ stocks: all, selected, onSelect, ranks, grou
     <Box sx={{ display: "grid", gridTemplateColumns: { "@": "minmax(0, 1fr)", "@700": "repeat(2, minmax(0, 1fr))" }, columnGap: 4 }}>
       {stocks.map((s, i) => {
         const active = s.symbol === selected;
+        const call = calls?.get(s.symbol)?.call;
+        const word = call && call !== "none" ? CALLS[call] : null;
         const soon = s.earningsInDays != null && s.earningsInDays <= 14;
         return (
           <Fragment key={s.symbol}>
@@ -38,7 +42,7 @@ export default function StockList({ stocks: all, selected, onSelect, ranks, grou
               data-row={s.symbol}
               onClick={() => onSelect(s.symbol)}
               aria-current={active ? "true" : undefined}
-              aria-label={`${s.symbol}, rank ${s.rank} of ${s.rankTotal}${held?.has(s.symbol) ? ", held" : ""}${s.followed ? ", followed" : ""}: open details`}
+              aria-label={`${s.symbol}, rank ${s.rank} of ${s.rankTotal}${held?.has(s.symbol) ? ", held" : ""}${s.followed ? ", followed" : ""}${word ? `, ${word.label}` : ""}: open details`}
               sx={{
                 display: "grid", gridTemplateColumns: `${ranks ? "24px " : ""}minmax(0, 1fr) 56px 76px`, gap: 1.2, alignItems: "center", textAlign: "left",
                 px: 2, py: 1, minHeight: 56, fontVariantNumeric: "tabular-nums",
@@ -51,6 +55,7 @@ export default function StockList({ stocks: all, selected, onSelect, ranks, grou
               <Box sx={{ minWidth: 0 }}>
                 <Box sx={{ fontSize: "0.92rem", display: "flex", flexWrap: "wrap", columnGap: 0.8, alignItems: "baseline" }}>
                   <Box component="span" sx={{ fontWeight: 650 }}>{s.symbol}</Box>
+                  {word && <Box component="span" sx={{ fontSize: "0.75rem", fontWeight: 650, color: word.color ? `${word.color}.main` : "text.secondary" }}>{word.label}</Box>}
                   {held?.has(s.symbol) && <Box component="span" sx={{ fontSize: "0.75rem", fontWeight: 600, color: "primary.main" }}>held</Box>}
                   {s.followed && <StarIcon aria-hidden sx={{ fontSize: 14, alignSelf: "center", color: "primary.main" }} />}
                   {fromHigh && s.fromHighPct != null && <Box component="span" sx={{ fontSize: "0.75rem", color: "text.secondary" }}>{fmtPct(s.fromHighPct, 0)} from high</Box>}

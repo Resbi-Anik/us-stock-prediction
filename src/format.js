@@ -40,18 +40,6 @@ export function fmtCap(v) {
   return "$" + (v / 1e6).toFixed(0) + "M";
 }
 
-/** Verdict -> label + MUI color. Verdicts come from final-rank tiers. */
-export function verdictMeta(verdict) {
-  switch (verdict) {
-    case "BUY":
-      return { label: "top fifth", color: "success" };
-    case "SELL":
-      return { label: "bottom fifth", color: "error" };
-    default:
-      return { label: "middle", color: "default" };
-  }
-}
-
 const RUN_UP_PCT = 10;
 /** A stock that has just fallen a lot, in a day or a week: { text, short }, or null. */
 export function fell(s) {

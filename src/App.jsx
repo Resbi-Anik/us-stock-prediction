@@ -45,6 +45,7 @@ import Changes from "./components/Changes.jsx";
 import { changesSince, remember, resultsSoon } from "./changes.js";
 import { gradesOf } from "./grades.js";
 import { getFollowed, saveFollow } from "./follow.js";
+import { callsOf } from "./call.js";
 import { getHoldings, saveHoldings, saveTrades, plan } from "./holdings.js";
 
 const AUTO_REFRESH_SECONDS = 5 * 60;
@@ -350,11 +351,15 @@ export default function App({ mode, onToggleMode, user, mail, onSignOut, onRemov
 
   // the tested routine, applied to what is held: looked at a month after buying, kept while it still ranks high
   const basket = useMemo(() => atCost(data?.model.basket, costBps), [data?.model.basket, costBps]);
-  const rule = basket ? { horizon: data.horizonDays, keepTop: patientOf(basket)?.top ?? basket.n } : null;
-  const holdingPlan = useMemo(
-    () => holdings && plan(holdings, testedOrder(ranked).map((s) => s.symbol), rule && { horizon: rule.horizon, keepTop: rule.keepTop }),
-    [holdings, ranked, rule?.horizon, rule?.keepTop],
-  );
+  const n = basket?.n;
+  const horizon = data?.horizonDays;
+  const keepTop = basket && (patientOf(basket)?.top ?? n);
+  const rule = useMemo(() => (n ? { horizon, n, keepTop } : null), [horizon, n, keepTop]);
+  const order = useMemo(() => testedOrder(ranked).map((s) => s.symbol), [ranked]);
+  const holdingPlan = useMemo(() => holdings && plan(holdings, order, rule), [holdings, order, rule]);
+  // the same routine as one word a stock: none while a basket cannot be formed (as in basketPicks), nor
+  // before it is known what is held, or a stock to sell could say Buy
+  const calls = useMemo(() => callsOf(order, holdingPlan && order.length >= 3 ? rule : null, holdingPlan?.rows), [order, rule, holdingPlan]);
 
   const mine = useMemo(() => new Set([...held, ...(follows || [])]), [held, follows]);
   const changes = useMemo(
@@ -415,6 +420,8 @@ export default function App({ mode, onToggleMode, user, mail, onSignOut, onRemov
     if (e.key === "Escape" && inPane && e.target.tagName !== "INPUT") closeDetail();
   };
 
+  // a stock the Shariah filter hides has its place among all, as its rank has
+  const selectedCall = selectedStock && (calls.get(selectedStock.symbol) || callsOf(testedOrder(data.stocks).map((s) => s.symbol), holdingPlan && rule, holdingPlan?.rows).get(selectedStock.symbol));
   const priceDay = data && (data.liveBar ? "price during trading" : `close of ${dayLabel(data.asOf)}`);
   const detail = selectedStock && (
     <StockDialog
@@ -427,10 +434,20 @@ export default function App({ mode, onToggleMode, user, mail, onSignOut, onRemov
       priceDay={priceDay}
       asOf={data.asOf}
       grades={grades.get(selectedStock.symbol)}
+      call={selectedCall?.call && {
+        ...selectedCall,
+        rule,
+        basket,
+        holding: holdingPlan.rows.find((h) => h.symbol === selectedStock.symbol) || null,
+        look: { buyDay: data.buyDay, reviewDay: data.reviewDay },
+        replaceBy: holdingPlan.replacements.slice(holdingPlan.sell.indexOf(selectedStock.symbol)).slice(0, 1),
+        none: noneHeld,
+        nextDay: holdingPlan.nextDay,
+        filtered: shariahOnly && calls.has(selectedStock.symbol),
+      }}
       follow={follows && { on: follows.includes(selectedStock.symbol), onChange: (on) => changeFollow(selectedStock.symbol, on) }}
       hold={holdings && {
         holding: holdingPlan.rows.find((h) => h.symbol === selectedStock.symbol) || null,
-        rule,
         asOf: data.asOf,
         // a change made here leaves nothing in the list to take back
         onSave: (day, price, shares) =>
@@ -558,7 +575,7 @@ export default function App({ mode, onToggleMode, user, mail, onSignOut, onRemov
       </Box>
     </>
   );
-  const list = <StockList stocks={rows} selected={selectedStock?.symbol} onSelect={openDetail} ranks={!onlyPicks} groups={!onlyPicks && !typed} risk={onlyPicks && mixedRisk(rows)} held={held} fromHigh={field === FALLEN} />;
+  const list = <StockList stocks={rows} selected={selectedStock?.symbol} onSelect={openDetail} ranks={!onlyPicks} groups={!onlyPicks && !typed} risk={onlyPicks && mixedRisk(rows)} held={held} calls={onlyPicks ? null : calls} fromHigh={field === FALLEN} />;
 
   const briefing = data && (
     <>
@@ -622,6 +639,7 @@ export default function App({ mode, onToggleMode, user, mail, onSignOut, onRemov
   const compare = data && (
     <AllStocks
       stocks={ranked}
+      calls={calls}
       query={query}
       field={field}
       search={search}

@@ -6,30 +6,15 @@ import { dateLabel, fmtDollars, fmtPrice, fmtShares } from "../format.js";
 
 const today = () => new Date().toLocaleDateString("en-CA"); // the reader's own date, as 2026-12-30
 
-/** What the tested routine says about a stock that is held (plan, in holdings.js), in a sentence. */
-function advice(holding, rule) {
-  switch (holding.act) {
-    case "wait":
-      return `The tested routine does nothing until ${dateLabel(holding.reviewDay)}, a month of trading days after buying.`;
-    case "keep":
-      return `It still ranks in the top ${rule.keepTop}, so the routine keeps it. Next look: ${dateLabel(holding.reviewDay)}.`;
-    case "sell":
-      return `The month is up and it no longer ranks in the top ${rule.keepTop}: the routine sells it and buys the best-ranked stock not yet held.`;
-    default:
-      return null;
-  }
-}
-
 /**
- * Marks a stock as bought, or shows since when it is held and what the tested
- * routine does with it now. The day and the price are what the page measures
+ * Marks a stock as bought, or shows since when it is held (what to do with it
+ * now is said in Call.jsx). The day and the price are what the page measures
  * it from; the price and the number of shares may be left empty.
- *   holding  { day, price, shares, value, gain, act, reviewDay } when it is held, else null
- *   rule     { keepTop } of the routine
+ *   holding  { day, price, shares, value, gain } when it is held, else null
  *   asOf     the trading day the prices on screen are from
  *   onSave(day, price, shares), onRemove()  each returns a promise; a failure carries the message to show
  */
-export default function Hold({ holding, rule, asOf, onSave, onRemove }) {
+export default function Hold({ holding, asOf, onSave, onRemove }) {
   const [editing, setEditing] = useState(false);
   const [day, setDay] = useState("");
   const [price, setPrice] = useState("");
@@ -125,7 +110,6 @@ export default function Hold({ holding, rule, asOf, onSave, onRemove }) {
         <b>You hold this</b> since {dateLabel(holding.day)}
         {holding.price != null && ` at $${fmtPrice(holding.price)}`}.{" "}
         {holding.value != null && `${fmtShares(holding.sharesNow)} share${holding.sharesNow === 1 ? "" : "s"}, worth ${fmtDollars(holding.value)} (${fmtDollars(holding.gain, true)}). `}
-        {advice(holding, rule)}
       </span>
       <Box sx={{ display: "flex", gap: 0.4 }}>
         <Button size="small" disabled={busy} onClick={edit}>Change</Button>

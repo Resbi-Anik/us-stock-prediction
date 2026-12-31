@@ -12,6 +12,7 @@ import Typography from "@mui/material/Typography";
 import { alpha, useTheme } from "@mui/material/styles";
 import { fmtPct, fmtPrice, fmtPriceShort, riskMeta, analystMeta, newsMeta, estimatesMeta, targetUpside, runUp, fell } from "../format.js";
 import { deltaColor } from "../theme.js";
+import { CALLS } from "../call.js";
 import { MoveMarks } from "./MoveMarks.jsx";
 import NextRows, { useBatch } from "./NextRows.jsx";
 
@@ -43,6 +44,10 @@ const toned = (meta, text) => ({
 const COLUMNS = [
   { key: "symbol", label: "Symbol", get: (s) => s.symbol, dir: "asc", align: "left", sx: pinned },
   { key: "rank", label: "Rank", get: (s) => s.rank, text: (s) => s.rank, dir: "asc" },
+  {
+    key: "call", label: "Call", optional: true, get: (s) => CALLS[s.call]?.order, dir: "asc", align: "center", title: "What the tested routine does today: sells what no longer ranks high enough after a month, and buys the best-ranked for each free place",
+    text: (s) => (CALLS[s.call]?.order != null ? CALLS[s.call].label : "–"), color: (theme, s) => theme.palette[CALLS[s.call]?.color]?.main,
+  },
   {
     key: "risk", label: "Risk", get: (s) => RISK_ORDER[s.riskTier], dir: "asc", align: "center",
     text: (s) => s.riskTier, color: (theme, s) => theme.palette[riskMeta(s.riskTier).color].main,
