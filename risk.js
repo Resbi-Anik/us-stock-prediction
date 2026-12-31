@@ -86,4 +86,54 @@ function portfolioRisk(rows, seriesOf, sigmaOf, market) {
   };
 }
 
-module.exports = { portfolioRisk };
+/** The falls of the market from a high to the low before the next high, of `least` or more: [{ from, to, pct }]. */
+function marketFalls(market, least = 0.15) {
+  const { dates, adj } = market;
+  const out = [];
+  let high = 0, low = 0;
+  const close = () => {
+    const fall = adj[low] / adj[high] - 1;
+    if (fall <= -least) out.push({ from: dates[high], to: dates[low], pct: +(fall * 100).toFixed(1) });
+  };
+  for (let i = 1; i < adj.length; i++) {
+    if (adj[i] >= adj[high]) {
+      close();
+      high = low = i;
+    } else if (adj[i] < adj[low]) low = i;
+  }
+  close(); // one that has not been made good yet
+  return out;
+}
+
+/**
+ * For the stress test on the page, a function of one stock's history: its
+ * { beta, falls }. `beta` is how much it moved with the market over the past
+ * year, `falls` its own change over each of the market's falls in %. null
+ * where it has too little history. What the page makes of beta: src/stress.js.
+ */
+function stressReader(market, falls) {
+  const days = market.dates.slice(-YEAR);
+  const index = dailyReturns(market, days);
+  const at = (s, day) => {
+    let lo = 0, hi = s.dates.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (s.dates[mid] === day) return s.adj[mid];
+      if (s.dates[mid] < day) lo = mid + 1;
+      else hi = mid - 1;
+    }
+    return null;
+  };
+  return (s) => {
+    const toMarket = link(index, dailyReturns(s, days));
+    return {
+      beta: toMarket ? +toMarket.slope.toFixed(2) : null,
+      falls: falls.map((f) => {
+        const a = at(s, f.from), b = at(s, f.to);
+        return a > 0 && b > 0 ? +((b / a - 1) * 100).toFixed(1) : null;
+      }),
+    };
+  };
+}
+
+module.exports = { portfolioRisk, marketFalls, stressReader };

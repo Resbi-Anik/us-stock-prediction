@@ -53,8 +53,7 @@ function Overview({ rows, risk, sectorOf }) {
           <Box component="b" sx={strong}>
             ±{risk.swingPct}%{sum && !sum.missing && ` (${fmtDollars((sum.value * risk.swingPct) / 100)})`}
           </Box>{" "}
-          in a month, and one month in three more than that. If the S&amp;P 500 fell 10%, expect about{" "}
-          <Box component="b" sx={strong}>{risk.beta > 0 ? "-" : "+"}{Math.abs(risk.beta * 10).toFixed(0)}%</Box>.
+          in a month, and one month in three more than that.
           {main && rows.length > 1 && main.pct >= 40 && <> {main.pct}% is in {main.sector}, which tends to fall together.</>}
           {risk.largest && rows.length > 1 && risk.largest.pct >= 20 && <> {risk.largest.symbol} alone is {risk.largest.pct}%.</>}
           {risk.leftOut.length > 0 && <> Without {risk.leftOut.join(", ")}: too little to go by.</>}

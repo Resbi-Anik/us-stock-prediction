@@ -33,6 +33,7 @@ import NewsCard from "./components/NewsCard.jsx";
 import { dayLabel, marketStateLabel } from "./format.js";
 import StockSearch from "./components/StockSearch.jsx";
 import FieldSelect from "./components/FieldSelect.jsx";
+import StressTest from "./components/StressTest.jsx";
 import { atCost, basketPicks, mixedRisk, patientOf, shared, testedOrder } from "./basket.js";
 import { inField, rankAndTier, buildSummary, searchStocks } from "./summary.js";
 import { saved } from "./saved.js";
@@ -528,6 +529,7 @@ export default function App({ mode, onToggleMode, user, onSignOut, onSignedOut }
         }}
         onForget={(i) => changeInList(saveHoldings({ holdings, sold: book.sold.filter((_, j) => j !== i) }), "Sale removed from the record.")}
       />
+      <StressTest holdings={holdings} picks={found?.picks} stockOf={stockOf} falls={data.market?.falls} />
       {/* beside the page on wide screens */}
       {!panes && found && (
         <Box component="section" sx={{ mt: 4 }}>

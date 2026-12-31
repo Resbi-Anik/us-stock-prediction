@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { portfolioRisk } = require("../risk.js");
+const { portfolioRisk, marketFalls, stressReader } = require("../risk.js");
 
 // 260 days of returns from a fixed sequence, so every run is the same
 const N = 260;
@@ -47,4 +47,20 @@ test("a stock with too little to go by is named, and nothing is said without any
   assert.equal(risk([]), null);
   assert.equal(risk([{ symbol: "SAME" }], null), null); // no volatility forecast yet
   assert.equal(portfolioRisk([{ symbol: "SAME" }], () => all.SAME, () => 0.1, undefined), null);
+});
+
+test("the market's falls run from a high to the low before the next high", () => {
+  const market = { dates: ["a", "b", "c", "d", "e", "f", "g", "h"], adj: [100, 120, 90, 96, 121, 115, 130, 100] };
+  assert.deepEqual(marketFalls(market), [{ from: "b", to: "c", pct: -25 }, { from: "g", to: "h", pct: -23.1 }]); // the last is not over
+  assert.deepEqual(marketFalls(market, 0.24).length, 1);
+});
+
+test("each stock says how it moves with the market and what it did in the falls it was there for", () => {
+  const falls = [{ from: dates[0], to: dates[30], pct: -20 }, { from: dates[220], to: dates[250], pct: -20 }];
+  const read = stressReader(all.SPY, falls);
+  assert.equal(read(all.TWICE).beta, 2);
+  assert.equal(read(all.SAME).falls[0], +((all.SAME.adj[30] / all.SAME.adj[0] - 1) * 100).toFixed(1));
+  assert.equal(read(all.NEW).beta, null); // 50 days
+  assert.equal(read(all.NEW).falls[0], null);
+  assert.equal(typeof read(all.NEW).falls[1], "number");
 });

@@ -365,6 +365,15 @@ npm run build      # build the React app into dist/
 node server.js     # serve app + API
 ```
 
+**Load test (for development).** `npm run load-test` checks that the app stays
+within the live host's 512 MB. It runs a copy of the server in a temporary folder
+with the start command of `render.yaml`, reloads every stock several times while
+readers keep asking for the ranking, prints the peak memory and the answer times,
+and fails above 470 MB. Nothing it does reaches the track record, the accounts or
+the live site. `-- --rounds 10 --readers 20` makes it harder, and `-- --filings`
+adds the SEC downloads. Run it after changing the list of stocks or how data is
+kept. It measures this computer; the live host may differ by some tens of MB.
+
 **Company financials (optional, free).** The SEC asks automated clients to
 identify themselves with a contact address. Copy `.env.example` to `.env` and
 put your email in it:
@@ -441,11 +450,19 @@ planted signal out-of-sample, and reports *no* edge on pure noise.
   may have, its swing in a month from each stock's volatility forecast and how
   they moved together over the past year (`risk.js`; on 84 past months of
   random baskets, with a plain volatility forecast, the actual move stayed within
-  it 71% to 73% of the time), what a
-  10% fall of the S&P 500 would likely do to it, and a sector or a stock that
+  it 71% to 73% of the time), and a sector or a stock that
   is a large part of it. *Add these days to my calendar* makes a calendar file
   with the look days and the results dates; the browser tab shows how many are to
   be sold.
+- **Stress test** — what a fall of the S&P 500 by 10, 20 or 30% may do to what
+  you hold, in money when the numbers of shares are entered, or to the top picks,
+  so it can be tried with nothing marked as bought. Below it, what the same stocks
+  did in the market's real falls of 15% or more in the past ten years. The estimate
+  (`guess` in `src/stress.js`) uses how each stock moved with the market over the
+  past year. In the four falls of 2018 to 2025 random tens of today's stocks came
+  on average to −23, −40, −22 and −24%, and it said −21, −37, −27 and −22%; eight
+  in ten were within 10 points, except in 2022, when it was up to 16 too gloomy.
+  Plain beta times the fall missed the wildest stocks by 12 points on average, this by 3.
 - **What the routine would trade** — on a look day the sales and what their
   money buys, or an amount spread over the picks to begin with: in shares, in
   equal parts, with the cost you chose, for whole shares or parts of one. It can
@@ -882,12 +899,13 @@ the record. A paid plan does not sleep.
   page until someone is signed in), `App.jsx`, `components/`
   (SignIn, AccountMenu, Briefing, StockList, StockSearch, FieldSelect, AllStocks, StockTable,
   NextRows, StockDialog, SummaryCard, NewsCard, ModelReliabilityCard, TrackRecordCard,
-  Holdings, Hold, SoldForm, Orders, Sparkline), `session.js`, `basket.js`, `holdings.js`,
-  `orders.js` (the list of trades), `calendar.js`, `theme.js`, `format.js`, `summary.js`. Below 1000 px wide (or
+  Holdings, Hold, StressTest, SoldForm, Orders, Sparkline), `session.js`, `basket.js`, `holdings.js`,
+  `stress.js`, `orders.js` (the list of trades), `calendar.js`, `theme.js`, `format.js`, `summary.js`. Below 1000 px wide (or
   600 px high) it is one column with Briefing, Stocks and Compare pages, on a
   phone from a bar at the bottom; above that the list stays beside the briefing
   or a stock's details; from 1800 px all three show at once.
 - `test/` — unit and end-to-end tests (`npm test`).
+- `dev/` — the load test (`npm run load-test`, see *Load test*).
 - `public/` — PWA manifest and icons.
 
 ## Customize

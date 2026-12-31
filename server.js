@@ -68,7 +68,7 @@ const edgar = require("./edgar.js");
 const auth = require("./auth.js").fromEnv(store);
 const holdings = require("./holdings.js");
 const held = holdings.fromEnv(store);
-const { portfolioRisk } = require("./risk.js");
+const { portfolioRisk, marketFalls, stressReader } = require("./risk.js");
 
 const PORT = process.env.PORT || 3000;
 const CACHE_TTL_MS = 5 * 60 * 1000; // light refresh cadence
@@ -653,6 +653,8 @@ async function runScreen() {
   const sigmaOf = (e) => sigmas.get(e);
   sigmaBySymbol = new Map(live.map((e) => [e.member.stock.symbol, sigmas.get(e)]));
   const tierOf = E.riskTierer(live.map(sigmaOf));
+  const falls = marketFalls(spy); // of the past ten years
+  const stressOf = stressReader(spy, falls);
 
   // a day even the index has no price for still counts, so no change is shown across it
   const unpriced = (spy.empty?.length ? spy.empty.map((e) => e.date) : spy.hole ? [spy.hole] : []).filter((d) => !spy.dates.includes(d));
@@ -718,6 +720,7 @@ async function runScreen() {
       },
       expectedRangePct: +(kv.k68 * sigma * 100).toFixed(1), // typical (68%) 1-month move
       riskTier,
+      stress: stressOf(data.series[s.symbol]), // the whole history: `s` may be cut to its latest part
       factors: [...pick(contrib, 1), ...pick([...contrib].reverse(), -1)],
       analystPit:
         raw && !(Number.isNaN(raw[0]) && Number.isNaN(raw[1]))
@@ -825,6 +828,7 @@ async function runScreen() {
         const now = E.marketRegime(market);
         return { ...now, history: validation.regime || null };
       })(),
+      falls,
       regime: spyAbove200 ? "risk-on" : "risk-off",
       spyAbove200,
       spyChg20d: spans(spy, spy.dates.length - 1, 20) ? fin((spy.closes.at(-1) / spy.closes.at(-21) - 1) * 100, 1) : null,
