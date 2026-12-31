@@ -32,10 +32,11 @@ import { MoveNotes } from "./components/MoveMarks.jsx";
 import NewsCard from "./components/NewsCard.jsx";
 import { dayLabel, marketStateLabel } from "./format.js";
 import StockSearch from "./components/StockSearch.jsx";
+import FallenNote from "./components/FallenNote.jsx";
 import FieldSelect from "./components/FieldSelect.jsx";
 import StressTest from "./components/StressTest.jsx";
 import { atCost, basketPicks, mixedRisk, patientOf, shared, testedOrder } from "./basket.js";
-import { inField, rankAndTier, buildSummary, searchStocks } from "./summary.js";
+import { FALLEN, inField, rankAndTier, buildSummary, searchStocks } from "./summary.js";
 import { saved } from "./saved.js";
 import More from "./components/More.jsx";
 import AccountMenu from "./components/AccountMenu.jsx";
@@ -130,7 +131,7 @@ export default function App({ mode, onToggleMode, user, onSignOut, onSignedOut }
   const [view, setView] = useState("picks"); // which stocks the side list shows: "picks" or "all"
   const [weakest, setWeakest] = useState(false); // the whole ranking from its other end
   const [query, setQuery] = useState("");
-  const [fieldChosen, setField] = useState(""); // a sector or a field of one, "" = all
+  const [fieldChosen, setField] = useState(""); // a sector, a field of one or FALLEN, "" = all
   const [page, setPage] = useState("briefing"); // a key of PAGES
   const phone = useMediaQuery("(max-width:599px)", { noSsr: true });
   const panes = useMediaQuery(PANES, { noSsr: true });
@@ -492,11 +493,12 @@ export default function App({ mode, onToggleMode, user, onSignOut, onSignedOut }
                 </ButtonBase>
               </Box>
             )}
+        {field === FALLEN && <FallenNote />}
         <MoveNotes stocks={rows} />
       </Box>
     </>
   );
-  const list = <StockList stocks={rows} selected={selectedStock?.symbol} onSelect={openDetail} ranks={!onlyPicks} groups={!onlyPicks && !typed} risk={onlyPicks && mixedRisk(rows)} held={held} />;
+  const list = <StockList stocks={rows} selected={selectedStock?.symbol} onSelect={openDetail} ranks={!onlyPicks} groups={!onlyPicks && !typed} risk={onlyPicks && mixedRisk(rows)} held={held} fromHigh={field === FALLEN} />;
 
   const briefing = data && (
     <>
@@ -564,7 +566,7 @@ export default function App({ mode, onToggleMode, user, onSignOut, onSignedOut }
       search={search}
       fieldSelect={fieldSelect}
       filter={shariahSwitch}
-      notes={<MoveNotes stocks={ranked} />}
+      notes={<>{field === FALLEN && <FallenNote />}<MoveNotes stocks={ranked} /></>}
       showShariah={!shariahOnly}
       selected={selectedStock?.symbol}
       onSelect={openDetail}

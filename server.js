@@ -68,7 +68,7 @@ const edgar = require("./edgar.js");
 const auth = require("./auth.js").fromEnv(store);
 const holdings = require("./holdings.js");
 const held = holdings.fromEnv(store);
-const { portfolioRisk, marketFalls, stressReader } = require("./risk.js");
+const { fromHigh, portfolioRisk, marketFalls, stressReader } = require("./risk.js");
 
 const PORT = process.env.PORT || 3000;
 const CACHE_TTL_MS = 5 * 60 * 1000; // light refresh cadence
@@ -697,6 +697,7 @@ async function runScreen() {
       chg5d: spans(s, i, 5) ? fin((c[i] / c[i - 5] - 1) * 100) : null, // plain prices, like the chart beside it
       chg20d: spans(s, i, 20) ? fin((c[i] / c[i - 20] - 1) * 100) : null,
       rsi: fin(m.rsi14[i], 1),
+      fromHighPct: fromHigh(s.adj, i),
       fiftyTwoWeekHigh: s.quote?.fiftyTwoWeekHigh ?? null,
       fiftyTwoWeekLow: s.quote?.fiftyTwoWeekLow ?? null,
       // --- ranking layers (percentiles, 0-100) ---

@@ -7,7 +7,7 @@ const { WATCHLIST, FIELDS, FIELDS_BY_SYMBOL, SECTOR_BY_SYMBOL } = createRequire(
 // the page's source is ES modules without a package type: load it as one
 const src = readFileSync(new URL("../src/summary.js", import.meta.url), "utf8");
 const load = (text) => import("data:text/javascript," + encodeURIComponent(text));
-const { searchStocks, inField } = await load(src);
+const { searchStocks, inField, isFallen, FALLEN } = await load(src);
 const { fmtGrowth, estimatesMeta, runUp, fell } = await load(readFileSync(new URL("../src/format.js", import.meta.url), "utf8"));
 
 test("typing a symbol always finds that stock first", () => {
@@ -79,4 +79,15 @@ test("a crash is flagged as clearly as a rise, and both can apply", () => {
   assert.equal(fell({ chg1d: null, chg5d: -9.9 }), null);
   const both = { chg1d: -11, chg5d: 2, chg20d: 25 };
   assert.ok(fell(both) && runUp(both));
+});
+
+test("the fallen are far below their high and in the better half of the ranking", () => {
+  const s = (symbol, fromHighPct, rankPct) => ({ symbol, name: symbol + " Reliable Company", sector: "Technology", fields: ["Chips"], fromHighPct, rankPct });
+  const stocks = [s("A", -30, 50), s("B", -29.9, 90), s("C", -60, 49), s("D", null, 90), s("E", -45, 100)];
+  assert.deepEqual(stocks.filter(isFallen).map((x) => x.symbol), ["A", "E"]);
+  assert.deepEqual(stocks.filter((x) => inField(x, FALLEN)).map((x) => x.symbol), ["A", "E"]);
+  assert.equal(stocks.filter((x) => inField(x, "Chips")).length, 5);
+  for (const q of ["fallen", "fallen stocks", "comeback", "fallen chips"]) assert.deepEqual(searchStocks(stocks, q).map((x) => x.symbol), ["A", "E"], q);
+  assert.equal(searchStocks(stocks, "recov").length, 0); // only the whole word
+  assert.equal(searchStocks(stocks, "reli").length, 5);
 });

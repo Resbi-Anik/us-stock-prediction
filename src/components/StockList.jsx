@@ -12,10 +12,10 @@ const GROUPS = { BUY: "Top fifth", HOLD: "Middle", SELL: "Bottom fifth" };
 
 /**
  * The stocks as rows, the same on every screen. `ranks` adds the rank numbers, `groups` the fifths, `risk` each risk tier,
- * `held` (a Set of symbols) a mark on the ones the reader holds.
+ * `held` (a Set of symbols) a mark on the ones the reader holds, `fromHigh` how far each is below its high of the past year.
  * A long list is drawn a batch at a time, the rest as the reader gets to it.
  */
-export default function StockList({ stocks: all, selected, onSelect, ranks, groups, risk, held }) {
+export default function StockList({ stocks: all, selected, onSelect, ranks, groups, risk, held, fromHigh }) {
   const theme = useTheme();
   const accent = theme.palette.primary.main;
   const { shown, left, more } = useBatch(all.length, selected ? all.findIndex((s) => s.symbol === selected) : -1);
@@ -51,6 +51,7 @@ export default function StockList({ stocks: all, selected, onSelect, ranks, grou
                 <Box sx={{ fontSize: "0.92rem", display: "flex", flexWrap: "wrap", columnGap: 0.8, alignItems: "baseline" }}>
                   <Box component="span" sx={{ fontWeight: 650 }}>{s.symbol}</Box>
                   {held?.has(s.symbol) && <Box component="span" sx={{ fontSize: "0.75rem", fontWeight: 600, color: "primary.main" }}>held</Box>}
+                  {fromHigh && s.fromHighPct != null && <Box component="span" sx={{ fontSize: "0.75rem", color: "text.secondary" }}>{fmtPct(s.fromHighPct, 0)} from high</Box>}
                   <MoveMarks stock={s} sx={{ fontSize: "0.75rem", fontWeight: 600 }} />
                 </Box>
                 <Box sx={{ fontSize: "0.78rem", color: "text.secondary", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>

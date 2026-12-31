@@ -45,8 +45,20 @@ const FIELD_WORDS = {
   "Crypto": "bitcoin cryptocurrency", "Mortgages": "mortgage loans", "Animal health": "pets vet veterinary", "Building & engineering": "construction", "Building products": "construction", "Water equipment": "pumps",
   "Lithium": "battery batteries mining", "Fertiliser": "fertilizer agriculture", "Packaging": "paper boxes", "Water supply": "utility", "Property services": "real estate", "Offices": "office reit", "Hotels & casino property": "hotel reit", "Timber": "wood forest reit",
 };
-/** Whether a stock is in the chosen sector or field ("" = any; no field has a sector's name). */
-export const inField = (s, choice) => !choice || s.sector === choice || !!s.fields?.includes(choice);
+/**
+ * A choice beside the fields: stocks far below their high of the past year that
+ * the ranking still puts in its better half. Neither the rank nor any other sign
+ * tested tells which of them come back (README, "Fallen stocks").
+ */
+export const FALLEN = "Fallen a lot, may recover";
+export const FALLEN_BY = 30; // %
+export const isFallen = (s) => s.fromHighPct != null && s.fromHighPct <= -FALLEN_BY && s.rankPct >= 50;
+// whole words only: "re" or "com" typed on the way to a name must not bring them all up
+const FALLEN_WORDS = new Set(["fallen", "beaten", "comeback", "comebacks", "rebound", "recover", "recovery"]);
+const fallenWord = (s, w) => FALLEN_WORDS.has(w) && isFallen(s);
+
+/** Whether a stock is in the chosen sector or field, or among the fallen ("" = any; no field has a sector's name). */
+export const inField = (s, choice) => !choice || (choice === FALLEN ? isFallen(s) : s.sector === choice || !!s.fields?.includes(choice));
 
 const plain = (v) => String(v || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
 const wordsOf = (v) => String(v || "").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
@@ -55,7 +67,7 @@ const fieldWords = (s) => (s.fields || []).flatMap((f) => wordsOf(f + " " + (FIE
 /**
  * Symbol, company name or everyday name, ignoring spaces and punctuation; or
  * several of them together ("Apple (AAPL)", "NASDAQ:AAPL", "AMZN stock").
- * Or what the company does ("gold", "oil stocks").
+ * Or what the company does ("gold", "oil stocks"), or "fallen".
  */
 export function matchesQuery(s, query) {
   const q = plain(query);
@@ -63,7 +75,7 @@ export function matchesQuery(s, query) {
   if (!q || texts.some((v) => plain(v).includes(q))) return true;
   const typed = wordsOf(query).filter((w) => !FILLER.has(w));
   const own = [...texts.flatMap(wordsOf), ...fieldWords(s)];
-  return typed.length > 0 && typed.every((w) => own.some((o) => o.startsWith(w)));
+  return typed.length > 0 && typed.every((w) => own.some((o) => o.startsWith(w)) || fallenWord(s, w));
 }
 
 /** Matches, best first: the exact symbol, a name, a field by its own words, then symbols and words that start with the query. */
@@ -76,7 +88,7 @@ export function searchStocks(stocks, query) {
     const names = [s.name, ALIASES[s.symbol]].map((v) => String(v || "").toLowerCase());
     if (names.some((v) => plain(v).startsWith(q) || v.split(/\s+/).some((w) => plain(w) === q))) return 1;
     const field = fieldWords(s);
-    if (typed.length && typed.every((w) => field.includes(w))) return 2; // "gold": the miners before Goldman Sachs
+    if (typed.length && typed.every((w) => field.includes(w) || fallenWord(s, w))) return 2; // "gold": the miners before Goldman Sachs
     if (plain(s.symbol).startsWith(q)) return 3;
     if (names.some((v) => v.split(/\s+/).some((w) => plain(w).startsWith(q)))) return 4;
     return 5;

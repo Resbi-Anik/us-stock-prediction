@@ -19,7 +19,7 @@ export default function StockSearch({ query, onQuery, stocks, ranked, field, all
     ? null
     : hidden
       ? ranked.some((s) => s.symbol === hidden.symbol)
-        ? `${hidden.symbol} is not in ${field}, the field chosen.`
+        ? `${hidden.symbol} is not in “${field}”, chosen in the filter.`
         : `${hidden.symbol} is hidden by the Shariah filter.`
       : leftOut
         ? `${leftOut} is left out for now: its prices could not be loaded.`

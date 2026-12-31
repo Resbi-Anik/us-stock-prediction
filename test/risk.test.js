@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { portfolioRisk, marketFalls, stressReader } = require("../risk.js");
+const { fromHigh, portfolioRisk, marketFalls, stressReader } = require("../risk.js");
 
 // 260 days of returns from a fixed sequence, so every run is the same
 const N = 260;
@@ -63,4 +63,13 @@ test("each stock says how it moves with the market and what it did in the falls 
   assert.equal(read(all.NEW).beta, null); // 50 days
   assert.equal(read(all.NEW).falls[0], null);
   assert.equal(typeof read(all.NEW).falls[1], "number");
+});
+
+test("the distance from the high looks back one year, not further, and needs that year", () => {
+  const adj = [500, ...Array(100).fill(100), 200, ...Array(150).fill(120), 130];
+  assert.equal(adj.length, 253);
+  assert.equal(fromHigh(adj, 252), -35); // the 500 is a day too old
+  assert.equal(fromHigh(adj, 251), -76);
+  assert.equal(fromHigh(adj, 250), null);
+  assert.equal(fromHigh([...adj, 210], 253), 0);
 });

@@ -50,6 +50,7 @@ const COLUMNS = [
   { key: "price", label: "Price", get: (s) => s.price, text: (s) => "$" + fmtPrice(s.price) },
   { key: "chg5d", label: "Past wk", ...signed((s) => s.chg5d), sx: wide },
   { key: "chg20d", label: "Past mo", ...signed((s) => s.chg20d) },
+  { key: "fromHigh", label: "From high", optional: true, dir: "asc", ...signed((s) => s.fromHighPct, 0), title: "Compared with the highest close of the past year" },
   { key: "edge", label: "Next mo vs avg", ...signed((s) => s.prediction?.edgePct, 2), title: "What stocks at this rank went on to earn relative to the average stock over the next month, in the test" },
   {
     key: "pBeat", label: "Odds", get: (s) => s.prediction?.pBeat, title: "Odds of beating the average stock over the next month", sx: wide,

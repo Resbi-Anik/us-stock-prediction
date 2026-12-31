@@ -357,6 +357,40 @@ filings were stand-ins held in memory, so their downloads are not in it.
 In the browser, the stock list and the Compare table draw 50 rows at a time and
 the rest as the reader scrolls to them (`NextRows.jsx`).
 
+### Fallen stocks: which ones come back? (31 December 2026)
+
+Looked at once a month from January 2018, 107 times: every stock then in the
+S&P 500, with 86 of the 200 companies dropped since (the other 114 have no usable
+prices, so the truth is worse than this). "Fallen" is against the highest close of
+the past year.
+
+| In the next 12 months | All stocks | Down 30%+ | Down 50%+ |
+| --- | --- | --- | --- |
+| Return against the average stock | 0 | −1.1% (t −0.3) | −2.0% (t −0.3) |
+| Higher a year later | 63% | 64% | 67% |
+| Back at the old high at some point | 68% | 23% | 13% |
+| Fell another 20% or more at some point | 37% | 46% | 48% |
+| Fell another 40% or more at some point | 10% | 18% | 21% |
+
+So a fallen stock is not a bargain by itself. On today's S&P 500 companies alone,
+the same stocks seem to beat the average by 4.5%: that is only hindsight, the ones
+that did not come back being gone from the list.
+
+Signs tried for telling the ones that recover, among stocks down 30% or more:
+
+| Sign | What happened |
+| --- | --- |
+| Above the 50-day average, or that average rising | no better: −0.7% and −0.9% in the next month, −2.0% and −2.9% in 12 |
+| 15% or more off the low | no better: −0.7% in a month, −2.4% in 12 |
+| The calmer half of stocks | fell another 40% far less often (6% against 19%), but earned no more |
+| The whole market down 10% or more as well | the only clear one: +8.8% in 12 months (t 3.2), but from a few market falls, and it says when, not which |
+| Analysts' targets 30% or more above the price | nothing: 0.0% against the other fallen stocks in the next month (today's companies) |
+| A profit, or growing sales | nothing usable: loss-makers did better, on 126 of today's large companies, which is hindsight again |
+| Top half of the app's ranking | +0.8% in the next month against the bottom half (t 1.4; today's companies), which may be luck. It is not a sign of recovery: 71% were higher a year later and 25% back at their high, against 78% and 34% of the bottom half |
+
+The list uses the ranking because that is what the app orders everything by, for the
+next month, and says beside it that no sign tells which ones recover.
+
 ## Run it
 
 ```bash
@@ -495,6 +529,11 @@ planted signal out-of-sample, and reports *no* edge on pure noise.
   the ranking is made within sectors and never reads them. Gold has two, Newmont
   and Freeport-McMoRan (mainly copper): other large gold miners are not in the
   S&P 500, and a gold fund has no company results to rank.
+- **Fallen a lot, may recover** — a choice at the top of the same filter: stocks
+  30% or more below their highest close of the past year (dividends and splits
+  counted) that are in the top half of the ranking, best rank first, each with its
+  distance from the high. Searching for "fallen" or "comeback" finds them too. The
+  page says how such stocks went on; see *Fallen stocks*.
 - **Stock detail** (tap any row) — the prediction in words, how the
   rank is built layer by layer, the largest model factors with their share, analyst
   consensus / target range / the latest broker actions, estimate revisions,
@@ -903,7 +942,7 @@ the record. A paid plan does not sleep.
   page until someone is signed in), `App.jsx`, `components/`
   (SignIn, AccountMenu, Briefing, StockList, StockSearch, FieldSelect, AllStocks, StockTable,
   NextRows, StockDialog, SummaryCard, NewsCard, ModelReliabilityCard, TrackRecordCard,
-  Holdings, Hold, StressTest, SoldForm, Orders, Sparkline), `session.js`, `basket.js`, `holdings.js`,
+  Holdings, Hold, StressTest, FallenNote, SoldForm, Orders, Sparkline), `session.js`, `basket.js`, `holdings.js`,
   `stress.js`, `orders.js` (the list of trades), `calendar.js`, `theme.js`, `format.js`, `summary.js`. Below 1000 px wide (or
   600 px high) it is one column with Briefing, Stocks and Compare pages, on a
   phone from a bar at the bottom; above that the list stays beside the briefing

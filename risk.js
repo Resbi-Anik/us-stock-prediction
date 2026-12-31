@@ -136,4 +136,12 @@ function stressReader(market, falls) {
   };
 }
 
-module.exports = { portfolioRisk, marketFalls, stressReader };
+/** How far (%) the close at bar `i` is below the highest one of the past year, dividends and splits counted; null under a year. */
+function fromHigh(adj, i) {
+  if (i < YEAR - 1) return null;
+  let high = 0;
+  for (let j = i - YEAR + 1; j <= i; j++) high = Math.max(high, adj[j]);
+  return adj[i] > 0 ? +((adj[i] / high - 1) * 100).toFixed(1) : null;
+}
+
+module.exports = { fromHigh, portfolioRisk, marketFalls, stressReader };
