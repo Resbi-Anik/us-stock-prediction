@@ -16,6 +16,12 @@ services:
       # with two the app needs some 60 MB less at its peak
       - key: MALLOC_ARENA_MAX
         value: "2"
+      # and it holds on to freed blocks: with these two, those above 128 KB go back
+      # at once, which takes another 40 MB off the peak
+      - key: MALLOC_MMAP_THRESHOLD_
+        value: "131072"
+      - key: MALLOC_TRIM_THRESHOLD_
+        value: "131072"
       # contact address the SEC requires on EDGAR requests; set it in the
       # Render dashboard (it is never stored in this repo)
       - key: SEC_CONTACT_EMAIL

@@ -1598,7 +1598,7 @@ async function handle(req, res) {
       awake: awake.url ? { answeredAt: awake.answeredAt, error: awake.error } : null,
       lastRanking: lastScan ? lastScan.status() : null,
       // the host stops a server that needs more than 512 MB; a start nobody asked for is the sign of it
-      memory: { peakMb: peakMb(), pools: Number(process.env.MALLOC_ARENA_MAX) || null, startedAt: new Date(Date.now() - process.uptime() * 1000).toISOString() },
+      memory: { peakMb: peakMb(), tuned: ["MALLOC_ARENA_MAX", "MALLOC_MMAP_THRESHOLD_", "MALLOC_TRIM_THRESHOLD_"].every((k) => process.env[k]), startedAt: new Date(Date.now() - process.uptime() * 1000).toISOString() },
       stray: stray && { at: new Date(stray.at).toISOString(), error: stray.error },
       earlier: runs ? runs.status() : null,
       trackRecord: trackCloud ? trackCloud.status() : { kept: DISK_LASTS ? "file" : "memory" },
@@ -1675,7 +1675,7 @@ if (require.main === module) {
       sendAlerts();
     }, 5 * 60 * 1000).unref();
     setInterval(stayAwake, 60 * 1000).unref();
-    if (runs) setInterval(() => runs.seen(), 5 * 60 * 1000).unref();
+    if (runs) setInterval(() => runs.seen(), 60 * 1000).unref();
   });
   // on a deploy, finish the answers in progress before leaving
   process.on("SIGTERM", () => {

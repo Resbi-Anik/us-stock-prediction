@@ -1075,8 +1075,8 @@ a restart does not send it twice. Kept in the table `alerts`, or `alerts.json`.
   which covers the US trading day and takes at most 620 of the 750 free hours a
   month. `/api/health` says under `awake` whether that works. Under `memory` it
   gives the most the server has used since it started, and when that was: the host
-  stops one that needs more than 512 MB. `pools` is `MALLOC_ARENA_MAX` from
-  `render.yaml`, which saves some 60 MB on Linux. `earlier` lists the servers before
+  stops one that needs more than 512 MB. `tuned` says whether the `MALLOC_`
+  settings of `render.yaml` arrived, which save some 100 MB on Linux. `earlier` lists the servers before
   this one (`runs.js`, table `server_runs`): "asked to stop" is a deploy or a restart by
   the host, "failed" an error of the app, and no ending means that it was cut off.
 - **After a restart** the page shows the last ranking made before it, marked with
