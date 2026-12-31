@@ -33,6 +33,7 @@
  *   in holdings.json in the data directory.
  */
 
+const crypto = require("crypto");
 const { d1Client } = require("./auth.js");
 
 const FILE = "holdings.json";
@@ -389,4 +390,12 @@ function trade(state, trades, seriesOf, stocks, now = Date.now()) {
   return { holdings, sold };
 }
 
-module.exports = { barOf, splitsSince, averageOver, firstFrom, clean, cleanSold, trade, describe, review, dayAfter, fileHoldings, d1Holdings, fromEnv, MAX_HOLDINGS, MAX_SOLD, BODY_LIMIT };
+/** Names a state of the lists: a page that replaces them says which one it started from. */
+const versionOf = ({ holdings, sold }) =>
+  crypto
+    .createHash("sha256")
+    .update(JSON.stringify([holdings.map((h) => [h.symbol, h.day, h.price ?? null, h.shares ?? null]), sold.map((x) => [x.symbol, x.day, x.soldDay, x.soldPrice ?? null, x.shares ?? null])]))
+    .digest("base64url")
+    .slice(0, 16);
+
+module.exports = { versionOf, barOf, splitsSince, averageOver, firstFrom, clean, cleanSold, trade, describe, review, dayAfter, fileHoldings, d1Holdings, fromEnv, MAX_HOLDINGS, MAX_SOLD, BODY_LIMIT };

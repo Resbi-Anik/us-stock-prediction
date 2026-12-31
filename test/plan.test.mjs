@@ -56,6 +56,4 @@ test("kept at its look, a stock is not judged again before the next one", () => 
   assert.equal(late(45, undefined), "sell", "no day on file tells: today's rank does");
   assert.equal(late(8, 40), "keep", "it is back");
   assert.equal(late(45, 12, 5), "wait");
-  // the places of other days are in the whole ranking, not in a filtered one
-  assert.equal(plan([{ ...holding("S45", 25, "2027-02-02"), lookPlace: 12 }], order, rule, false).rows[0].act, "sell");
 });

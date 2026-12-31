@@ -9,13 +9,17 @@ export default class Crash extends Component {
   static getDerivedStateFromError() {
     return { failed: true };
   }
+  again = () => {
+    window.history.replaceState(null, ""); // the stock that was open may be what failed
+    window.location.reload();
+  };
   render() {
     if (!this.state.failed) return this.props.children;
     return (
       <div role="alert" style={{ font: "16px/1.6 system-ui, sans-serif", maxWidth: 480, margin: "14vh auto 0", padding: "0 20px" }}>
         <h1 style={{ fontSize: "1.4rem" }}>This page could not be shown</h1>
         <p>Something went wrong in the app. Your lists are kept on the server and are not affected.</p>
-        <button type="button" onClick={() => window.location.reload()} style={{ font: "inherit", fontWeight: 600, padding: "10px 18px", borderRadius: 10, cursor: "pointer" }}>
+        <button type="button" onClick={this.again} style={{ font: "inherit", fontWeight: 600, padding: "10px 18px", borderRadius: 10, cursor: "pointer" }}>
           Load it again
         </button>
         <p style={{ fontSize: "0.85rem", marginTop: 24 }}>

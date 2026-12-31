@@ -43,7 +43,8 @@ const dayName = (iso) => new Date(iso + "T12:00:00Z").toLocaleDateString("en-GB"
 /**
  * What is new for one person after a trading day.
  *   day       that day
- *   held      their holdings as holdings.js describes them ({ symbol, day, held })
+ *   held      their holdings as holdings.js describes them ({ symbol, day, held }), with
+ *             `lookPlace` for one that was looked at before today (server.js)
  *   followed  symbols
  *   stocks    the day's ranking, as the page gets it
  *   before    the symbols by the tested ranking of an earlier day, best first; null when none compares
@@ -68,7 +69,7 @@ function digest({ day, held, followed, stocks, before, rule, told = {} }) {
     const at = place.get(h.symbol);
     const month = rule && h.held != null ? Math.floor(h.held / rule.horizon) : 0;
     // looked at once a month, like the routine that was tested: a stock kept then is not judged again the day after
-    if (at && month > 0 && isNew(`look:${h.symbol}:${h.day}:${month}`) && at > rule.keepTop) {
+    if (at && month > 0 && !(h.lookPlace <= rule.keepTop) && isNew(`look:${h.symbol}:${h.day}:${month}`) && at > rule.keepTop) {
       lines.push({ symbol: h.symbol, text: `${h.symbol}: held a month and now ranked ${at}, out of the top ${rule.keepTop}. The tested routine sells it and buys the best-ranked stock you do not hold. (If you set your own trading cost in the app, go by what the app says.)` });
     }
   }

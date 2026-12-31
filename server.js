@@ -102,7 +102,7 @@ auth.beforeRemoval(async (userId) => {
   await held.put(userId, { holdings: [], sold: [] });
 });
 // a device whose session was ended must not go on being told about someone's stocks
-auth.whenSessionsEnd((userId) => inTurn(userId, () => devices.put(userId, [])));
+auth.whenSessionsEnd((userId) => inTurn(userId, () => devices.silence(userId)));
 const { fromHigh, portfolioRisk, marketFalls, stressReader } = require("./risk.js");
 
 const PORT = process.env.PORT || 3000;
@@ -1016,11 +1016,12 @@ async function getScreen() {
 /**
  * /api/holdings, for whoever is signed in (where the app runs without sign-in,
  * for the one person at the computer):
- *   GET  { holdings, sold, risk }: the stocks they marked as bought, each with
+ *   GET  { holdings, sold, risk, version }: the stocks they marked as bought, each with
  *        what it has done since; what they sold; and how rough a month the
  *        whole may have (risk.js), null when that cannot be said
  *   PUT  { holdings: [{ symbol, day, price?, shares? }], sold?: [...] } replaces
- *        the lists (without `sold`, what was sold stays as it is), or
+ *        the lists (without `sold`, what was sold stays as it is; with the
+ *        `version` they were read as, only if nobody has changed them since), or
  *        { trade: { sell: [...], buy: [...] } } records trades (holdings.js)
  */
 const HOLDINGS_CHANGES = 60; // how often one person may change their lists in ten minutes
@@ -1050,10 +1051,10 @@ function inTurn(userId, work) {
   return mine;
 }
 
-/** The holdings with what they have done, and `lookPlace`: how each ranked when the routine last looked at it. */
-function described(list) {
+/** The holdings with what they have done beside the average of `stocks`, and `lookPlace`: how each ranked when the routine last looked at it. */
+function described(list, stocks = usableStocks()) {
   const calendar = data.series.SPY?.dates;
-  const out = holdings.describe(list, seriesOf, usableStocks(), { calendar, horizon: HORIZON, isHoliday: Y.isHoliday });
+  const out = holdings.describe(list, seriesOf, stocks, { calendar, horizon: HORIZON, isHoliday: Y.isHoliday });
   if (!calendar) return out;
   const ranked = usableStocks().map((s) => s.symbol);
   return out.map((h) => {
@@ -1069,9 +1070,10 @@ async function answerHoldings(req, send) {
   if (!user) return send(401, { error: "Sign in to keep what you hold.", signIn: true });
   // before the first scan there are no prices: the lists come without their returns, marked as waiting for them
   const shown = (state) => {
-    if (!data) return { ...state, risk: null, waiting: true };
+    const version = holdings.versionOf(state);
+    if (!data) return { ...state, risk: null, version, waiting: true };
     const list = described(state.holdings);
-    return { holdings: list, sold: state.sold, risk: portfolioRisk(list, seriesOf, (sym) => sigmaBySymbol.get(sym), data.series.SPY) };
+    return { version, holdings: list, sold: state.sold, risk: portfolioRisk(list, seriesOf, (sym) => sigmaBySymbol.get(sym), data.series.SPY) };
   };
   try {
     if (req.method === "GET" || req.method === "HEAD") {
@@ -1086,6 +1088,10 @@ async function answerHoldings(req, send) {
       const mine = await ifCurrent(user, held.get(user.id));
       if (!mine) return null;
       const before = mine.out;
+      if (input.holdings && input.version && input.version !== holdings.versionOf(before)) refuse(409, "Your list was changed on another device or in another tab. It is shown as it is now: please do that again.", { changed: true });
+      // worked out once and kept: not from two prices alone while the dividends and splits in between are on their way
+      const early = [input.trade?.sell].flat().map((x) => x?.symbol).find((s) => RANKED.has(s) && before.holdings.some((h) => h.symbol === s) && (!data || data.series[s]?.disputed));
+      if (early) refuse(503, `The prices of ${early} are still being loaded, so this sale cannot be worked out yet. Try again in a few minutes.`);
       const after = input.trade
         ? holdings.trade(before, input.trade, seriesOf, data ? usableStocks() : [])
         : { holdings: holdings.clean(input.holdings, Date.now(), before.holdings), sold: input.sold === undefined ? before.sold : holdings.cleanSold(input.sold) };
@@ -1094,7 +1100,7 @@ async function answerHoldings(req, send) {
     });
     return next ? send(200, shown(next)) : send(401, GONE, auth.forget(req));
   } catch (e) {
-    if (e.shown) return send(e.status, { error: e.message });
+    if (e.shown) return send(e.status, { error: e.message, ...(e.changed && { changed: true }) });
     console.error("holdings failed:", e.message);
     return send(503, { error: "Your holdings cannot be reached just now. Try again in a minute." });
   }
@@ -1238,8 +1244,8 @@ async function answerShared(req, send, work) {
     return send(500, { error: "This could not be worked out just now." });
   }
 }
-const refuse = (status, message) => {
-  throw Object.assign(new Error(message), { status, shown: true });
+const refuse = (status, message, more) => {
+  throw Object.assign(new Error(message), { status, shown: true, ...more });
 };
 const answerInsiders = (req, send) =>
   answerShared(req, send, (q, user) => {
@@ -1332,8 +1338,7 @@ function sendAlerts() {
   const about = async (userId) => {
     const [mine, symbols] = await Promise.all([held.get(userId), followed.get(userId)]);
     before ??= track.orderBefore(p.asOf, p.stocks.map((s) => s.symbol)) || false;
-    const list = holdings.describe(mine.holdings, (sym) => data.series[sym] || null, [], { calendar: data.series.SPY?.dates, horizon: HORIZON, isHoliday: Y.isHoliday });
-    return { held: list, followed: symbols, stocks: p.stocks, before: before || null, rule };
+    return { held: described(mine.holdings, []), followed: symbols, stocks: p.stocks, before: before || null, rule };
   };
   for (const [how, one] of [["email", sender], ["notification", pushed]]) {
     one.run(p.asOf, about).then((n) => n && console.log(`alerts for ${p.asOf} by ${how}: ${n} sent`), (e) => console.error(`alerts by ${how} failed:`, e.message));

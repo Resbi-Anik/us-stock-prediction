@@ -257,6 +257,11 @@ export default function App({ mode, onToggleMode, user, mail, onSignOut, onRemov
       if (mine === booksAsked.current) setBook(b);
     } catch (e) {
       if (e.signedOut) onSignedOut();
+      if (e.changed) {
+        const latest = ++booksAsked.current;
+        await getHoldings().then((b) => latest === booksAsked.current && setBook(b), () => {});
+        setListNote(null); // its Undo would bring back lists from before the other change
+      }
       throw e; // shown where the change was asked for
     }
   }, [onSignedOut]);
@@ -392,7 +397,7 @@ export default function App({ mode, onToggleMode, user, mail, onSignOut, onRemov
   const keepTop = basket && (patientOf(basket)?.top ?? n);
   const rule = useMemo(() => (n ? { horizon, n, keepTop } : null), [horizon, n, keepTop]);
   const order = useMemo(() => testedOrder(ranked).map((s) => s.symbol), [ranked]);
-  const holdingPlan = useMemo(() => holdings && plan(holdings, order, rule, !shariahOnly), [holdings, order, rule, shariahOnly]);
+  const holdingPlan = useMemo(() => holdings && plan(holdings, order, rule), [holdings, order, rule]);
   // the same routine as one word a stock: none while a basket cannot be formed (as in basketPicks), nor
   // before it is known what is held, or a stock to sell could say Buy
   const calls = useMemo(() => callsOf(order, holdingPlan && order.length >= 3 ? rule : null, holdingPlan?.rows), [order, rule, holdingPlan]);
@@ -489,8 +494,8 @@ export default function App({ mode, onToggleMode, user, mail, onSignOut, onRemov
         asOf: data.asOf,
         // a change made here leaves nothing in the list to take back
         onSave: (day, price, shares) =>
-          change(saveHoldings({ holdings: [...holdings.filter((h) => h.symbol !== selectedStock.symbol), { symbol: selectedStock.symbol, day, price, shares }] })).then(() => setListNote(null)),
-        onRemove: () => change(saveHoldings({ holdings: holdings.filter((h) => h.symbol !== selectedStock.symbol) })).then(() => setListNote(null)),
+          change(saveHoldings({ version: book.version, holdings: [...holdings.filter((h) => h.symbol !== selectedStock.symbol), { symbol: selectedStock.symbol, day, price, shares }] })).then(() => setListNote(null)),
+        onRemove: () => change(saveHoldings({ version: book.version, holdings: holdings.filter((h) => h.symbol !== selectedStock.symbol) })).then(() => setListNote(null)),
       }}
       onClose={closeDetail}
     />
@@ -631,11 +636,11 @@ export default function App({ mode, onToggleMode, user, mail, onSignOut, onRemov
         stockOf={stockOf}
         orders={found && { picks: found.picks.map(({ symbol, price }) => ({ symbol, price })), costBps: basket.costBps, priceDay: data.liveBar ? "the prices on this page" : `the ${priceDay}` }}
         asOf={data.asOf}
-        live={data.liveBar}
+        live={live && data.liveBar}
         error={listNote?.error}
         busy={listBusy}
         stamp={book}
-        undo={listNote?.back && { text: listNote.text, run: () => changeInList(saveHoldings(listNote.back)) }}
+        undo={listNote?.back && { text: listNote.text, run: () => changeInList(saveHoldings({ ...listNote.back, version: book.version })) }}
         buyAll={found && noneHeld && {
           n: found.picks.length,
           day: data.asOf,
@@ -643,12 +648,12 @@ export default function App({ mode, onToggleMode, user, mail, onSignOut, onRemov
         }}
         onOpen={openDetail}
         onSell={(h, sale) => changeInForm(saveTrades({ sell: [{ symbol: h.symbol, ...sale }] }), `Sale of ${h.symbol} recorded.`)}
-        onDrop={(h) => changeInForm(saveHoldings({ holdings: holdings.filter((x) => x.symbol !== h.symbol) }), `${h.symbol} taken off the list.`)}
+        onDrop={(h) => changeInForm(saveHoldings({ version: book.version, holdings: holdings.filter((x) => x.symbol !== h.symbol) }), `${h.symbol} taken off the list.`)}
         onPlaced={(list) => {
           const of = (side) => list.filter((o) => o.side === side).map(({ symbol, shares, price }) => ({ symbol, day: data.asOf, price, shares }));
           changeInList(saveTrades({ sell: of("Sell"), buy: of("Buy") }), `${list.length} orders recorded at the prices shown. If you got other prices, choose Undo and enter each one yourself.`);
         }}
-        onForget={(i) => changeInList(saveHoldings({ holdings, sold: book.sold.filter((_, j) => j !== i) }), "Sale removed from the record.")}
+        onForget={(i) => changeInList(saveHoldings({ version: book.version, holdings, sold: book.sold.filter((_, j) => j !== i) }), "Sale removed from the record.")}
       />
       {priceAlerts && <Waiting alerts={priceAlerts} stockOf={stockOf} onOpen={openDetail} onChange={changePriceAlert} />}
       <StressTest holdings={holdings} picks={found?.picks} stockOf={stockOf} falls={data.market?.falls} />

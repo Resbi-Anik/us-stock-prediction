@@ -164,6 +164,9 @@ test("a holding is judged once a month, by the tested rule", () => {
   assert.match(texts(sale)[0], /S30: held a month and now ranked 30, out of the top 20/);
   assert.deepEqual(at(held("S30", 22), sale.told, "2027-01-06").lines, []);
   assert.equal(at(held("S30", 42), sale.told, "2027-02-04").lines.length, 1, "the next month's look");
+  // alerts turned on, or told again, some days after a look it passed: the app says keep, and so does this
+  assert.deepEqual(at([{ ...held("S30", 25)[0], lookPlace: 12 }]).lines, []);
+  assert.equal(at([{ ...held("S30", 25)[0], lookPlace: 21 }]).lines.length, 1);
   // kept at the look, and fallen lower the day after: the routine does not look then
   const kept = L.digest({ day: DAY, held: held("S20", 21), followed: [], stocks: ranking(), before: null, rule });
   assert.deepEqual(kept.lines, []);

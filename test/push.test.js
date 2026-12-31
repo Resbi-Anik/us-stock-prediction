@@ -121,6 +121,12 @@ test("kept in a file or the database: a day is claimed once, and adding a device
     assert.deepEqual(await open().get("ada"), { userId: "ada", devices: [{ endpoint: "1" }, { endpoint: "2" }], lastDay: "2026-12-30", told: { "fell:KO": "2026-12-30" } });
     await b.put("bob", [{ endpoint: "3" }]);
     assert.equal((await open().list()).length, 2);
+    // a new password: nothing reaches a device any more, and what was told is known when one comes back
+    await b.silence("bob");
+    assert.deepEqual((await open().list()).map((r) => r.userId), ["ada"]);
+    await b.claim("bob", "2026-12-31");
+    await b.put("bob", [{ endpoint: "4" }]);
+    assert.deepEqual([(await open().get("bob")).lastDay, (await open().get("bob")).devices.length], ["2026-12-31", 1]);
     const c = open();
     await c.release("ada", "2026-12-30", "");
     assert.equal((await c.get("ada")).lastDay, "");

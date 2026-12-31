@@ -16,7 +16,7 @@ async function ask(options) {
   const body = await res.json().catch(() => null);
   if (res.ok && Array.isArray(body?.holdings)) return { sold: [], risk: null, ...body };
   // the session ran out, or was ended elsewhere: the page goes back to the sign-in
-  throw Object.assign(new Error(body?.error || UNREACHABLE), { signedOut: res.status === 401 });
+  throw Object.assign(new Error(body?.error || UNREACHABLE), { signedOut: res.status === 401, changed: !!body?.changed });
 }
 
 const put = (body) => ask({ method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -28,9 +28,13 @@ const put = (body) => ask({ method: "PUT", headers: { "Content-Type": "applicati
  */
 export const getHoldings = () => ask();
 
-/** Replaces what is held, and what was sold when it is given; answers like getHoldings. */
-export const saveHoldings = ({ holdings, sold }) =>
-  put({ holdings: holdings.map(({ symbol, day, price, shares }) => ({ symbol, day, price: price ?? null, shares: shares ?? null })), sold });
+/**
+ * Replaces what is held, and what was sold when it is given; answers like getHoldings.
+ * `version` as last read: when another device has changed the lists since, nothing is
+ * replaced and the failure says `changed`.
+ */
+export const saveHoldings = ({ holdings, sold, version }) =>
+  put({ version, holdings: holdings.map(({ symbol, day, price, shares }) => ({ symbol, day, price: price ?? null, shares: shares ?? null })), sold });
 
 /** Records trades, { sell, buy }: what is sold is kept with what it came to. Answers like getHoldings. */
 export const saveTrades = (trade) => put({ trade });
@@ -108,8 +112,7 @@ export function mainSector(rows, sectorOf) {
  *   order  every ranked symbol by the tested ranking, best first
  *   rule   { horizon, keepTop }: looked at every `horizon` trading days, kept
  *          while in the top `keepTop`; null when no routine was tested
- *   whole  whether `order` is the whole ranking: the places on earlier days
- *          (`lookPlace`) are, and do not fit a filtered one
+ *          `lookPlace` is a place among all: in a filtered list it is never worse
  *
  * Returns
  *   rows          the holdings, those to sell first, then by the day to look
@@ -125,11 +128,11 @@ export function mainSector(rows, sectorOf) {
  *   replacements  the best-ranked stocks not held, one for each to sell
  *   nextDay       the earliest day to look again at one that is not to be sold
  */
-export function plan(held, order, rule, whole = true) {
+export function plan(held, order, rule) {
   const place = new Map(order.map((symbol, i) => [symbol, i + 1]));
   const rows = held.map((h) => {
     const at = place.get(h.symbol) ?? null;
-    const passed = whole && rule && h.lookPlace <= rule.keepTop; // undefined on the day of a look itself
+    const passed = rule && h.lookPlace <= rule.keepTop; // undefined on the day of a look itself
     const act = !rule || at == null || h.held == null || !h.reviewDay ? null : h.held < rule.horizon ? "wait" : at <= rule.keepTop || passed ? "keep" : "sell";
     return { ...h, place: at, act };
   });

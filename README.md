@@ -972,6 +972,9 @@ answers each holding with what it has done since it was bought, dividends
 included, beside the average stock over the same days. The stocks they follow
 are a list of symbols of its own (`follow.js`, `/api/follow`, table `follows` or
 `follows.json`).
+A page that replaces the lists names the state it started from (`version`): when another
+device changed them meanwhile nothing is replaced, and the page shows them anew. A sale
+is recorded only once the prices are in, as it is worked out once and kept.
 
 **Deleting an account.** *Delete account* in the account menu removes the
 account and all its lists at once, after the password, or the address typed out

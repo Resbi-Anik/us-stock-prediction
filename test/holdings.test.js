@@ -292,8 +292,11 @@ test("over the wire: only for whoever is signed in, only from the app, and each 
   const cookieOf = (id) => `${A.COOKIE}=${A.fromEnv(store).seal({ id, email: id + "@example.com", name: null })}`;
   const ask = async (who, method = "GET", body, headers = { "Content-Type": "application/json" }) => {
     const res = await fetch(at, { method, headers: { ...(who && { Cookie: cookieOf(who) }), ...(body !== undefined && headers) }, body: body === undefined ? undefined : JSON.stringify(body) });
-    return [res.status, await res.json().catch(() => null)];
+    const { version: v, ...answer } = (await res.json().catch(() => null)) || {};
+    version = v;
+    return [res.status, answer];
   };
+  let version = null; // of the lists last answered
   for (const id of ["ada", "bob"]) await A.fileUsers(store).insert({ id, email: id + "@example.com", name: null, hash: null, sub: "g-" + id, createdAt: NOW });
   try {
     assert.equal((await ask(null))[0], 401);
@@ -309,8 +312,12 @@ test("over the wire: only for whoever is signed in, only from the app, and each 
     assert.deepEqual(await ask("ada", "PUT", { holdings: mine }), [200, { ...none, holdings: mine }]);
     assert.deepEqual(await ask("ada"), [200, { ...none, holdings: mine }]);
     assert.deepEqual(await ask("bob"), [200, none]);
-    // a sale: no prices are in yet, so from the two given
-    const [status, after] = await ask("ada", "PUT", { trade: { sell: [{ symbol: "KO", day: "2026-12-10", price: 66 }] } });
+    // no prices are in yet: a sale would be worked out without the dividends and splits in between, for good
+    const [early, why] = await ask("ada", "PUT", { trade: { sell: [{ symbol: "KO", day: "2026-12-10", price: 66 }] } });
+    assert.deepEqual([early, /still being loaded/.test(why.error)], [503, true]);
+    // one that has left the app's list will never have any: from the two prices given
+    await ask("ada", "PUT", { holdings: [{ symbol: "OLDCO", day: "2026-12-01", price: 60 }] });
+    const [status, after] = await ask("ada", "PUT", { trade: { sell: [{ symbol: "OLDCO", day: "2026-12-10", price: 66 }] } });
     assert.deepEqual([status, after.holdings, after.sold.length, after.sold[0].retPct], [200, [], 1, 10]);
     // an older page sends the holdings alone: the sales stay
     assert.deepEqual((await ask("ada", "PUT", { holdings: mine }))[1].sold, after.sold);
@@ -323,6 +330,17 @@ test("over the wire: only for whoever is signed in, only from the app, and each 
     const buy = (symbol) => ask("ada", "PUT", { trade: { buy: [{ symbol, day: "2026-12-10", price: 10 }] } });
     assert.deepEqual((await Promise.all([buy("KO"), buy("PEP"), buy("MSFT")])).map((r) => r[0]), [200, 200, 200]);
     assert.deepEqual((await ask("ada"))[1].holdings.map((h) => h.symbol).sort(), ["KO", "MSFT", "PEP"]);
+    // a page that still shows older lists does not write them over what another device did
+    const seen = version;
+    await ask("ada", "GET");
+    const list = [{ symbol: "KO", day: "2026-12-10", price: 10 }];
+    assert.equal(version, seen, "reading changes nothing");
+    await buy("AMD");
+    const [refused, told] = await ask("ada", "PUT", { holdings: list, version: seen });
+    assert.deepEqual([refused, told.changed], [409, true]);
+    assert.equal((await ask("ada"))[1].holdings.length, 4);
+    assert.equal((await ask("ada", "PUT", { holdings: list, version }))[0], 200);
+    assert.equal((await ask("ada", "PUT", { holdings: [], version }))[0], 200, "the answer to a change names the new state");
     // a session that outlived its account keeps nothing
     assert.equal((await ask("gone", "PUT", { holdings: mine }))[0], 401);
     assert.equal(store.readJson("holdings.json").byUser.gone, undefined);

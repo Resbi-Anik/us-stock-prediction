@@ -19,7 +19,7 @@ function action({ call, holding, rule, look, replaceBy, insteadOf, none, nextDay
   if (!mine) return `Keep it if you own it: it is in the top ${rule.keepTop}. To buy, only the top ${rule.n}.`;
   return holding.act === "wait"
     ? `Nothing to do until ${dateLabel(holding.reviewDay)}, a month of trading days after buying.`
-    : `Still in the top ${rule.keepTop}. Look again on ${dateLabel(holding.reviewDay)}.`;
+    : `${holding.place > rule.keepTop ? `It ranked ${holding.lookPlace} at its last look, so the routine keeps it until the next one, whatever happens in between` : `Still in the top ${rule.keepTop}`}. Look again on ${dateLabel(holding.reviewDay)}.`;
 }
 
 /** What the word is worth. */

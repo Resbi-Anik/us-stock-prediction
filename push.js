@@ -96,7 +96,8 @@ function cleanDevice(input) {
 }
 
 // ---------- where it is kept ----------
-// a row: { userId, devices, lastDay, told }
+// a row: { userId, devices, lastDay, told }. Without devices nothing is sent, and
+// what was told is kept, so that it is not told again when a device comes back.
 
 const parse = (text, empty) => {
   try {
@@ -118,7 +119,8 @@ function filePush(files) {
   return {
     kind: "file",
     get: async (id) => (load().has(id) ? { ...load().get(id) } : null),
-    list: async () => [...load().values()].map((r) => ({ ...r })),
+    list: async () => [...load().values()].filter((r) => r.devices.length).map((r) => ({ ...r })),
+    silence: (id) => edit(id, { devices: [] }),
     async put(id, devices) {
       if (devices.length) load().set(id, { userId: id, lastDay: "", told: {}, ...load().get(id), devices });
       else load().delete(id);
@@ -150,7 +152,8 @@ function d1Push(options, now = Date.now) {
   return {
     kind: "cloudflare-d1",
     get: async (id) => row((await query("SELECT * FROM push WHERE user_id = ? LIMIT 1", [id]))[0]) || null,
-    list: async () => (await query("SELECT * FROM push ORDER BY user_id")).map(row),
+    list: async () => (await query("SELECT * FROM push WHERE devices <> '[]' ORDER BY user_id")).map(row),
+    silence: async (id) => void (await query("UPDATE push SET devices = '[]' WHERE user_id = ?", [id])),
     async put(id, devices) {
       if (!devices.length) return void (await query("DELETE FROM push WHERE user_id = ?", [id]));
       await query(
@@ -222,7 +225,8 @@ function createPush({ store, seed, contact, fetchImpl = fetch, now = Date.now })
       const gone = new Set(row.devices.filter((_, i) => got[i] === "gone").map((d) => d.endpoint));
       // read again: a device may have been added meanwhile
       const latest = await store.get(userId);
-      if (latest) await store.put(userId, latest.devices.filter((d) => !gone.has(d.endpoint)));
+      const stay = latest?.devices.filter((d) => !gone.has(d.endpoint));
+      if (latest) await (stay.length ? store.put(userId, stay) : store.silence(userId));
     }
     const left = row.devices.filter((_, i) => got[i] === "failed");
     return { sent: got.filter((x) => x === "sent").length, failed: left.length, left };
