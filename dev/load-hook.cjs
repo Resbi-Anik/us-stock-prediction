@@ -52,7 +52,7 @@ let tradingDays = null;
 function pastDays(before) {
   const { RANKING_ID } = require(path.join(process.cwd(), "engine.js"));
   tradingDays ||= JSON.parse(fs.readFileSync(path.join(process.env.LOAD_TEST_ANSWERS, "SPY.json"), "utf8")).chart.result[0].timestamp.map((t) => new Date(t * 1000).toISOString().slice(0, 10)).slice(0, -1).slice(Number(process.env.LOAD_TEST_DAYS) ? -Number(process.env.LOAD_TEST_DAYS) : Infinity);
-  const all = symbols();
+  const all = require(path.join(process.cwd(), "universe.js")).WATCHLIST; // the list of today, or the days would not count
   return tradingDays.filter((d) => d < before).reverse().slice(0, 100).map((day, k) => ({
     day, live: 1, model: RANKING_ID, keep_top: "30",
     picks: JSON.stringify(all.map((sym, i) => ({ sym, price: 123.45, verdict: "HOLD", c: 50.123, v: +(((i * 7919 + k * 104729) % 9973) / 99.73).toFixed(3) }))),

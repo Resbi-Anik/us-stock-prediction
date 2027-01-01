@@ -342,7 +342,7 @@ of prices of 31 December, after costs, a month):
 
 None of these leads can be told from luck, and the last column is no better at
 ranking (its IC is the lowest). What is real in it is the risk: **with the 100
-among them the picks swing more and fall deeper.** On 31 December half of the top
+among them the picks swing more and fall deeper.** On 31 December six of the top
 10 by prices alone came from the 100. The page says how many of today's picks the
 test does not cover, and the page of each such stock says so too.
 
