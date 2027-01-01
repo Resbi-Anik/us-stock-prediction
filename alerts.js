@@ -46,20 +46,21 @@ const dayName = (iso) => new Date(iso + "T12:00:00Z").toLocaleDateString("en-GB"
  *   held      their holdings as holdings.js describes them ({ symbol, day, held }), with
  *             `lookPlace` for one that was looked at before today (server.js)
  *   followed  symbols
- *   stocks    the day's ranking, as the page gets it
+ *   stocks    the day's ranking, as the page gets it;  unranked  the stocks without a rank, which
+ *             are told of too, but never to be sold or as having moved
  *   before    the symbols by the tested ranking of an earlier day, best first; null when none compares
  *   rule      { n, keepTop, horizon } of the tested routine, or null
  *   told      { key: the day it was told }
  * Returns { lines: [{ symbol, text }], told }.
  */
-function digest({ day, held, followed, stocks, before, rule, told = {} }) {
+function digest({ day, held, followed, stocks, unranked = [], before, rule, told = {} }) {
   const next = Object.fromEntries(Object.entries(told).filter(([k, d]) => daysBetween(d, day) < (AGAIN[k.split(":")[0]] ?? 0)));
   const isNew = (key) => {
     if (next[key]) return false;
     next[key] = day;
     return true;
   };
-  const by = new Map(stocks.map((s) => [s.symbol, s]));
+  const by = new Map([...unranked, ...stocks].map((s) => [s.symbol, s]));
   const place = new Map([...stocks].sort((a, b) => b.validatedPct - a.validatedPct).map((s, i) => [s.symbol, i + 1]));
   const was = before && new Map(before.map((s, i) => [s, i + 1]));
   const far = Math.max(10, Math.round(stocks.length * FAR));
@@ -77,7 +78,7 @@ function digest({ day, held, followed, stocks, before, rule, told = {} }) {
     const s = by.get(symbol);
     if (!s) continue;
     const [fall, span] = s.chg1d <= FALL ? [s.chg1d, "in a day"] : s.chg5d <= FALL ? [s.chg5d, "in a week"] : [];
-    if (fall != null && isNew(`fell:${symbol}`)) lines.push({ symbol, text: `${symbol} fell: ${signed(fall)} ${span}. Find out why before relying on its rank.` });
+    if (fall != null && isNew(`fell:${symbol}`)) lines.push({ symbol, text: `${symbol} fell: ${signed(fall)} ${span}. Find out why before ${s.unranked ? "you act" : "relying on its rank"}.` });
     if (s.earningsInDays != null && s.earningsInDays >= 0 && s.earningsInDays <= SOON_DAYS && isNew(`results:${symbol}`)) {
       lines.push({ symbol, text: `${symbol} has quarterly results ${s.earningsEstimated ? "expected around" : "on"} ${dayName(s.earningsDate)}. Prices can jump either way.` });
     }

@@ -23,13 +23,13 @@ function action({ call, holding, rule, look, replaceBy, insteadOf, none, nextDay
 }
 
 /** What the word is worth. */
-function worth({ call, basket, model }) {
+function worth({ call, basket, model, added }) {
   if (call === "buy") {
     const { strictPct, strict, costBps, pickLostPct } = basket;
     const luck = strictPct <= 0 ? "nothing gained" : strict.t < 2 ? "too little to tell from luck" : "more than luck explains";
     return `In a test that counts companies which later failed, buying the top ${basket.n} together every month, at ${costBps / 100}% a trade, made ${signed(strictPct)} a month against the average stock: ${luck}.${
       pickLostPct != null ? ` One pick alone lost money in ${pickLostPct}% of months.` : ""
-    }`;
+    }${added ? " This stock was not in that test: it is one of the 100 added for being new or popular, and with those in it the picks swung more and fell deeper." : ""}`;
   }
   const q = model?.qMeans;
   if ((call === "none" || call === "sell") && q?.length === 5 && q.every((v) => v != null)) {
@@ -91,7 +91,7 @@ export default function Call({ stock, call, place, total, holding, rule, basket,
   const { label, color } = CALLS[call];
   const mine = !!holding;
   const check = call === "buy" ? checks(stock) : [];
-  const evidence = worth({ call, basket, model });
+  const evidence = worth({ call, basket, model, added: stock.added });
   const noGain = call === "buy" && basket.strictPct <= 0; // at the cost a trade the reader chose
   return (
     <Box component="section" aria-label="What the tested routine does" sx={{ mt: 1.6 }}>

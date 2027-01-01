@@ -361,6 +361,15 @@ export default function App({ mode, onToggleMode, user, mail, onSignOut, onRemov
     return rankAndTier(visible).map((s) => (mine.has(s.symbol) ? { ...s, followed: true } : s));
   }, [data, shariahOnly, follows]);
   const grades = useMemo(() => data && gradesOf(data.stocks), [data]);
+  // without a rank: too new, or off the list, which only someone who has to do with it is shown
+  const unranked = useMemo(() => {
+    const mine = new Set([...held, ...(follows || [])]);
+    return (data?.unranked || [])
+      .filter((s) => !shariahOnly && (!s.unranked.left || mine.has(s.symbol)))
+      .map((s) => ({ ...s, verdict: s.unranked.left ? "LEFT" : "NEW", followed: !!follows?.includes(s.symbol) }))
+      .sort((a, b) => a.verdict.localeCompare(b.verdict) * -1 || a.symbol.localeCompare(b.symbol));
+  }, [data, shariahOnly, follows, held]);
+  const everything = useMemo(() => [...ranked, ...unranked], [ranked, unranked]);
 
   // what changed since the trading day this browser showed before: all stocks are remembered, whatever is filtered
   const [memory, setMemory] = useState(seenBefore);
@@ -382,7 +391,7 @@ export default function App({ mode, onToggleMode, user, mail, onSignOut, onRemov
   const lastShown = useRef(null);
   const pick = (list) => list.find((s) => s.symbol === selected);
   // Forward can reopen a stock the Shariah filter hides: show it as ranked among all
-  const current = selected && data ? pick(ranked) || pick(rankAndTier(data.stocks)) : null;
+  const current = selected && data ? pick(everything) || pick(rankAndTier(data.stocks)) || pick(data.unranked || []) : null;
   if (current) lastShown.current = current;
   const selectedStock = current || (selected && lastShown.current?.symbol === selected ? lastShown.current : null);
   // a detail restored by a reload, whose stock is not in the answer: forget it
@@ -417,7 +426,7 @@ export default function App({ mode, onToggleMode, user, mail, onSignOut, onRemov
     document.title = (toSell ? `(${toSell}) ` : "") + "Stock Radar";
   }, [toSell]);
   const stockOf = useMemo(() => {
-    const by = new Map(data?.stocks.map((s) => [s.symbol, s]));
+    const by = new Map([...(data?.unranked || []), ...(data?.stocks || [])].map((s) => [s.symbol, s]));
     return (symbol) => by.get(symbol);
   }, [data]);
 
@@ -474,7 +483,7 @@ export default function App({ mode, onToggleMode, user, mail, onSignOut, onRemov
       model={data.model}
       fresh={data.freshInfo}
       stalePrice={data.stalePrices?.includes(selectedStock.symbol)}
-      leftOut={!data.stocks.some((s) => s.symbol === selectedStock.symbol)}
+      leftOut={![...data.stocks, ...(data.unranked || [])].some((s) => s.symbol === selectedStock.symbol)}
       priceDay={priceDay}
       asOf={data.asOf}
       grades={grades.get(selectedStock.symbol)}
@@ -569,21 +578,23 @@ export default function App({ mode, onToggleMode, user, mail, onSignOut, onRemov
 
   const found = data ? basketPicks(ranked, basket) : null;
   // narrowed after ranking, so a stock keeps its rank among all
-  const field = fieldChosen === FOLLOWING || ranked.some((s) => inField(s, fieldChosen)) ? fieldChosen : ""; // the Shariah filter may leave it empty
-  const listed = field ? ranked.filter((s) => inField(s, field)) : ranked;
-  const fieldSelect = data && <FieldSelect stocks={ranked} followed={follows && ranked.filter((s) => s.followed).length} value={field} onChange={setField} sx={comparing ? { flex: "0 1 230px", minWidth: 150 } : undefined} />;
-  const search = data && <StockSearch query={query} onQuery={setQuery} stocks={listed} ranked={ranked} field={field} all={data.stocks} failed={data.failed} onSelect={openDetail} />;
+  const field = fieldChosen === FOLLOWING || everything.some((s) => inField(s, fieldChosen)) ? fieldChosen : ""; // the Shariah filter may leave it empty
+  const inChoice = (list) => (field ? list.filter((s) => inField(s, field)) : list);
+  const listed = inChoice(ranked);
+  const unlisted = inChoice(unranked); // after the others, in every list
+  const fieldSelect = data && <FieldSelect stocks={everything} followed={follows && everything.filter((s) => s.followed).length} value={field} onChange={setField} sx={comparing ? { flex: "0 1 230px", minWidth: 150 } : undefined} />;
+  const search = data && <StockSearch query={query} onQuery={setQuery} stocks={[...listed, ...unlisted]} ranked={everything} field={field} all={[...data.stocks, ...(data.unranked || []).filter((s) => !s.unranked.left || mine.has(s.symbol))]} failed={data.failed} onSelect={openDetail} />;
   const shariahSwitch = (
     <Box component="label" sx={{ flex: "0 1 auto", minHeight: { xs: 44, md: comparing ? 44 : 36 }, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1, cursor: "pointer" }}>
       <Box>
         <Box sx={{ fontSize: "0.85rem", fontWeight: 600, lineHeight: 1.3 }}>☪ Shariah-compliant only</Box>
-        {shariahOnly && <Box sx={{ fontSize: "0.75rem", color: "text.secondary", lineHeight: 1.3 }}>held by the Shariah fund SPUS on 31 Dec 2026; verify with Zoya or Musaffa</Box>}
+        {shariahOnly && <Box sx={{ fontSize: "0.75rem", color: "text.secondary", lineHeight: 1.3 }}>held on 31 Dec 2026 by the Shariah fund SPUS, which screens S&P 500 companies only; verify with Zoya or Musaffa</Box>}
       </Box>
       <Switch size="small" checked={shariahOnly} onChange={toggleShariah} color="success" slotProps={{ input: { "aria-label": "Show Shariah-compliant stocks only" } }} />
     </Box>
   );
   const noteText = { fontSize: "0.78rem", lineHeight: 1.5, color: "text.secondary", display: "grid", gap: 0.4 };
-  const followNote = field === FOLLOWING && !listed.length && (
+  const followNote = field === FOLLOWING && !listed.length && !unlisted.length && (
     <Box>{follows?.length ? "The Shariah filter hides the stocks you follow." : "You follow no stock yet. Open one and choose Follow: it is then listed here, and the Briefing says when it moves far or its results are due."}</Box>
   );
   const picksNote = found && <Box>Judge these as a group{shariahOnly ? "" : ", as tested"}. {shared(found.picks)}</Box>;
@@ -591,15 +602,15 @@ export default function App({ mode, onToggleMode, user, mail, onSignOut, onRemov
   // the one list: the tested picks, or everything by rank, or one field, or what was searched for
   const typed = query.trim();
   const onlyPicks = panes && !!found && view === "picks" && !typed && !field;
-  const inOrder = weakest ? [...listed].reverse() : listed;
-  const rows = typed ? searchStocks(listed, query) : onlyPicks ? found.picks : inOrder;
+  const inOrder = [...(weakest ? [...listed].reverse() : listed), ...unlisted];
+  const rows = typed ? searchStocks([...listed, ...unlisted], query) : onlyPicks ? found.picks : inOrder;
   const listHead = data && (
     <>
       {fieldSelect}
       {panes && found && !typed && !field && (
         <ToggleButtonGroup exclusive fullWidth value={view} onChange={(e, next) => next && setView(next)} aria-label="Stocks to list">
           <ToggleButton value="picks">Top {found.picks.length} picks</ToggleButton>
-          <ToggleButton value="all">All {ranked.length}</ToggleButton>
+          <ToggleButton value="all">All {everything.length}</ToggleButton>
         </ToggleButtonGroup>
       )}
       {shariahSwitch}
@@ -608,7 +619,7 @@ export default function App({ mode, onToggleMode, user, mail, onSignOut, onRemov
           ? picksNote
           : !typed && !followNote && (
               <Box>
-                {field ? `${listed.length} of ${ranked.length} stocks` : `${ranked.length} stocks`} by rank for the next month{data.freshInfo?.blendWeight > 0 && ", with a small untested live adjustment"}.{" "}
+                {field ? `${listed.length} of ${ranked.length} stocks` : `${ranked.length} stocks`} by rank for the next month{data.freshInfo?.blendWeight > 0 && ", with a small untested live adjustment"}{unlisted.length > 0 && `, then ${unlisted.length} without a rank`}.{" "}
                 <ButtonBase onClick={() => setWeakest(!weakest)} sx={{ fontSize: "inherit", fontWeight: 600, color: "primary.main", verticalAlign: "baseline", borderRadius: "4px" }}>
                   <SwapVertIcon sx={{ fontSize: 16, mr: 0.2 }} />
                   {weakest ? "Strongest first" : "Weakest first"}
@@ -626,8 +637,8 @@ export default function App({ mode, onToggleMode, user, mail, onSignOut, onRemov
   const briefing = data && (
     <>
       {priceAlerts && <Reached alerts={priceAlerts} onOpen={openDetail} onChange={changePriceAlert} />}
-      <Briefing found={found} basket={basket} onCost={chooseCost} filtered={shariahOnly} look={data.reviewDay && { buyDay: data.buyDay, reviewDay: data.reviewDay, days: data.horizonDays }} />
-      {found && <Changes changes={changes} soon={resultsSoon(ranked, mine)} n={basket.n} any={mine.size > 0} onOpen={openDetail} />}
+      <Briefing found={found} basket={basket} onCost={chooseCost} filtered={shariahOnly} tested={data.tested} look={data.reviewDay && { buyDay: data.buyDay, reviewDay: data.reviewDay, days: data.horizonDays }} />
+      {found && <Changes changes={changes} soon={resultsSoon(everything, mine)} n={basket.n} any={mine.size > 0} onOpen={openDetail} />}
       <Holdings
         plan={holdingPlan}
         sold={book?.sold || []}
@@ -688,14 +699,14 @@ export default function App({ mode, onToggleMode, user, mail, onSignOut, onRemov
   );
   const compare = data && (
     <AllStocks
-      stocks={ranked}
+      stocks={everything}
       calls={calls}
       query={query}
       field={field}
       search={search}
       fieldSelect={fieldSelect}
       filter={shariahSwitch}
-      notes={<>{field === FALLEN && <FallenNote />}{followNote}<MoveNotes stocks={ranked} /></>}
+      notes={<>{field === FALLEN && <FallenNote />}{followNote}<MoveNotes stocks={everything} /></>}
       showShariah={!shariahOnly}
       selected={selectedStock?.symbol}
       onSelect={openDetail}
@@ -703,9 +714,9 @@ export default function App({ mode, onToggleMode, user, mail, onSignOut, onRemov
     />
   );
 
-  const results = data && <ResultsCalendar stocks={ranked} mine={mine} today={new Date().toLocaleDateString("en-CA", { timeZone: "America/New_York" })} onOpen={openDetail} />;
+  const results = data && <ResultsCalendar stocks={everything} mine={mine} today={new Date().toLocaleDateString("en-CA", { timeZone: "America/New_York" })} onOpen={openDetail} />;
   const practice = data && (
-    <Practice order={order} rule={rule} picks={found?.picks} stockOf={stockOf} filtered={shariahOnly} stamp={data.generatedAt} priceDay={data.liveBar ? "the latest price" : `the ${priceDay}`} onOpen={openDetail} onSignedOut={onSignedOut} />
+    <Practice order={order} newOnes={(data.unranked || []).filter((s) => !s.unranked.left).map((s) => s.symbol)} rule={rule} picks={found?.picks} stockOf={stockOf} filtered={shariahOnly} stamp={data.generatedAt} priceDay={data.liveBar ? "the latest price" : `the ${priceDay}`} onOpen={openDetail} onSignedOut={onSignedOut} />
   );
   const pageShown = { compare, results, practice }[shownPage] || briefing;
 

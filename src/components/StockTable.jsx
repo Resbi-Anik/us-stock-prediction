@@ -21,6 +21,8 @@ const wide = { display: { "@": "none", "@840": "table-cell" } }; // columns drop
 // the symbol stays in view while the other columns scroll sideways
 const pinned = { position: "sticky", left: 0, zIndex: 1, bgcolor: "background.default" };
 
+const byRank = (a, b) => (a.rank ?? Infinity) - (b.rank ?? Infinity) || a.symbol.localeCompare(b.symbol); // those without one last
+
 const RISK_ORDER = { Low: 0, Medium: 1, High: 2 };
 
 const signed = (get, digits) => ({
@@ -43,14 +45,14 @@ const toned = (meta, text) => ({
  */
 const COLUMNS = [
   { key: "symbol", label: "Symbol", get: (s) => s.symbol, dir: "asc", align: "left", sx: pinned },
-  { key: "rank", label: "Rank", get: (s) => s.rank, text: (s) => s.rank, dir: "asc" },
+  { key: "rank", label: "Rank", get: (s) => s.rank, text: (s) => s.rank ?? "–", dir: "asc" },
   {
     key: "call", label: "Call", optional: true, get: (s) => CALLS[s.call]?.order, dir: "asc", align: "center", title: "What the tested routine does today: sells what no longer ranks high enough after a month, and buys the best-ranked for each free place",
     text: (s) => (CALLS[s.call]?.order != null ? CALLS[s.call].label : "–"), color: (theme, s) => theme.palette[CALLS[s.call]?.color]?.main,
   },
   {
     key: "risk", label: "Risk", get: (s) => RISK_ORDER[s.riskTier], dir: "asc", align: "center",
-    text: (s) => s.riskTier, color: (theme, s) => theme.palette[riskMeta(s.riskTier).color].main,
+    text: (s) => s.riskTier ?? "–", color: (theme, s) => (s.riskTier ? theme.palette[riskMeta(s.riskTier).color].main : undefined),
   },
   { key: "price", label: "Price", get: (s) => s.price, text: (s) => "$" + fmtPrice(s.price) },
   { key: "chg5d", label: "Past wk", ...signed((s) => s.chg5d), sx: wide },
@@ -61,7 +63,7 @@ const COLUMNS = [
     key: "pBeat", label: "Odds", get: (s) => s.prediction?.pBeat, title: "Odds of beating the average stock over the next month", sx: wide,
     text: (s) => (s.prediction?.pBeat != null ? s.prediction.pBeat.toFixed(0) + "%" : "–"),
   },
-  { key: "range", label: "± Move", get: (s) => s.expectedRangePct, text: (s) => `±${s.expectedRangePct}%`, title: "Typical 1-month move (about 2 months in 3 stay inside it)" },
+  { key: "range", label: "± Move", get: (s) => s.expectedRangePct, text: (s) => (s.expectedRangePct != null ? `±${s.expectedRangePct}%` : "–"), title: "Typical 1-month move (about 2 months in 3 stay inside it)" },
   {
     key: "low", label: "80% range", get: (s) => s.prediction?.low80 / s.price || null, sx: wide, title: "Price band that held the 1-month outcome about 80% of the time in the test; sorted by how far down it reaches",
     text: (s) => (s.prediction?.low80 != null ? `${fmtPriceShort(s.prediction.low80)}–${fmtPriceShort(s.prediction.high80)}` : "–"),
@@ -108,10 +110,10 @@ export default function StockTable({ stocks, showShariah = true, selected, onSel
     return [...stocks].sort((a, b) => {
       const x = col.get(a);
       const y = col.get(b);
-      if (x == null && y == null) return a.rank - b.rank;
+      if (x == null && y == null) return byRank(a, b);
       if (x == null) return 1; // blanks always last
       if (y == null) return -1;
-      if (x === y) return a.rank - b.rank;
+      if (x === y) return byRank(a, b);
       return (x < y ? -1 : 1) * sign;
     });
   }, [stocks, sort]);

@@ -31,8 +31,9 @@ const cashOf = ({ holdings: held, sold }) => +(START - held.reduce((a, h) => a +
  * sold, all the cash. A stock that has left the app's list has no price any
  * more: it goes at what it cost, so that the money is not stuck in it.
  *   seriesOf, stocks  as in holdings.js;  day  the day the latest prices are of
+ *   known   whether there are prices of a stock;  listed  whether it can be bought
  */
-function change(state, input, { seriesOf, stocks, day, known }) {
+function change(state, input, { seriesOf, stocks, day, known, listed = known }) {
   if (input?.reset === true) return EMPTY;
   const list = (v) => {
     if (v == null) return [];
@@ -42,7 +43,7 @@ function change(state, input, { seriesOf, stocks, day, known }) {
   const [sell, buy] = [list(input?.sell), list(input?.buy)];
   if (!sell.length && !buy.length) throw fail(400, "The request could not be read.");
   if (!day) throw fail(503, "Prices are still being loaded. Try again in a minute.");
-  for (const s of buy) if (!known(s)) throw fail(400, "That is not a stock this app ranks.");
+  for (const s of buy) if (!listed(s)) throw fail(400, "That is not a stock this app has.");
   const priceOf = (symbol) => {
     const p = seriesOf(symbol)?.closes.at(-1);
     if (!(p > 0)) throw fail(503, `There is no usable price for ${symbol} just now.`);

@@ -147,6 +147,15 @@ test("only news is told, and the same thing not again the next day", () => {
   assert.equal(L.digest({ ...base, day: "2027-02-20", stocks, followed: ["S5"], told: one.told }).lines.length, 1, "another fall, weeks later");
 });
 
+test("a stock without a rank is told of when it falls or reports, and never to be sold or as having moved", () => {
+  const unranked = [{ symbol: "NEW", chg1d: -15, chg5d: 0, earningsInDays: 3, earningsDate: "2027-01-08", unranked: { days: 29, needs: 253 } }];
+  const held = [{ symbol: "NEW", day: "2026-11-01", held: 42 }];
+  const d = L.digest({ day: DAY, held, followed: ["NEW"], stocks: ranking(), unranked, before: ["NEW", ...order()], rule });
+  assert.equal(d.lines.length, 2);
+  assert.match(texts(d)[0], /^NEW fell: -15\.0% in a day\. Find out why before you act\.$/);
+  assert.match(texts(d)[1], /^NEW has quarterly results on 8 Jan/);
+});
+
 test("a move is told into and out of the top, or when it is far", () => {
   const at = (followed, before) => texts(L.digest({ day: DAY, held: [], followed, stocks: ranking(), before, rule }));
   assert.deepEqual(at(["S10"], order("S11")), ["S10 came into the top 10: 11 to 10."]);

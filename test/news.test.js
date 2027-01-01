@@ -308,10 +308,24 @@ test("a company named with everyday words is not every headline that has them", 
     ["ALL", "The Allstate Corporation", "Allstate raises home insurance prices", "Stocks fall in all sectors"],
     ["NWSA", "News Corporation", "News Corp profit rises on Dow Jones growth", "Good news for stocks"],
     ["XYZ", "Block, Inc.", "Block Inc lifts profit forecast", "Judge moves to block merger"],
+    ["TLN", "Talen Energy Corporation", "Talen Energy signs a data centre deal", "Banks fight for talent"],
+    ["ASX", "ASE Technology Holding Co., Ltd.", "ASE Technology sales rise", "ASX closes higher as miners gain"],
+    ["ANT", "Anthropic, PBC", "Anthropic raises its outlook", "Ant Group plans a sale"],
     ["AWK", "American Water Works Company, Inc.", "American Water Works agrees merger", "American Airlines cuts outlook"],
   ]) {
     assert.ok(about(symbol, name, yes), yes);
     assert.ok(!about(symbol, name, no), no);
+  }
+  const own = (symbol, name, title) => about(symbol, name, title) && !N.isNamesake(title, N.relevanceKeys(symbol, name));
+  for (const [symbol, name, yes, no] of [
+    ["SAP", "SAP SE", "SAP lifts cloud outlook", "Tariffs sap demand for cars"],
+    ["ARM", "Arm Holdings plc", "Arm shares jump on AI chip plan", "Google's cloud arm wins a deal"],
+    ["AFRM", "Affirm Holdings, Inc.", "Affirm beats estimates", "Fitch affirms France at A+"],
+    ["SHEL", "Shell plc", "Shell profit falls", "Russia is shelling the port"],
+    ["HON", "Honeywell International Inc.", "Honeywell cuts its outlook", "Honeywell Aerospace wins an order"],
+  ]) {
+    assert.ok(own(symbol, name, yes), yes);
+    assert.ok(!own(symbol, name, no), no);
   }
   // no company is left without a name to be found by
   for (const s of require("../universe.js").WATCHLIST) assert.ok(N.relevanceKeys(s, "Some Company Name").length, s);

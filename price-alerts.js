@@ -46,7 +46,7 @@ const reached = (alert, price, splits) => {
  */
 function make(input, list, { known, priceOf, day }) {
   const symbol = String(input?.symbol ?? "").trim().toUpperCase();
-  if (!known(symbol)) throw fail(400, "That is not a stock this app ranks.");
+  if (!known(symbol)) throw fail(400, "That is not a stock this app has.");
   const price = +Number(input?.price).toFixed(4);
   if (!(price > 0 && price < MAX_PRICE)) throw fail(400, "Enter the price to wait for, in dollars.");
   const now = priceOf(symbol);

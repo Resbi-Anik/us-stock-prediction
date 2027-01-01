@@ -39,7 +39,7 @@ const NAME = "analysts";
 function copyOf(payload) {
   const stocks = {};
   let rated = 0;
-  for (const s of payload?.stocks || []) {
+  for (const s of [...(payload?.stocks || []), ...(payload?.unranked || [])]) {
     const actions = s.analystActions || [];
     if (s.analyst) rated++;
     if (!s.analyst && !actions.length && !s.earningsDate) continue;

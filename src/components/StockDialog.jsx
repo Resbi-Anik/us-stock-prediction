@@ -105,7 +105,8 @@ export default function StockDialog({ stock, model, fresh, stalePrice, leftOut, 
   const bad = theme.palette.error.main;
   const up = runUp(stock);
   const down = fell(stock);
-  const newsRead = fresh?.coverage?.news > 0 && !fresh.loading && (stock.news || !fresh.newsFailed) && !stock.news?.searchFailed;
+  const bare = stock.unranked; // no rank: { days, needs } when too new, { left: true } when off the list
+  const newsRead = fresh?.coverage?.news > 0 && !fresh.loading && (stock.news || !fresh.newsFailed) && !stock.news?.searchFailed && !bare?.left;
   // company headlines cover one week, so they can only speak for a move within it
   const noNews = up?.week && newsRead && !stock.news?.total;
 
@@ -139,8 +140,8 @@ export default function StockDialog({ stock, model, fresh, stalePrice, leftOut, 
         </Box>
 
         <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.7, mt: 1 }}>
-          {(!call || leftOut || call.place !== stock.rank) && <Tag>Rank {stock.rank} of {stock.rankTotal}{call && !leftOut && ", with the live adjustment"}</Tag>}
-          <Tag color={risk.color}>{risk.label}</Tag>
+          {!bare && (!call || leftOut || call.place !== stock.rank) && <Tag>Rank {stock.rank} of {stock.rankTotal}{call && !leftOut && ", with the live adjustment"}</Tag>}
+          {!bare && <Tag color={risk.color}>{risk.label}</Tag>}
           {stock.sector && <Tag>{stock.sector}</Tag>}
           {stock.fields?.map((f) => <Tag key={f}>{f}</Tag>)}
           {stock.shariah && <Tag>☪ approx. Shariah</Tag>}
@@ -152,6 +153,17 @@ export default function StockDialog({ stock, model, fresh, stalePrice, leftOut, 
         </Box>
 
         {call && !leftOut && <Call stock={stock} model={model} {...call} />}
+
+        {bare && (
+          <Box component="section" aria-label="Why it has no rank" sx={{ mt: 1.6, maxWidth: "70ch" }}>
+            <Box component="h3" sx={{ m: 0, fontSize: "1.3rem", fontWeight: 700, letterSpacing: "-0.02em" }}>{bare.left ? "No longer ranked" : "Not ranked yet"}</Box>
+            <Box sx={{ fontSize: "0.9rem", mt: 0.3 }}>
+              {bare.left
+                ? `${stock.symbol} is no longer on the app's list. Its price is still kept for you, but the routine says nothing about it: to keep it or to sell it is your own choice.`
+                : `${stock.symbol} has traded for ${bare.days} days, and a rank needs ${bare.needs}: about a year. Until then the app says neither Buy nor Sell. After that it gets its rank by itself.`}
+            </Box>
+          </Box>
+        )}
 
         {(hold || follow || alert) && (
           <Box sx={{ mt: 1.5, display: "flex", flexWrap: "wrap", gap: 1, alignItems: "center" }}>
@@ -186,8 +198,10 @@ export default function StockDialog({ stock, model, fresh, stalePrice, leftOut, 
             <b>
               {stock.symbol} fell {down.text}.
             </b>{" "}
-            Find out why before relying on this rank. The model sees only prices{stock.analystPct != null ? " and analyst ratings" : ""}, not the reason,
-            and a fall can lift the rank by itself. Analyst targets may be older than the fall.
+            {bare
+              ? "Find out why before you act."
+              : `Find out why before relying on this rank. The model sees only prices${stock.analystPct != null ? " and analyst ratings" : ""}, not the reason, and a fall can lift the rank by itself.`}{" "}
+            Analyst targets may be older than the fall.
             {newsRead && !stock.news?.total && " No headline from the listed newsrooms explains it."}
           </Alert>
         )}
@@ -197,16 +211,17 @@ export default function StockDialog({ stock, model, fresh, stalePrice, leftOut, 
             <b>
               {stock.symbol} is already up {up.text}.
             </b>{" "}
-            You would be buying after that rise, and it can fall back. In the test, stocks that had run up did not do worse
-            on average, so there is no separate penalty, though recent gains can lower the rank.
+            You would be buying after that rise, and it can fall back.
+            {!bare && " In the test, stocks that had run up did not do worse on average, so there is no separate penalty, though recent gains can lower the rank."}
             {noNews && " No headline from the listed newsrooms explains this week's rise."}
           </Alert>
         )}
 
-        <Box sx={{ display: "grid", gridTemplateColumns: { "@": "minmax(0, 1fr)", "@820": "repeat(2, minmax(0, 1fr))" }, columnGap: 5, rowGap: 2.4, mt: 2.4, alignItems: "start" }}>
-          <Box sx={stack}>
+        <Box sx={{ display: "grid", gridTemplateColumns: { "@": "minmax(0, 1fr)", "@820": bare ? "minmax(0, 90ch)" : "repeat(2, minmax(0, 1fr))" }, columnGap: 5, rowGap: 2.4, mt: 2.4, alignItems: "start" }}>
+          {/* without a rank there is nothing to say on this side */}
+          <Box sx={{ ...stack, ...(bare && { display: "none" }) }}>
             {p && (
-              <Section title="The next month" note={`How stocks with this tested rank did in the ${model?.yearsTotal ? `${model.yearsTotal}-year ` : ""}walk-forward test.`}>
+              <Section title="The next month" note={`How stocks with this tested rank did in the ${model?.yearsTotal ? `${model.yearsTotal}-year ` : ""}walk-forward test${stock.added ? ", which was made on other stocks: this one is ranked by what was learned from them" : ""}.`}>
                 <Figures
                   items={[
                     { value: p.edgePct != null ? fmtPct(p.edgePct, 2) : "–", label: "against the average stock", color: p.edgePct != null ? deltaColor(theme, p.edgePct) : undefined },
@@ -248,7 +263,7 @@ export default function StockDialog({ stock, model, fresh, stalePrice, leftOut, 
               </Section>
             )}
 
-            <Section title="Why this rank">
+            {!bare && <Section title="Why this rank">
           <Layer label="Price model" note="tested walk-forward" value={stock.modelPct} />
           {stock.analystPct != null && (
             <Layer
@@ -281,7 +296,7 @@ export default function StockDialog({ stock, model, fresh, stalePrice, leftOut, 
                 {`100 = strongest. The first layers compare all the stocks the app covers; the final rank is the place among the ${stock.rankTotal} shown, so it is not an average of the layers.`}
               </Typography>
               {(!call || leftOut) && <Reasons stock={stock} />}
-            </Section>
+            </Section>}
           </Box>
 
           <Box sx={stack}>

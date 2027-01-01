@@ -36,14 +36,14 @@ if (![rounds, readers, port].every((n) => Number.isInteger(n) && n > 0)) throw n
 
 const require = createRequire(import.meta.url);
 const { httpGet, mapWithConcurrency } = require("../yahoo.js");
-const { WATCHLIST } = require("../universe.js");
+const { WATCHLIST, LEFT } = require("../universe.js");
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---------- the prices, once a day ----------
 
 const answers = path.join(tmpdir(), "stock-radar-load-test");
 mkdirSync(answers, { recursive: true });
-const missing = ["SPY", ...WATCHLIST].filter((s) => {
+const missing = ["SPY", ...WATCHLIST, ...LEFT].filter((s) => {
   const file = path.join(answers, encodeURIComponent(s) + ".json");
   return !existsSync(file) || Date.now() - statSync(file).mtimeMs > DAY_MS;
 });

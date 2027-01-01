@@ -81,6 +81,15 @@ function publisherOf(label) {
 // The name the press actually uses, where it differs from the listed name.
 // First entry is the search phrase; all entries mark a headline as relevant.
 const PRESS_NAMES = {
+  ANT: ["anthropic"], SPCX: ["spacex"], HONA: ["honeywell aerospace"], TLN: ["talen energy"], CRCL: ["circle internet", "usdc"], TEM: ["tempus ai"],
+  VIK: ["viking holdings", "viking cruises"], CART: ["instacart", "maplebear"], HNGE: ["hinge health"], AHR: ["american healthcare reit"],
+  NXT: ["nextpower", "nextracker"], SAIL: ["sailpoint"], AS: ["amer sports", "arc'teryx"], FDXF: ["fedex freight"], VG: ["venture global"],
+  BSP: ["bending spoons"], SUNB: ["sunbelt rentals"], SOLS: ["solstice advanced"], TSM: ["tsmc", "taiwan semiconductor"], SHOP: ["shopify"],
+  NET: ["cloudflare"], MSTR: ["microstrategy", "mstr", "saylor"], SNOW: ["snowflake"], NU: ["nubank", "nu holdings"], SPOT: ["spotify"],
+  MOD: ["modexus"], CRDO: ["credo technology"], CLS: ["celestica"], LSCC: ["lattice semiconductor"], U: ["unity software"], SE: ["sea limited", "sea ltd", "shopee", "garena"],
+  NVO: ["novo nordisk", "novo"], RVMD: ["revolution medicines"], CDE: ["coeur mining"], PBR: ["petrobras"], TEAM: ["atlassian"], ATI: ["ati inc", "allegheny technologies"],
+  BP: ["bp"], TSEM: ["tower semiconductor"], CRS: ["carpenter technology"], ASX: ["ase technology"], CNQ: ["canadian natural"], FROG: ["jfrog"],
+  BURL: ["burlington stores"], ZM: ["zoom communications", "zoom video"], DKS: ["dick's sporting"], FWONK: ["formula one", "formula 1", "liberty media"],
   AAPL: ["apple"], MSFT: ["microsoft"], NVDA: ["nvidia"], AMD: ["amd", "advanced micro"],
   GOOGL: ["google", "alphabet"], META: ["meta", "facebook", "instagram"], AMZN: ["amazon"],
   TSLA: ["tesla"], NFLX: ["netflix"], DIS: ["disney"], CRM: ["salesforce"], ORCL: ["oracle"],
@@ -125,7 +134,8 @@ const PRESS_NAMES = {
 // Tickers that are also words, first names or something else's initials ("dow", "key", "has").
 const WORD_TICKERS = new Set(
   ("all now low cost fast ice met well app cat dash mar tel lin dow ter flex gen echo yum has len deck ball key ben ares amp coin bro ste coo fix luv " +
-    "rol mas txt hal exe peg doc kim reg ess erie eqt cms cnc alb iff dri hig a on it").split(" "),
+    "rol mas txt hal exe peg doc kim reg ess erie eqt cms cnc alb iff dri hig a on it " +
+    "ant shop net snow spot team mod sail cart frog asx cls tem ati").split(" "),
 );
 // First words that say little about which company is meant: "Federal Realty" is not "Federal Reserve".
 const ORDINARY = new Set(
@@ -171,6 +181,13 @@ const plain = (s) => " " + s.toLowerCase().replace(/['’]s\b/g, "").replace(/[^
 // Company names that are also ordinary words or other people's names. A
 // headline is about something else when `not` matches, or `only` does not.
 const NAMESAKES = {
+  honeywell: { not: /\bhoneywell aerospace\b/i }, // separate companies since 2026
+  fedex: { not: /\bfedex freight\b/i },
+  arm: { only: /^Arm(?:['’]s)?\b(?! (?:Wrestl|Race|Of|of)\w*)|\bArm (?:Holdings|CEO|Shares|Stock|shares|stock)\b|\bSoftBank\b|\bchip/i },
+  sap: { only: /\bSAP\b/ }, // "sap" is also a verb
+  shell: { only: /\bShell\b(?! (?:[Cc]ompan|[Oo]ut|[Ss]hock|[Cc]asing|[Gg]ame|[Ee]nters?\b))/ },
+  affirm: { only: /\bAffirm(?:['’]s)?\b|\baffirm holdings\b/ }, // ratings are affirmed every day
+  chime: { only: /\bChime\b/ },
   visa: { only: /^(?!.*(?:gold card|immigra))visa\b(?![- ](?:ban|free|fees?|holders?|applica|rules?|restrict|process|program|delays?|halts?|policy|curbs?|waiver|barriers?|overstay|revoc|bonds?|issu))|\bvisa['’]s\b|\bvisa inc\b|\b(?:sues?|sued|suing) visa\b|mastercard|american express|amex|^(?!.*(?:gold card|immigra)).*\bcards?\b|payments?|\bstocks?\b|\bshares\b/i },
   ups: { only: /\bUPS\b|[Uu]nited [Pp]arcel/ }, // "ups" is also a verb
   amazon: { not: /\b(?:rain ?forest|deforest\w*|amazon (?:river|basin|jungle|region|tribe\w*|fund|soy)|brazil(?:ian|['’]s)? amazon|amazonas|indigenous)\b/i },

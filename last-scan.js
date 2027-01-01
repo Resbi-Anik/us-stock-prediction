@@ -58,7 +58,7 @@ function createLastScan(run, now = Date.now) {
       const p = JSON.parse(await unpack(Buffer.from(row.body, "base64")));
       if (!p?.stocks?.length) throw new Error("the last ranking cannot be read");
       // "results in 3 days" was said on the day it was made
-      for (const s of p.stocks) {
+      for (const s of [...p.stocks, ...(p.unranked || [])]) {
         if (s.earningsInDays == null) continue;
         const days = s.earningsDate ? daysUntil(s.earningsDate, now()) : -1;
         s.earningsInDays = days >= 0 ? days + 0 : null;

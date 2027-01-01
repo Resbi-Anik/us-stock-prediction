@@ -37,6 +37,16 @@ test("pctSeries supports skip-month momentum", () => {
   near(E.pctSeries(v, 3, 1)[3], 21); // from bar 0 to bar 2
 });
 
+test("a stock gets a rank with its MIN_BARS-th day of prices, not before", () => {
+  const n = E.MIN_BARS + 20;
+  const dates = Array.from({ length: n }, (_, i) => new Date(Date.UTC(2024, 0, 1) + i * 86400000).toISOString().slice(0, 10));
+  const c = dates.map((_, i) => 100 + 5 * Math.sin(i / 3) + i / 50);
+  const market = E.prepMarket({ dates, closes: c, adj: c, lows: c, volumes: c });
+  const stock = (bars) => ({ dates: dates.slice(-bars), closes: c.slice(-bars), adj: c.slice(-bars), lows: c.slice(-bars), volumes: c.slice(-bars).map(() => 1000) });
+  assert.equal(E.featureSeries(stock(E.MIN_BARS), market).ok.at(-1), 1);
+  assert.equal(E.featureSeries(stock(E.MIN_BARS - 1), market).ok.at(-1), 0);
+});
+
 test("maxSeries is a rolling maximum", () => {
   assert.deepEqual(E.maxSeries([1, 3, 2, 5, 4, 1], 3), [null, null, 3, 5, 5, 5]);
 });

@@ -22,11 +22,12 @@ const saying = (r, rule) =>
 /**
  * The tested routine with pretend money, on lists of their own (practice.js on
  * the server): nothing here touches what the reader really holds.
+ *   newOnes      the symbols listed without a rank, which can be bought too
  *   order, rule  as plan (holdings.js) takes them;  picks  today's, or null
  *   stamp        changes with each scan: the prices are read again then
  *   priceDay     what the prices are: "close of 29 Dec"
  */
-export default function Practice({ order, rule, picks, stockOf, filtered, stamp, priceDay, onOpen, onSignedOut }) {
+export default function Practice({ order, newOnes = [], rule, picks, stockOf, filtered, stamp, priceDay, onOpen, onSignedOut }) {
   const theme = useTheme();
   const [book, setBook] = useState(null);
   const [error, setError] = useState(null);
@@ -134,7 +135,7 @@ export default function Practice({ order, rule, picks, stockOf, filtered, stamp,
             }}
             sx={{ mt: 2.5, display: "flex", flexWrap: "wrap", gap: 1.2, alignItems: "flex-start" }}
           >
-            <TextField size="small" required label="Stock, as in AAPL" value={symbol} disabled={busy} onChange={(e) => setSymbol(e.target.value)} error={!!wanted && order.length > 0 && wanted.length > 1 && !order.some((s) => s.startsWith(wanted))} helperText={stockOf(wanted)?.name || " "} slotProps={{ inputLabel: { shrink: true }, htmlInput: { maxLength: 10, autoCapitalize: "characters", autoComplete: "off" } }} sx={{ width: 190 }} />
+            <TextField size="small" required label="Stock, as in AAPL" value={symbol} disabled={busy} onChange={(e) => setSymbol(e.target.value)} error={!!wanted && order.length > 0 && wanted.length > 1 && ![...order, ...newOnes].some((s) => s.startsWith(wanted))} helperText={stockOf(wanted)?.name || " "} slotProps={{ inputLabel: { shrink: true }, htmlInput: { maxLength: 10, autoCapitalize: "characters", autoComplete: "off" } }} sx={{ width: 190 }} />
             <TextField size="small" type="number" label="Dollars" value={amount} disabled={busy} onChange={(e) => setAmount(e.target.value)} helperText="Empty: all the cash" slotProps={{ inputLabel: { shrink: true }, htmlInput: { min: 1, step: "any", inputMode: "decimal" } }} sx={{ width: 160 }} />
             <Button type="submit" variant="outlined" disabled={busy} sx={{ height: 40 }}>Buy</Button>
           </Box>}

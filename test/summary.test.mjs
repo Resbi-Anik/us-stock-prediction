@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 
-const { WATCHLIST, FIELDS, FIELDS_BY_SYMBOL, SECTOR_BY_SYMBOL } = createRequire(import.meta.url)("../universe.js");
+const { WATCHLIST, SP500, LEFT, FIELDS, FIELDS_BY_SYMBOL, SECTOR_BY_SYMBOL } = createRequire(import.meta.url)("../universe.js");
 // the page's source is ES modules without a package type: load it as one
 const src = readFileSync(new URL("../src/summary.js", import.meta.url), "utf8");
 const load = (text) => import("data:text/javascript," + encodeURIComponent(text));
@@ -33,7 +33,7 @@ test("a symbol and a name typed together find the stock", () => {
 });
 
 test("every stock has a field, and every field is known stocks of one sector", () => {
-  for (const s of WATCHLIST) assert.ok(FIELDS_BY_SYMBOL[s].length, s);
+  for (const s of [...WATCHLIST, ...LEFT]) assert.ok(FIELDS_BY_SYMBOL[s].length && SECTOR_BY_SYMBOL[s], s);
   const sectors = new Set(Object.values(SECTOR_BY_SYMBOL));
   for (const [field, symbols] of Object.entries(FIELDS)) {
     assert.ok(!sectors.has(field), field);
@@ -43,18 +43,26 @@ test("every stock has a field, and every field is known stocks of one sector", (
   }
 });
 
+test("the list is 400 of the S&P 500 and 100 more, each stock once, and none that left", () => {
+  assert.equal(SP500.length, 400);
+  assert.equal(WATCHLIST.length, 500);
+  assert.equal(new Set([...WATCHLIST, ...LEFT]).size, WATCHLIST.length + LEFT.length);
+  for (const s of SP500) assert.ok(WATCHLIST.includes(s), s);
+});
+
 test("a search for what companies do finds them", () => {
   const names = { GS: "The Goldman Sachs Group, Inc.", NEM: "Newmont Corporation", FCX: "Freeport-McMoRan Inc.", TGT: "Target Corporation" };
   const stocks = ["GS", ...WATCHLIST.filter((s) => s !== "GS")].map((symbol) => ({
     symbol, name: names[symbol] || "Company " + symbol, sector: SECTOR_BY_SYMBOL[symbol], fields: FIELDS_BY_SYMBOL[symbol],
   }));
   const found = (q) => searchStocks(stocks, q).map((s) => s.symbol);
-  for (const q of ["gold", "Gold stocks"]) assert.deepEqual(found(q), ["NEM", "FCX", "GS"], q);
-  for (const q of ["gold miner", "gold mining"]) assert.deepEqual(found(q), ["NEM", "FCX"], q);
+  const gold = WATCHLIST.filter((s) => FIELDS.Gold.includes(s));
+  for (const q of ["gold", "Gold stocks"]) assert.deepEqual(found(q), [...gold, "GS"], q);
+  for (const q of ["gold miner", "gold mining"]) assert.deepEqual(found(q), gold, q);
   assert.equal(found("goldman")[0], "GS");
   assert.equal(found("target")[0], "TGT");
-  for (const f of Object.keys(FIELDS)) for (const s of FIELDS[f]) assert.ok(found(f).includes(s), `${f}: ${s}`);
-  assert.deepEqual(stocks.filter((s) => inField(s, "Gold")).map((s) => s.symbol), ["NEM", "FCX"]);
+  for (const f of Object.keys(FIELDS)) for (const s of FIELDS[f].filter((x) => WATCHLIST.includes(x))) assert.ok(found(f).includes(s), `${f}: ${s}`);
+  assert.deepEqual(stocks.filter((s) => inField(s, "Gold")).map((s) => s.symbol), gold);
   assert.equal(stocks.filter((s) => inField(s, "Materials")).length, WATCHLIST.filter((s) => SECTOR_BY_SYMBOL[s] === "Materials").length);
   assert.equal(stocks.filter((s) => inField(s, "")).length, stocks.length);
   assert.ok(!inField({ symbol: "X", sector: "Energy" }, "Gold")); // an answer from before there were fields

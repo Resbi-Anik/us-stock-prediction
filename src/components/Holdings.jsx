@@ -18,7 +18,7 @@ const small = { fontSize: "0.85rem", color: "text.secondary" };
 const note = { fontSize: "0.78rem", color: "text.secondary", lineHeight: 1.4 };
 
 /** What to do with one holding, and why, in two short lines. */
-function verdict(r, rule, total) {
+function verdict(r, rule, total, stock) {
   const rank = r.place ? `Tested rank ${r.place} of ${total}` : "Not ranked today";
   switch (r.act) {
     case "sell":
@@ -28,6 +28,8 @@ function verdict(r, rule, total) {
     case "wait":
       return { head: `Nothing to do until ${dateLabel(r.reviewDay)}`, why: `${rank} · ${r.held} of ${rule.horizon} trading days held` };
     default:
+      if (stock?.unranked?.left) return { head: "Your own choice", why: "No longer on the app's list, so the routine says nothing about it" };
+      if (stock?.unranked) return { head: "Not ranked yet", why: `${stock.unranked.days} of the ${stock.unranked.needs} trading days a rank needs` };
       return { head: "Nothing to say", why: r.place ? rank : "Not among the stocks ranked here today" };
   }
 }
@@ -57,7 +59,7 @@ function Overview({ rows, risk, sectorOf }) {
           in a month, and one month in three more than that.
           {main && rows.length > 1 && main.pct >= 40 && <> {main.pct}% is in {main.sector}, which tends to fall together.</>}
           {risk.largest && rows.length > 1 && risk.largest.pct >= 20 && <> {risk.largest.symbol} alone is {risk.largest.pct}%.</>}
-          {risk.leftOut.length > 0 && <> Without {risk.leftOut.join(", ")}: too little to go by.</>}
+          {risk.leftOut.length > 0 && <> Without {risk.leftOut.join(", ")}, which the app has no forecast for.</>}
         </div>
       )}
     </Box>
@@ -217,7 +219,7 @@ export default function Holdings({ plan, waiting, sold, risk, rule, total, filte
           {gains}
           <Box sx={{ mt: 1, borderTop: 1, borderColor: "divider", fontVariantNumeric: "tabular-nums" }}>
             {rows.map((r) => {
-              const v = verdict(r, rule, total);
+              const v = verdict(r, rule, total, stockOf(r.symbol));
               return (
                 <Box
                   key={r.symbol}

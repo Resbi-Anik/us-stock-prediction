@@ -18,6 +18,13 @@ export function atCost(basket, costBps) {
   return { ...basket, ...other, costs, testedCostBps: basket.costBps };
 }
 
+/**
+ * The basket test on the 400 tested stocks, and run once more with the 100 added
+ * ones among them (universe.js). Their return is left out on purpose: they are in
+ * the list because they have risen, so any test of them looks good.
+ */
+export const WITH_ADDED = { measured: "2027-01-01", volPct: [9.6, 11.6], maxDrawdownPct: [-50, -58] };
+
 /** The top picks as they were tested: the ranking before the live adjustment, in equal parts. */
 export function basketPicks(stocks, basket) {
   if (!basket || !stocks?.length) return null;

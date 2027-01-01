@@ -1,10 +1,30 @@
 /**
- * Ranking universe: every S&P 500 company (one share class each), as of
- * 2026-12-30, across all 11 GICS sectors. A company listed for less than about
- * a year cannot be ranked yet and is left out: Honeywell Aerospace (HONA),
- * FedEx Freight (FDXF) and Vylor (VYLR) at the time. Each is tagged with its sector
- * (for sector-neutral ranking) and a Shariah-compliance flag.
- * Within a sector, largest first.
+ * The stocks of the app, as of 2027-01-01: 500, in two parts.
+ *
+ *   SP500   the 400 largest S&P 500 companies by market value, one share class
+ *           each. The model is trained and tested on these alone.
+ *   ADDED   100 stocks that are new or traded a lot. They are ranked beside the
+ *           others, by what was learned from them, but are no part of the test:
+ *           a list of what is popular today is a list of what has already risen,
+ *           and a test on it would promise too much (README, "400 and 100").
+ *
+ * How the 100 were chosen, from all US-listed shares on 2026-12-31, each worth
+ * $10 billion or more and not in the other part:
+ *   new      first traded in 2023 or later, and $100 million or more changes
+ *            hands a day: 33
+ *   popular  the others with the most money changing hands a day, down to $275
+ *            million, until there were 100
+ * Left out: a second share class of a company that is here (GOOG).
+ *
+ * A stock needs about a year of prices to be ranked (MIN_BARS in engine.js). One
+ * that is newer is listed without a rank, and gets one by itself.
+ *
+ * LEFT are the S&P 500 companies that were in the list until 2027-01-01. Their
+ * prices are still loaded, for whoever holds, follows or waits for one of them;
+ * they are not ranked and not listed.
+ *
+ * Each stock is tagged with its sector (for sector-neutral ranking) and a
+ * Shariah-compliance flag. Within a sector, largest first.
  *
  * Shariah flags: true for what SPUS held in its own file of 2026-12-31. That fund
  * (SP Funds S&P 500 Sharia Industry Exclusions ETF) follows an S&P index of the
@@ -13,7 +33,8 @@
  * whose price fell or rose lately may look out of place by today's figures. It
  * also leaves out some whole industries, so `false` means "not held by that
  * fund", not "proven forbidden". Screens disagree with each other, and this one
- * changes: https://www.sp-funds.com/spus/ has today's file.
+ * changes: https://www.sp-funds.com/spus/ has today's file. The fund looks at
+ * S&P 500 companies only, so the 100 added stocks are not screened at all: null.
  * They are APPROXIMATE and informational — NOT a religious ruling. Verify
  * individual names with a screening service such as Zoya or Musaffa.
  *
@@ -36,6 +57,7 @@ const SEC = {
   RE: "Real Estate",
 };
 
+// the S&P 500 companies, LEFT included
 const RAW = [
   // Technology
   ["AAPL", SEC.TECH, true], ["MSFT", SEC.TECH, true], ["NVDA", SEC.TECH, true],
@@ -219,6 +241,38 @@ const RAW = [
   ["CPT", SEC.RE, false], ["FRT", SEC.RE, false],
 ];
 
+const words = (text) => text.trim().split(/\s+/);
+const LEFT = words(`
+  EVRG IFF SYF SBAC DOW EXE TPL FTV ESS KEY AMCR ROL TSCO LNT SWKS SNA AKAM NDSN BG RVTY CHRW CRL LDOS SMCI BALL IEX
+  J TYL HST KIM GIS CF GPC FSLR INVH BEN IP LYB ZBRA ALLE SOLV EG AIZ HAS DOC SWK LEN MAS APA MAA NWSA GNRC SJM UDR
+  TXT REG WY BAX ERIE TRMB AVY FICO HII MKC DPZ CSGP BF-B FIS NVR CLX GDDY IVZ PNW LII UHS IT BXP FDS COO JKHY LULU
+  GL HRL PNR DVA ALGN CPT DECK PODD ALB FRT HSIC WYNN AOS MGM NCLH APTV`);
+const ADDED = {
+  [SEC.TECH]: `
+    ANT TSM SKHY ASML SAP SHOP ARM NET SNOW ASX ZS NOK STM RBRK ALAB TEAM CRWV CLS MSTR BSP CBRS ZM NBIS LSCC U MDB
+    ENTG NTSK MTSI SAIL CRDO DT FROG QNT IONQ TSEM S FN NXT`,
+  [SEC.COMM]: `
+    SPOT RBLX FWONK`,
+  [SEC.DISC]: `
+    BABA PDD MELI SE VIK RIVN AS BURL CART DKS`,
+  [SEC.STAP]: `
+    JBS`,
+  [SEC.FIN]: `
+    NU AFRM SOFI CHYM CRCL`,
+  [SEC.HLTH]: `
+    NVS AZN NVO ARGX MDLN TEVA NTRA INSM RVMD GH UTHR ALNY GKOS BTSG TEM HNGE`,
+  [SEC.INDU]: `
+    SPCX HONA WCN RKLB SUNB ATI NVT FTAI FDXF CRS MTZ MOD`,
+  [SEC.ENER]: `
+    SHEL BP PBR CNQ VG`,
+  [SEC.MATL]: `
+    AEM B VYLR VALE AMRZ CDE SOLS`,
+  [SEC.UTIL]: `
+    TLN`,
+  [SEC.RE]: `
+    AHR`,
+};
+
 /**
  * The line of business, for browsing: { field: symbols }. A company can be in
  * several, all of a field's companies are in one sector, and no field has a
@@ -226,103 +280,109 @@ const RAW = [
  */
 const FIELDS = {
   // Technology
-  "Chips": ["NVDA", "AVGO", "MU", "AMD", "INTC", "TXN", "QCOM", "ADI", "MRVL", "MPWR", "NXPI", "MCHP", "ON", "SWKS"],
-  "Chip-making equipment": ["AMAT", "LRCX", "KLAC", "TER", "Q"],
-  "Memory & storage": ["MU", "STX", "WDC", "SNDK", "P", "NTAP"],
-  "Software": ["MSFT", "PLTR", "PANW", "ORCL", "CRWD", "FTNT", "CRM", "NOW", "ADBE", "SNPS", "CDNS", "DDOG", "INTU", "ROP", "ADSK", "OKTA", "WDAY", "TWLO", "PTC", "GEN", "TYL", "TRMB", "FICO"],
-  "Cybersecurity": ["PANW", "CRWD", "FTNT", "OKTA", "GEN", "AKAM"],
+  "Chips": ["NVDA", "AVGO", "MU", "AMD", "INTC", "TXN", "QCOM", "ADI", "MRVL", "MPWR", "NXPI", "MCHP", "ON", "SWKS", "TSM", "SKHY", "ARM", "ALAB", "CBRS", "STM", "LSCC", "CRDO", "MTSI", "TSEM", "ASX"],
+  "Chip-making equipment": ["AMAT", "LRCX", "KLAC", "TER", "Q", "ASML", "ENTG"],
+  "Memory & storage": ["MU", "STX", "WDC", "SNDK", "P", "NTAP", "SKHY"],
+  "Software": ["MSFT", "PLTR", "PANW", "ORCL", "CRWD", "FTNT", "CRM", "NOW", "ADBE", "SNPS", "CDNS", "DDOG", "INTU", "ROP", "ADSK", "OKTA", "WDAY", "TWLO", "PTC", "GEN", "TYL", "TRMB", "FICO", "ANT", "SAP", "SHOP", "NET", "SNOW", "ZS", "RBRK", "TEAM", "BSP", "MSTR", "ZM", "MDB", "U", "NTSK", "SAIL", "DT", "FROG", "S"],
+  "Cybersecurity": ["PANW", "CRWD", "FTNT", "OKTA", "GEN", "AKAM", "NET", "ZS", "RBRK", "NTSK", "SAIL", "S"],
   "Computers & phones": ["AAPL", "DELL", "HPE", "HPQ", "SMCI"],
-  "Networking": ["CSCO", "ANET", "MSI", "HPE", "CIEN", "FFIV"],
+  "Networking": ["CSCO", "ANET", "MSI", "HPE", "CIEN", "FFIV", "NOK"],
   "IT services": ["IBM", "ACN", "CTSH", "CDW", "IT"],
-  "Electronic parts": ["APH", "GLW", "TEL", "LITE", "KEYS", "COHR", "FLEX", "TDY", "JBL", "ZBRA"],
-  "Internet infrastructure": ["VRSN", "AKAM", "GDDY"],
-  "Solar panels": ["FSLR"],
+  "Electronic parts": ["APH", "GLW", "TEL", "LITE", "KEYS", "COHR", "FLEX", "TDY", "JBL", "ZBRA", "CLS", "FN"],
+  "AI models & computing": ["ANT", "CRWV", "NBIS", "CBRS"],
+  "Quantum computing": ["IONQ", "QNT"],
+  "Internet infrastructure": ["VRSN", "AKAM", "GDDY", "NET"],
+  "Solar panels": ["FSLR", "NXT"],
   // Communication Services
   "Internet & advertising": ["GOOGL", "META", "APP", "OMC", "RDDT"],
-  "TV, film & music": ["NFLX", "DIS", "CMCSA", "LYV", "TKO", "FOXA", "SKYD"],
+  "TV, film & music": ["NFLX", "DIS", "CMCSA", "LYV", "TKO", "FOXA", "SKYD", "SPOT", "FWONK"],
   "Telecom": ["VZ", "TMUS", "T", "CMCSA", "CHTR", "ECHO"],
-  "Video games": ["TTWO"],
+  "Video games": ["TTWO", "RBLX"],
   "News & publishing": ["FOXA", "NWSA"],
   // Consumer Discretionary
-  "Online shopping & delivery": ["AMZN", "DASH", "EBAY"],
-  "Cars": ["TSLA", "GM", "F"],
+  "Online shopping & delivery": ["AMZN", "DASH", "EBAY", "BABA", "PDD", "MELI", "SE", "CART"],
+  "Cars": ["TSLA", "GM", "F", "RIVN"],
   "Car sales & parts": ["CVNA", "ORLY", "AZO", "GPC", "APTV"],
   "Home improvement & furniture": ["HD", "LOW", "WSM"],
-  "Clothing": ["TJX", "ROST", "NKE", "TPR", "RL", "LULU", "DECK"],
+  "Clothing": ["TJX", "ROST", "NKE", "TPR", "RL", "LULU", "DECK", "AS", "BURL"],
   "Restaurants": ["MCD", "SBUX", "CMG", "YUM", "DRI", "DPZ"],
-  "Travel & hotels": ["BKNG", "ABNB", "MAR", "RCL", "HLT", "CCL", "EXPE", "NCLH"],
+  "Travel & hotels": ["BKNG", "ABNB", "MAR", "RCL", "HLT", "CCL", "EXPE", "NCLH", "VIK"],
   "Gadgets & appliances": ["GRMN", "SN"],
   "Home builders": ["DHI", "PHM", "LEN", "NVR"],
-  "Speciality shops": ["ULTA", "BBY", "TSCO"],
+  "Speciality shops": ["ULTA", "BBY", "TSCO", "DKS"],
   "Casinos": ["LVS", "WYNN", "MGM"],
   "Toys": ["HAS"],
   // Consumer Staples
   "Supermarkets & big stores": ["WMT", "COST", "TGT", "KR", "DG", "CASY", "DLTR"],
-  "Food & drinks": ["KO", "PEP", "MNST", "MDLZ", "KDP", "SYY", "HSY", "KHC", "TSN", "GIS", "SJM", "MKC", "HRL"],
+  "Food & drinks": ["KO", "PEP", "MNST", "MDLZ", "KDP", "SYY", "HSY", "KHC", "TSN", "GIS", "SJM", "MKC", "HRL", "JBS"],
   "Household goods": ["PG", "CL", "KMB", "CHD", "CLX"],
   "Tobacco": ["PM", "MO"],
   "Crops & farm products": ["ADM", "BG"],
   "Alcohol": ["STZ", "BF-B"],
   "Beauty": ["EL"],
   // Financials
-  "Banks": ["JPM", "BAC", "MS", "WFC", "GS", "C", "COF", "BNY", "USB", "PNC", "TFC", "STT", "FITB", "NTRS", "MTB", "HBAN", "CFG", "RF", "KEY"],
+  "Banks": ["JPM", "BAC", "MS", "WFC", "GS", "C", "COF", "BNY", "USB", "PNC", "TFC", "STT", "FITB", "NTRS", "MTB", "HBAN", "CFG", "RF", "KEY", "NU", "SOFI"],
   "Brokers & trading": ["MS", "GS", "SCHW", "IBKR", "HOOD", "RJF", "COIN"],
   "Asset managers": ["BLK", "BX", "BNY", "KKR", "APO", "STT", "ARES", "AMP", "NTRS", "TROW", "BEN", "IVZ"],
-  "Cards & payments": ["V", "MA", "AXP", "COF", "PYPL", "XYZ", "CPAY", "FISV", "GPN", "SYF", "FIS", "JKHY"],
+  "Cards & payments": ["V", "MA", "AXP", "COF", "PYPL", "XYZ", "CPAY", "FISV", "GPN", "SYF", "FIS", "JKHY", "AFRM", "CHYM", "CRCL"],
   "Insurance": ["BRK-B", "CB", "PGR", "MRSH", "TRV", "AJG", "AON", "ALL", "MET", "AFL", "AIG", "PRU", "HIG", "ACGL", "WTW", "WRB", "CINF", "BRO", "L", "PFG", "EG", "AIZ", "ERIE", "GL"],
   "Exchanges & market data": ["SPGI", "CME", "ICE", "MCO", "NDAQ", "MSCI", "CBOE", "FDS"],
-  "Crypto": ["COIN"],
+  "Crypto": ["COIN", "CRCL"],
   "Mortgages": ["RKT"],
   // Health Care
-  "Drugmakers": ["LLY", "JNJ", "ABBV", "MRK", "AMGN", "GILD", "PFE", "VRTX", "BMY", "REGN", "MRNA", "BIIB", "ZTS", "ROIV", "INCY", "VTRS"],
-  "Biotech": ["AMGN", "GILD", "VRTX", "REGN", "MRNA", "BIIB", "ROIV", "INCY"],
-  "Medical devices": ["JNJ", "ABT", "ISRG", "MDT", "SYK", "BSX", "EW", "BDX", "GEHC", "RMD", "DXCM", "WST", "STE", "ZBH", "SOLV", "BAX", "COO", "ALGN", "PODD"],
-  "Lab tools & testing": ["TMO", "DHR", "IDXX", "A", "WAT", "IQV", "ILMN", "MTD", "LH", "DGX", "RVTY", "CRL"],
+  "Drugmakers": ["LLY", "JNJ", "ABBV", "MRK", "AMGN", "GILD", "PFE", "VRTX", "BMY", "REGN", "MRNA", "BIIB", "ZTS", "ROIV", "INCY", "VTRS", "NVS", "AZN", "NVO", "ARGX", "TEVA", "INSM", "RVMD", "UTHR", "ALNY"],
+  "Biotech": ["AMGN", "GILD", "VRTX", "REGN", "MRNA", "BIIB", "ROIV", "INCY", "ARGX", "INSM", "RVMD", "UTHR", "ALNY"],
+  "Medical devices": ["JNJ", "ABT", "ISRG", "MDT", "SYK", "BSX", "EW", "BDX", "GEHC", "RMD", "DXCM", "WST", "STE", "ZBH", "SOLV", "BAX", "COO", "ALGN", "PODD", "GKOS"],
+  "Lab tools & testing": ["TMO", "DHR", "IDXX", "A", "WAT", "IQV", "ILMN", "MTD", "LH", "DGX", "RVTY", "CRL", "NTRA", "GH", "TEM"],
   "Health insurance": ["UNH", "CVS", "ELV", "CI", "HUM", "CNC"],
   "Hospitals & clinics": ["HCA", "UHS", "DVA"],
-  "Pharmacies & medical supply": ["MCK", "CVS", "COR", "CAH", "HSIC"],
+  "Pharmacies & medical supply": ["MCK", "CVS", "COR", "CAH", "HSIC", "MDLN", "BTSG"],
   "Animal health": ["IDXX", "ZTS"],
-  "Health software": ["VEEV"],
+  "Health software": ["VEEV", "TEM", "HNGE"],
   // Industrials
-  "Aerospace & defence": ["GE", "RTX", "LMT", "BA", "GD", "HWM", "NOC", "TDG", "LHX", "AXON", "LDOS", "TXT", "HII"],
+  "Aerospace & defence": ["GE", "RTX", "LMT", "BA", "GD", "HWM", "NOC", "TDG", "LHX", "AXON", "LDOS", "TXT", "HII", "SPCX", "HONA", "RKLB", "ATI", "FTAI", "CRS"],
+  "Space": ["SPCX", "RKLB"],
   "Airlines": ["DAL", "UAL", "LUV"],
   "Railways": ["UNP", "CSX", "NSC", "WAB"],
-  "Parcels & freight": ["UPS", "FDX", "ODFL", "EXPD", "JBHT", "CHRW"],
-  "Machinery & trucks": ["CAT", "DE", "PH", "ITW", "URI", "CMI", "PCAR", "IR", "OTIS", "DOV", "XYL", "SNA", "NDSN", "IEX", "SWK", "PNR"],
-  "Electrical & power equipment": ["GEV", "ETN", "PWR", "EMR", "HON", "VRT", "BE", "AME", "ROK", "HUBB", "FTV", "GNRC"],
-  "Heating & cooling": ["TT", "JCI", "CARR", "LII", "AOS"],
-  "Waste & recycling": ["WM", "RSG"],
+  "Parcels & freight": ["UPS", "FDX", "ODFL", "EXPD", "JBHT", "CHRW", "FDXF"],
+  "Machinery & trucks": ["CAT", "DE", "PH", "ITW", "URI", "CMI", "PCAR", "IR", "OTIS", "DOV", "XYL", "SNA", "NDSN", "IEX", "SWK", "PNR", "SUNB"],
+  "Electrical & power equipment": ["GEV", "ETN", "PWR", "EMR", "HON", "VRT", "BE", "AME", "ROK", "HUBB", "FTV", "GNRC", "NVT"],
+  "Heating & cooling": ["TT", "JCI", "CARR", "LII", "AOS", "MOD"],
+  "Waste & recycling": ["WM", "RSG", "WCN"],
   "Business services": ["ADP", "CTAS", "PAYX", "CPRT", "VRSK", "BR", "EFX", "ROL"],
   "Industrial supplies": ["MMM", "GWW", "FAST", "FERG", "DD"],
   "Taxis & rides": ["UBER"],
-  "Building & engineering": ["PWR", "FIX", "EME", "J"],
+  "Building & engineering": ["PWR", "FIX", "EME", "J", "MTZ"],
   "Building products": ["ALLE", "MAS"],
   "Water equipment": ["VLTO", "XYL", "PNR"],
   // Energy
-  "Oil & gas": ["XOM", "CVX", "COP", "EOG", "OXY", "FANG", "DVN", "EQT", "TPL", "EXE", "APA"],
+  "Oil & gas": ["XOM", "CVX", "COP", "EOG", "OXY", "FANG", "DVN", "EQT", "TPL", "EXE", "APA", "SHEL", "BP", "PBR", "CNQ"],
   "Oil refining": ["VLO", "MPC", "PSX"],
-  "Pipelines & gas export": ["WMB", "KMI", "TRGP", "LNG", "OKE"],
+  "Pipelines & gas export": ["WMB", "KMI", "TRGP", "LNG", "OKE", "VG"],
   "Oilfield services": ["SLB", "BKR", "HAL"],
   "Natural gas": ["EQT", "EXE"],
   // Materials
-  "Gold": ["NEM", "FCX"], // Freeport is mainly copper, with gold from the same mines
+  "Gold": ["NEM", "FCX", "AEM", "B", "CDE"], // Freeport is mainly copper, with gold from the same mines
+  "Silver": ["CDE"],
+  "Iron ore": ["VALE"],
+  "Seeds": ["VYLR"],
   "Copper": ["FCX"],
   "Steel": ["NUE", "STLD"],
-  "Chemicals & gases": ["LIN", "ECL", "APD", "IFF", "DOW", "LYB", "ALB"],
-  "Paint & building materials": ["SHW", "CRH", "MLM", "VMC", "PPG"],
+  "Chemicals & gases": ["LIN", "ECL", "APD", "IFF", "DOW", "LYB", "ALB", "SOLS"],
+  "Paint & building materials": ["SHW", "CRH", "MLM", "VMC", "PPG", "AMRZ"],
   "Lithium": ["ALB"],
   "Fertiliser": ["CF"],
   "Packaging": ["PKG", "SW", "AMCR", "BALL", "IP", "AVY"],
   // Utilities
   "Electricity & gas supply": ["NEE", "SO", "DUK", "AEP", "D", "SRE", "XEL", "ETR", "EXC", "ED", "WEC", "PEG", "PCG", "AEE", "DTE", "ATO", "FE", "CNP", "ES", "PPL", "EIX", "CMS", "NI", "EVRG", "LNT", "PNW"],
-  "Power plants": ["CEG", "VST", "NRG"],
+  "Power plants": ["CEG", "VST", "NRG", "TLN"],
   "Water supply": ["AWK"],
   // Real Estate
   "Data centres": ["EQIX", "DLR", "IRM"],
   "Phone towers": ["AMT", "CCI", "SBAC"],
   "Warehouses & storage": ["PLD", "PSA", "IRM", "EXR"],
   "Shops & malls": ["SPG", "O", "KIM", "REG", "FRT"],
-  "Senior housing & clinics": ["WELL", "VTR", "DOC"],
+  "Senior housing & clinics": ["WELL", "VTR", "DOC", "AHR"],
   "Rental homes": ["VMRK", "ESS", "INVH", "MAA", "UDR", "CPT"],
   "Property services": ["CBRE", "CSGP"],
   "Offices": ["BXP"],
@@ -330,12 +390,18 @@ const FIELDS = {
   "Timber": ["WY"],
 };
 
-const UNIVERSE = RAW.map(([symbol, sector, shariah]) => ({ symbol, sector, shariah }));
+const gone = new Set(LEFT);
+const SP500 = RAW.filter(([symbol]) => !gone.has(symbol)).map(([symbol]) => symbol);
+const LISTED = [
+  ...RAW.filter(([symbol]) => !gone.has(symbol)),
+  ...Object.entries(ADDED).flatMap(([sector, text]) => words(text).map((symbol) => [symbol, sector, null])),
+];
+const UNIVERSE = LISTED.map(([symbol, sector, shariah]) => ({ symbol, sector, shariah }));
 const WATCHLIST = UNIVERSE.map((u) => u.symbol);
-const SECTOR_BY_SYMBOL = Object.fromEntries(UNIVERSE.map((u) => [u.symbol, u.sector]));
+const SECTOR_BY_SYMBOL = Object.fromEntries([...RAW, ...LISTED].map(([symbol, sector]) => [symbol, sector]));
 const SHARIAH_BY_SYMBOL = Object.fromEntries(UNIVERSE.map((u) => [u.symbol, u.shariah]));
 const FIELDS_BY_SYMBOL = Object.fromEntries(
-  WATCHLIST.map((s) => [s, Object.keys(FIELDS).filter((f) => FIELDS[f].includes(s))]),
+  [...WATCHLIST, ...LEFT].map((s) => [s, Object.keys(FIELDS).filter((f) => FIELDS[f].includes(s))]),
 );
 
-module.exports = { UNIVERSE, WATCHLIST, SECTOR_BY_SYMBOL, SHARIAH_BY_SYMBOL, FIELDS, FIELDS_BY_SYMBOL, SEC };
+module.exports = { UNIVERSE, WATCHLIST, SP500, LEFT, SECTOR_BY_SYMBOL, SHARIAH_BY_SYMBOL, FIELDS, FIELDS_BY_SYMBOL, SEC };

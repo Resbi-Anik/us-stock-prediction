@@ -30,7 +30,7 @@ function change(list, input, known) {
   if (typeof input?.follow !== "boolean" || !symbol) throw fail(400, "The request could not be read.");
   const others = list.filter((s) => s !== symbol);
   if (!input.follow) return others;
-  if (!known(symbol)) throw fail(400, "That is not a stock this app ranks.");
+  if (!known(symbol)) throw fail(400, "That is not a stock this app has.");
   if (list.includes(symbol)) return list;
   if (others.length >= MAX_FOLLOWED) throw fail(400, `At most ${MAX_FOLLOWED} stocks can be followed. Let one go first.`);
   return [...others, symbol];

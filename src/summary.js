@@ -21,6 +21,8 @@ export function rankAndTier(stocks) {
 }
 
 const ALIASES = {
+  ANT: "claude", SPCX: "spacex starlink xai", TSM: "tsmc", CART: "instacart", MSTR: "microstrategy bitcoin", NU: "nubank", SE: "shopee garena", TEAM: "jira trello", FWONK: "f1 formula 1",
+  NVO: "ozempic wegovy", VYLR: "pioneer corteva", PBR: "petrobras", SHEL: "royal dutch", MDLN: "medline",
   GOOGL: "google youtube", META: "facebook instagram whatsapp", "BRK-B": "berkshire brkb", JPM: "jp morgan chase",
   MCD: "mcdonalds", KO: "coke", JNJ: "johnson and johnson j&j", RTX: "raytheon", GE: "general electric", PG: "procter and gamble",
 };
@@ -42,6 +44,7 @@ const FIELD_WORDS = {
   "Data centres": "data center centers reit", "Phone towers": "tower reit", "Warehouses & storage": "warehouse reit", "Shops & malls": "mall reit", "Senior housing & clinics": "reit", "Rental homes": "housing apartments reit",
   "Internet infrastructure": "domains hosting cloud", "Solar panels": "renewable energy", "Video games": "gaming", "News & publishing": "newspapers books media", "Home builders": "homebuilder homebuilders housing construction",
   "Speciality shops": "retail specialty", "Casinos": "casino gambling", "Gadgets & appliances": "electronics", "Toys": "games", "Crops & farm products": "agriculture farming grain", "Alcohol": "beer wine spirits drinks", "Beauty": "cosmetics makeup",
+  "AI models & computing": "artificial intelligence cloud", "Quantum computing": "computer computers", "Space": "rocket rockets satellite satellites", "Silver": "miner miners mine mining precious metal metals", "Iron ore": "miner miners mine mining metal metals", "Seeds": "agriculture farming crops",
   "Crypto": "bitcoin cryptocurrency", "Mortgages": "mortgage loans", "Animal health": "pets vet veterinary", "Building & engineering": "construction", "Building products": "construction", "Water equipment": "pumps",
   "Lithium": "battery batteries mining", "Fertiliser": "fertilizer agriculture", "Packaging": "paper boxes", "Water supply": "utility", "Property services": "real estate", "Offices": "office reit", "Hotels & casino property": "hotel reit", "Timber": "wood forest reit",
 };

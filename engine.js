@@ -125,7 +125,7 @@ const TECH_D = TECH_FEATURES.length;
 // the days ranked this way, so a change to any of these starts that record
 // again. Raise the revision by hand when the ranking changes in a way the rest
 // does not show: a feature worked out differently, another live adjustment.
-const RANKING_REVISION = 1;
+const RANKING_REVISION = 2; // 2: learned from the 400 largest S&P 500 companies, and 100 more stocks ranked by it (universe.js)
 const RANKING_ID = (() => {
   const text = JSON.stringify([RANKING_REVISION, HORIZON, RIDGE_LAMBDA, ANALYST_BLEND, ANALYST_MIX, TECH_FEATURES.map((f) => f.key)]);
   let h = 0x811c9dc5; // FNV-1a: short, and the same on every machine
@@ -386,6 +386,7 @@ function prepMarket(spy) {
  * used as-is, but its volume is only part of a day, so the volume features
  * for that bar are taken from the previous (complete) bar instead.
  */
+const MIN_BARS = 253; // trading days of prices a stock needs to be ranked: its return of the past year is one of the signals
 function featureSeries(stock, market, { liveBar = false, room = (length) => new Float32Array(length) } = {}) {
   const c = stock.adj;
   const n = c.length;
@@ -979,7 +980,7 @@ function tallyDay(tally, t, fold, sc, lab, uniPath, simple) {
 /**
  * What two lists anyone can make without a model did from the same day: the
  * BASKET_N stocks that had risen most in a year (before the latest month), and
- * the BASKET_N most volatile. The test's stocks are today's S&P 500 companies,
+ * the BASKET_N most volatile. The test's stocks are today's largest S&P 500 companies,
  * which is hindsight, and it flatters exactly such lists: a basket that does
  * no better than these has shown no skill on this list of stocks.
  */
@@ -1639,6 +1640,7 @@ function scoreLive(ctx, model, nowMs = Date.now()) {
 module.exports = {
   fitAsync,
   HORIZON,
+  MIN_BARS,
   TECH_FEATURES,
   ANALYST_BLEND,
   RIDGE_LAMBDA,

@@ -84,6 +84,15 @@ test("practice money: the server sets day and price, and cash follows from the l
   assert.equal(P.cashOf(P.EMPTY), P.START);
 });
 
+test("practice: a stock off the list whose prices are still kept is sold at its price, and not bought", () => {
+  const all3 = (s) => ["A", "B", "SPY"].includes(s);
+  const at = (listed) => ({ seriesOf, stocks, day: dates[9], known: all3, listed });
+  const book = P.change(P.EMPTY, { buy: ["A"], amount: 4000 }, at(all3));
+  const left = at((s) => s !== "A" && all3(s));
+  assert.equal(P.change(book, { sell: ["A"] }, left).sold.length, 1);
+  assert.throws(() => P.change(P.EMPTY, { buy: ["A"], amount: 10 }, left), (e) => e.status === 400);
+});
+
 test("practice: a stock that has left the app's list can be sold, at what it cost; one held cannot be bought twice", () => {
   const at = (known, series = seriesOf) => ({ seriesOf: series, stocks, day: dates[9], known });
   const all3 = (s) => ["A", "B", "SPY"].includes(s);

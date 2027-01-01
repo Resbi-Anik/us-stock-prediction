@@ -66,7 +66,9 @@ const http = require("http");
 const fs = require("fs");
 const path = require("path");
 const zlib = require("zlib");
-const { WATCHLIST, SECTOR_BY_SYMBOL, SHARIAH_BY_SYMBOL, FIELDS_BY_SYMBOL } = require("./universe.js");
+const { WATCHLIST, SP500, LEFT, SECTOR_BY_SYMBOL, SHARIAH_BY_SYMBOL, FIELDS_BY_SYMBOL } = require("./universe.js");
+const LOADED = [...WATCHLIST, ...LEFT]; // every stock whose prices are kept
+const TESTED = new Set(SP500); // what the model learns from and is tested on
 const E = require("./engine.js");
 const Y = require("./yahoo.js");
 const backup = require("./cnbc.js");
@@ -214,7 +216,7 @@ function savedPrices() {
   if (!d?.series?.SPY || !(Date.now() - d.at < SAVED_USABLE_MS)) return null;
   const whole = (h) => h?.dates?.length > 0 && ["closes", "adj", "lows", "volumes"].every((k) => h[k]?.length === h.dates.length);
   const series = Object.fromEntries(Object.entries(d.series).filter(([sym, h]) => whole(h) && h.symbol === sym));
-  return series.SPY && Object.keys(series).length > WATCHLIST.length * MIN_COVERAGE ? series : null;
+  return series.SPY && Object.keys(series).length > LOADED.length * MIN_COVERAGE ? series : null;
 }
 
 /**
@@ -233,7 +235,7 @@ async function refreshWithoutYahoo(ratings) {
   let series = savedPrices();
   const saved = !!series;
   if (!saved) {
-    const raw = await backup.fetchAll(["SPY", ...WATCHLIST]).catch(() => []);
+    const raw = await backup.fetchAll(["SPY", ...LOADED]).catch(() => []);
     series = {};
     for (const r of raw) if (!r.error) series[r.symbol] = { ...r, checkedAt: Date.now() };
     if (!series.SPY) throw new Error("could not load market index (SPY)");
@@ -256,14 +258,14 @@ async function fullRefresh() {
   // never in memory together, which is what the memory limit could not take.
   const held = data && !data.noDividends ? data.series : null;
   const fresh = held && new Set();
-  const raw = await manyFromYahoo(WATCHLIST, HISTORY_RANGE, 6, held && ((h) => {
+  const raw = await manyFromYahoo(LOADED, HISTORY_RANGE, 6, held && ((h) => {
     h.checkedAt = Date.now();
     held[h.symbol] = h;
     fresh.add(h.symbol);
     return { symbol: h.symbol };
   }));
   const got = raw.filter((r) => !r.error).length;
-  if (got < WATCHLIST.length * MIN_COVERAGE && (!data || data.noDividends)) {
+  if (got < LOADED.length * MIN_COVERAGE && (!data || data.noDividends)) {
     yahooDownAt = Date.now();
     return refreshWithoutYahoo(ratings);
   }
@@ -280,12 +282,12 @@ async function fullRefresh() {
     for (const r of raw) if (!r.error) series[r.symbol] = { ...r, checkedAt: now };
   }
   // mostly failed: not a refresh, so come back for it soon
-  const enough = got >= WATCHLIST.length * MIN_COVERAGE;
+  const enough = got >= LOADED.length * MIN_COVERAGE;
   data = { at: enough ? now : now - FULL_REFRESH_MS + FULL_RETRY_MS, series, analyst };
   trained = null; // adjusted prices may have been restated -> always retrain
   adoptRatings();
   if (enough) savePrices();
-  return got === WATCHLIST.length; // else the light refresh asks the backup source for the rest
+  return got === LOADED.length; // else the light refresh asks the backup source for the rest
 }
 
 /**
@@ -391,7 +393,7 @@ async function lightRefresh() {
   const again = symbols.filter(
     (sym) => settle(data.series[sym], recent[sym]) !== "ok" && Date.now() - (repairedAt[sym] || 0) > RESTATED_RETRY_MS
   );
-  const missing = WATCHLIST.filter((s) => !data.series[s]); // full history never arrived
+  const missing = LOADED.filter((s) => !data.series[s]); // full history never arrived
   // histories with and without dividends are never mixed
   const redo = [...missing, ...again];
   const raw = !redo.length ? [] : data.noDividends ? await backup.fetchAll(redo).catch(() => []) : spy ? await manyFromYahoo(redo, HISTORY_RANGE, 6) : [];
@@ -406,8 +408,10 @@ async function lightRefresh() {
   adoptRatings();
 }
 
-/** Stocks whose price history can be used. */
-const usableStocks = () => WATCHLIST.map((s) => data.series[s]).filter((s) => s && !s.disputed);
+/** Traded for less than about a year, and so not ranked yet. */
+const tooNew = (s) => s.dates.length < E.MIN_BARS;
+/** The stocks that can be ranked: on the list, with a price history that is long enough and can be used. */
+const usableStocks = () => WATCHLIST.map((s) => data.series[s]).filter((s) => s && !s.disputed && !tooNew(s));
 const seriesOf = (sym) => (!data || data.series[sym]?.disputed ? null : data.series[sym] || null);
 /** The tested routine: `n` stocks, each kept while in the top `keepTop`, looked at every `horizon` days; null when none was tested. */
 const ruleOf = (basket) => (basket ? { n: basket.n, keepTop: basket.keep?.excessPct >= basket.excessPct ? basket.keep.top : basket.n, horizon: HORIZON } : null);
@@ -439,7 +443,7 @@ let leaving = false; // asked to stop: the training pauses for good, or there wo
 const nextTurn = () => new Promise((r) => leaving || setImmediate(r));
 async function train(key) {
   const analyst = data.analyst;
-  const stocks = usableStocks();
+  const stocks = usableStocks().filter((s) => TESTED.has(s.symbol));
   const market = E.prepMarket(data.series.SPY);
   // a year of days at a time: every stock's features for ten years at once is the most memory the app would hold
   const ctx = E.prepareLazy(stocks, market, analyst.bySymbol, SECTOR_BY_SYMBOL);
@@ -484,6 +488,24 @@ function pctileBySym(pairs) {
   return out;
 }
 
+/** Puts what was read from the web today on each stock: ratings, estimates, news and the next results. */
+function attachLive(stocks, fresh) {
+  const info = (fresh && fresh.bySymbol) || {};
+  const now = Date.now();
+  for (const s of stocks) {
+    const f = info[s.symbol] || {};
+    s.analyst = f.analyst ? { ...f.analyst } : null;
+    s.estimates = f.estimates || null;
+    s.surprise = f.surprise || null;
+    s.stats = f.stats || null;
+    s.news = f.news || null;
+    s.earningsDate = f.earningsDate || null;
+    const d = f.earningsDate ? sources.daysUntil(f.earningsDate, now) : null;
+    s.earningsInDays = d == null || d < 0 ? null : d + 0; // null when stale; -0 -> 0
+    s.earningsEstimated = s.earningsInDays != null && !!f.earningsEstimated;
+  }
+}
+
 /**
  * Attach the live snapshot to each stock and compute its live tilt:
  *   externalScore  0-100 cross-sectional percentile from EPS-estimate
@@ -497,20 +519,7 @@ function pctileBySym(pairs) {
  * Returns { weight, inputs } for display.
  */
 function attachFreshInfo(analyzed, fresh, analystValidated) {
-  const info = (fresh && fresh.bySymbol) || {};
-  const now = Date.now();
-  for (const s of analyzed) {
-    const f = info[s.symbol] || {};
-    s.analyst = f.analyst ? { ...f.analyst } : null;
-    s.estimates = f.estimates || null;
-    s.surprise = f.surprise || null;
-    s.stats = f.stats || null;
-    s.news = f.news || null;
-    s.earningsDate = f.earningsDate || null;
-    const d = f.earningsDate ? sources.daysUntil(f.earningsDate, now) : null;
-    s.earningsInDays = d == null || d < 0 ? null : d + 0; // null when stale; -0 -> 0
-    s.earningsEstimated = s.earningsInDays != null && !!f.earningsEstimated;
-  }
+  attachLive(analyzed, fresh);
   const comp = (w, input, pick) => ({
     w,
     input,
@@ -680,7 +689,9 @@ async function runScreen() {
 
   // 3) live cross-section from the tail of every series
   const stocks = usableStocks();
-  const names = Object.fromEntries(stocks.map((s) => [s.symbol, s.name]));
+  // listed or once listed, and not ranked: too new, or off the list
+  const others = LOADED.map((s) => data.series[s]).filter((s) => s && !s.disputed && !stocks.includes(s));
+  const names = Object.fromEntries([...stocks, ...others].map((s) => [s.symbol, s.name]));
   const freshPromise = sources.getFreshInfo(WATCHLIST, names);
   const market = E.prepMarket(tail(spy));
   const ctx = E.prepare(stocks.map(tail), market, data.analyst.bySymbol, SECTOR_BY_SYMBOL, {
@@ -688,8 +699,9 @@ async function runScreen() {
   });
   const live = E.scoreLive(ctx, model, Date.now());
   const current = live.filter((e) => isCurrent(data.series[e.member.stock.symbol])).length;
-  if (current < WATCHLIST.length * MIN_COVERAGE) {
-    throw new Error(`current prices for only ${current} of ${WATCHLIST.length} stocks`);
+  const rankable = WATCHLIST.filter((s) => !data.series[s] || !tooNew(data.series[s])).length;
+  if (current < rankable * MIN_COVERAGE) {
+    throw new Error(`current prices for only ${current} of ${rankable} stocks`);
   }
 
   const cal = validation.calibration;
@@ -702,7 +714,9 @@ async function runScreen() {
   );
   const sigmaOf = (e) => sigmas.get(e);
   sigmaBySymbol = new Map(live.map((e) => [e.member.stock.symbol, sigmas.get(e)]));
-  const tierOf = E.riskTierer(live.map(sigmaOf));
+  // the tiers of the test: how the ranges of each did was measured on its stocks alone
+  const measured = live.filter((e) => TESTED.has(e.member.stock.symbol));
+  const tierOf = E.riskTierer((measured.length ? measured : live).map(sigmaOf));
   const falls = marketFalls(spy); // of the past ten years
   const stressOf = stressReader(spy, falls);
 
@@ -712,13 +726,42 @@ async function runScreen() {
   const spyDay = new Map(calendar.map((d, q) => [d, q]));
   const spans = (s, i, days) => i >= days && spyDay.get(s.dates[i]) - spyDay.get(s.dates[i - days]) === days;
 
+  /** What can be said of a stock from its prices alone, as of bar `i`. */
+  const figuresOf = (s, i) => {
+    const c = s.closes;
+    return {
+      symbol: s.symbol,
+      name: s.name,
+      sector: SECTOR_BY_SYMBOL[s.symbol],
+      fields: FIELDS_BY_SYMBOL[s.symbol] || [], // for finding it; the ranking does not read them
+      shariah: !!SHARIAH_BY_SYMBOL[s.symbol],
+      price: +c[i].toFixed(2),
+      // blank while a day is missing: it would cover more days than it says
+      chg1d: spans(s, i, 1) ? fin((c[i] / c[i - 1] - 1) * 100) : null,
+      chg5d: spans(s, i, 5) ? fin((c[i] / c[i - 5] - 1) * 100) : null, // plain prices, like the chart beside it
+      chg20d: spans(s, i, 20) ? fin((c[i] / c[i - 20] - 1) * 100) : null,
+      chg6m: spans(s, i, 126) ? fin((s.adj[i] / s.adj[i - 126] - 1) * 100, 1) : null, // with dividends, for the grades
+      chg12m: spans(s, i, 252) ? fin((s.adj[i] / s.adj[i - 252] - 1) * 100, 1) : null,
+      fromHighPct: fromHigh(s.adj, i),
+      fiftyTwoWeekHigh: s.quote?.fiftyTwoWeekHigh ?? null,
+      fiftyTwoWeekLow: s.quote?.fiftyTwoWeekLow ?? null,
+      stress: stressOf(data.series[s.symbol]), // the whole history: `s` may be cut to its latest part
+      analystActions: recentActions(s.symbol),
+      spark: c.slice(-60).map((v) => +v.toFixed(2)),
+    };
+  };
+  const unranked = others.map((s) => ({
+    ...figuresOf(s, s.closes.length - 1),
+    // why it has no rank: `left` the list, or has only so many of the `needs` trading days
+    unranked: WATCHLIST.includes(s.symbol) ? { days: s.dates.length, needs: E.MIN_BARS } : { left: true },
+  }));
+
   live.sort((a, b) => b.final - a.final);
   const N = live.length;
   const analyzed = live.map((e, idx) => {
     const { member: m, bar: i } = e;
     const s = m.stock;
-    const c = s.closes;
-    const price = c[i];
+    const price = s.closes[i];
     const sigma = sigmaOf(e); // raw 1-month sigma (log-return units)
     const riskTier = tierOf(sigma);
     const kv = vol.byTier?.[riskTier] || vol; // multipliers measured on stocks this volatile
@@ -736,22 +779,9 @@ async function runScreen() {
       }));
     const raw = e.analystRaw;
     return {
-      symbol: s.symbol,
-      name: s.name,
-      sector: m.sector,
-      fields: FIELDS_BY_SYMBOL[s.symbol] || [], // for finding it; the ranking does not read them
-      shariah: !!SHARIAH_BY_SYMBOL[s.symbol],
-      price: +price.toFixed(2),
-      // blank while a day is missing: it would cover more days than it says
-      chg1d: spans(s, i, 1) ? fin((c[i] / c[i - 1] - 1) * 100) : null,
-      chg5d: spans(s, i, 5) ? fin((c[i] / c[i - 5] - 1) * 100) : null, // plain prices, like the chart beside it
-      chg20d: spans(s, i, 20) ? fin((c[i] / c[i - 20] - 1) * 100) : null,
-      chg6m: spans(s, i, 126) ? fin((s.adj[i] / s.adj[i - 126] - 1) * 100, 1) : null, // with dividends, for the grades
-      chg12m: spans(s, i, 252) ? fin((s.adj[i] / s.adj[i - 252] - 1) * 100, 1) : null,
+      ...figuresOf(s, i),
+      added: !TESTED.has(s.symbol), // ranked, but no part of the test
       rsi: fin(m.rsi14[i], 1),
-      fromHighPct: fromHigh(s.adj, i),
-      fiftyTwoWeekHigh: s.quote?.fiftyTwoWeekHigh ?? null,
-      fiftyTwoWeekLow: s.quote?.fiftyTwoWeekLow ?? null,
       // --- ranking layers (percentiles, 0-100) ---
       modelPct: Math.round(e.modelPctl * 100),
       analystPct: e.analystPctl != null ? Math.round(e.analystPctl * 100) : null,
@@ -773,7 +803,6 @@ async function runScreen() {
       },
       expectedRangePct: +(kv.k68 * sigma * 100).toFixed(1), // typical (68%) 1-month move
       riskTier,
-      stress: stressOf(data.series[s.symbol]), // the whole history: `s` may be cut to its latest part
       factors: [...pick(contrib, 1), ...pick([...contrib].reverse(), -1)],
       analystPit:
         raw && !(Number.isNaN(raw[0]) && Number.isNaN(raw[1]))
@@ -784,8 +813,6 @@ async function runScreen() {
               targetChg90Pct: Number.isNaN(raw[5]) ? null : fin((Math.exp(raw[5]) - 1) * 100, 1),
             }
           : null,
-      analystActions: recentActions(s.symbol),
-      spark: c.slice(-60).map((v) => +v.toFixed(2)),
     };
   });
 
@@ -794,6 +821,7 @@ async function runScreen() {
   const analystValidated = fitted.hasAnalyst;
   const freshInfo = await Promise.race([freshPromise, Y.sleep(FRESH_WAIT_MS).then(sources.freshNow)]);
   const tilt = attachFreshInfo(analyzed, freshInfo, analystValidated);
+  attachLive(unranked, freshInfo);
   for (const s of analyzed) {
     s.compositeScore =
       s.externalScore == null
@@ -802,7 +830,7 @@ async function runScreen() {
   }
   analyzed.sort((a, b) => b.compositeScore - a.compositeScore);
   const fund = await edgar.getFundamentals(WATCHLIST);
-  const fundCovered = attachFilings(analyzed, fund);
+  const fundCovered = attachFilings(analyzed, fund) + attachFilings(unranked, fund);
   const topCut = Math.max(1, Math.round(N * TIER_QUANTILE));
   analyzed.forEach((s, idx) => {
     s.rank = idx + 1;
@@ -822,6 +850,7 @@ async function runScreen() {
   if (relay) relay.look();
   const copied = relay?.current() || null;
   const filled = attachCopy(analyzed, copied);
+  attachCopy(unranked, copied);
   if (trackCloud && !trackCloud.status().restored) trackCloud.restore().catch(() => {}); // asked again until it answers
   const trackRecord = track.summary(forwardReturnFn(sess.liveBar), spy.dates, analyzed.map((s) => s.symbol));
   // while the market trades a pick can be bought today, otherwise on the next trading day
@@ -830,7 +859,7 @@ async function runScreen() {
   // the record then lasts only when its copy in the database came back
   trackRecord.temporary = !DISK_LASTS && !trackCloud?.status().restored;
 
-  const scored = new Set(analyzed.map((s) => s.symbol));
+  const scored = new Set([...analyzed, ...unranked].map((s) => s.symbol));
   const k = market.adj.length - 1;
   const spyAbove200 = market.sma200[k] != null && market.adj[k] > market.sma200[k];
 
@@ -843,9 +872,10 @@ async function runScreen() {
     liveBar: sess.liveBar,
     scanned: N,
     universe: WATCHLIST.length,
+    tested: measured.length, // of those ranked, the ones the model is tested on
     failed: WATCHLIST.filter((s) => !scored.has(s)),
     // price not updated with the others: shown, but possibly minutes to hours old
-    stalePrices: analyzed.filter((s) => !isCurrent(data.series[s.symbol])).map((s) => s.symbol),
+    stalePrices: [...analyzed, ...unranked.filter((s) => !s.unranked.left)].filter((s) => !isCurrent(data.series[s.symbol])).map((s) => s.symbol),
     refresh: didFull ? "full" : "light",
     // when Yahoo does not answer: whose latest prices came from the backup source
     backupPrices: (() => {
@@ -905,6 +935,7 @@ async function runScreen() {
     summary: buildSummary(analyzed),
     trackRecord,
     stocks: analyzed,
+    unranked,
   };
 }
 
@@ -1111,7 +1142,7 @@ async function answerHoldings(req, send) {
       const before = mine.out;
       if (input.holdings && input.version && input.version !== holdings.versionOf(before)) refuse(409, "Your list was changed on another device or in another tab, and is shown as it is now. If you still want this change, make it again.", { changed: true });
       // worked out once and kept: not from two prices alone while the dividends and splits in between are on their way
-      const early = [input.trade?.sell].flat().map((x) => x?.symbol).find((s) => RANKED.has(s) && before.holdings.some((h) => h.symbol === s) && (!data || data.noDividends || data.series[s]?.disputed));
+      const early = [input.trade?.sell].flat().map((x) => x?.symbol).find((s) => KNOWN.has(s) && before.holdings.some((h) => h.symbol === s) && (!data || data.noDividends || data.series[s]?.disputed));
       if (early) refuse(503, `The prices of ${early} are still being loaded, so this sale cannot be worked out yet. Try again in a few minutes.`);
       const after = input.trade
         ? holdings.trade(before, input.trade, seriesOf, data ? usableStocks() : [])
@@ -1129,7 +1160,7 @@ async function answerHoldings(req, send) {
 
 // ---------- what a person follows ----------
 
-const RANKED = new Set(WATCHLIST);
+const KNOWN = new Set(LOADED);
 
 /**
  * /api/follow, for whoever is signed in; both answer { symbols }:
@@ -1151,7 +1182,7 @@ async function answerFollow(req, send) {
     const symbols = await inTurn(user.id, async () => {
       const mine = await ifCurrent(user, followed.get(user.id));
       if (!mine) return null;
-      const after = following.change(mine.out, input, (s) => RANKED.has(s));
+      const after = following.change(mine.out, input, (s) => KNOWN.has(s));
       await followed.put(user.id, after);
       return after;
     });
@@ -1201,7 +1232,7 @@ const answerPractice = (req, send) =>
     read: async (id) => practiceShown(await held.get(practice.bookOf(id))),
     async change(id, input) {
       const book = practice.bookOf(id);
-      const next = practice.change(await held.get(book), input, { seriesOf, stocks: data ? usableStocks() : [], day: data?.series.SPY?.dates.at(-1), known: (s) => RANKED.has(s) });
+      const next = practice.change(await held.get(book), input, { seriesOf, stocks: data ? usableStocks() : [], day: data?.series.SPY?.dates.at(-1), known: (s) => KNOWN.has(s), listed: (s) => WATCHLIST.includes(s) });
       await held.put(book, next);
       return practiceShown(next);
     },
@@ -1229,7 +1260,7 @@ const answerPriceAlerts = (req, send) =>
       if (typeof input.remove === "string") await awaited.remove(id, input.remove);
       else {
         const day = data?.series.SPY?.dates.at(-1);
-        await awaited.add(id, priceAlerts.make(input.add, await awaited.get(id), { known: (s) => RANKED.has(s), priceOf: (s) => (day && seriesOf(s)?.closes.at(-1)) || null, day }));
+        await awaited.add(id, priceAlerts.make(input.add, await awaited.get(id), { known: (s) => KNOWN.has(s), priceOf: (s) => (day && seriesOf(s)?.closes.at(-1)) || null, day }));
       }
       return alertsShown(id);
     },
@@ -1271,7 +1302,7 @@ const refuse = (status, message, more) => {
 const answerInsiders = (req, send) =>
   answerShared(req, send, (q, user) => {
     const symbol = q.get("symbol") || "";
-    if (!RANKED.has(symbol)) refuse(404, "That is not a stock this app ranks.");
+    if (!KNOWN.has(symbol)) refuse(404, "That is not a stock this app has.");
     if (!insiders.enabled()) refuse(404, "Reports to the SEC are not set up here.");
     return insiders.get(symbol, user.id);
   });
@@ -1359,7 +1390,7 @@ function sendAlerts() {
   const about = async (userId) => {
     const [mine, symbols] = await Promise.all([held.get(userId), followed.get(userId)]);
     before ??= track.orderBefore(p.asOf, p.stocks.map((s) => s.symbol)) || false;
-    return { held: described(mine.holdings, []), followed: symbols, stocks: p.stocks, before: before || null, rule };
+    return { held: described(mine.holdings, []), followed: symbols, stocks: p.stocks, unranked: p.unranked, before: before || null, rule };
   };
   for (const [how, one] of [["email", sender], ["notification", pushed]]) {
     one.run(p.asOf, about).then((n) => n && console.log(`alerts for ${p.asOf} by ${how}: ${n} sent`), (e) => console.error(`alerts by ${how} failed:`, e.message));
@@ -1454,7 +1485,7 @@ function historyOf(symbol, series) {
 function answerHistory(req, send) {
   if (auth.required && !auth.userOf(req)) return send(401, { error: "Sign in to see prices.", signIn: true });
   const symbol = new URL(req.url, "http://localhost").searchParams.get("symbol") || "";
-  if (!RANKED.has(symbol)) return send(404, { error: "That is not a stock this app ranks." });
+  if (!KNOWN.has(symbol)) return send(404, { error: "That is not a stock this app has." });
   if (!data) return send(503, { error: "Prices are still being loaded." });
   const found = historyOf(symbol, data.series);
   return found ? send(200, found) : send(404, { error: `There is no usable price history for ${symbol} just now.` });

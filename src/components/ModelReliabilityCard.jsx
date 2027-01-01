@@ -109,7 +109,7 @@ export default function ModelReliabilityCard({ model, fresh, study, filings, tra
         )}
 
         <Typography sx={{ fontSize: "0.75rem", color: "text.secondary", mt: 1.3 }}>
-          Caveat: these figures are for today's large companies, so past losers that shrank or vanished are missing, and the method was
+          Caveat: these figures are for the largest S&amp;P 500 companies of today, without the 100 new and popular stocks, so past losers that shrank or vanished are missing, and the method was
           chosen by looking at these same years. Treat them as an upper bound{track?.temporary ? "" : " and watch the live track record"}.
         </Typography>
 

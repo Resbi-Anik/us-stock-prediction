@@ -1,7 +1,8 @@
 # 📈 Stock Radar
 
 A React + Material UI web app (responsive, installable as a home-screen PWA)
-that ranks **every S&P 500 company (497 today), across all 11 GICS sectors,**
+that ranks **500 stocks across all 11 GICS sectors: the 400 largest S&P 500
+companies, and 100 more that are new or much traded,**
 for the next month and turns each rank into a **calibrated prediction built from real
 data**:
 
@@ -41,7 +42,7 @@ fully matured before that year began.
 | **Price model + analyst targets/ratings** (live rank) | 0.028 (t 1.9) | +0.94 %/mo (t 1.7) | 6 of 7 |
 
 (Figures as measured when this version shipped, on the 126 stocks the app then
-ranked; *From 250 stocks to 497* has the ones for today's list. The app
+ranked; *400 and 100* has the ones for today's list. The app
 recomputes and displays the current ones on every retrain. The t-values average all 21
 possible start days of a monthly test; an earlier version used a single start
 day, which happened to look better, at 2.2 to 2.6. A value of 2 or more is
@@ -316,9 +317,53 @@ JavaScript heap at 215 of its 224 MB. Three changes brought that to 401 to
 - **One string per calendar day**, shared by every stock's history, where each
   history used to keep its own copy of the same 2,500 dates.
 
+### 400 and 100 (1 January 2027)
+
+The list is now the 400 largest S&P 500 companies by market value and 100 stocks
+from outside them: 33 that are **new** (first traded in 2023 or later, $100
+million or more a day changing hands) and the 67 most traded of the others. Each
+is worth $10 billion or more. The owner of the app asked for it, to have
+Anthropic, SpaceX, TSMC, Shopify and the like in it, and for the 100 to be ranked
+with the rest. `universe.js` has the rule and the names.
+
+**The model learns from the 400 and is tested on the 400 alone.** What is popular
+today has risen, or it would not be: a test on such a list flatters itself. This
+is what the test says on each list (prices alone, as on the live app; ten years
+of prices of 31 December, after costs, a month):
+
+| The app's own 7-year test | 497 (before) | The 400 (shown) | 400 and the 100 |
+| --- | --- | --- | --- |
+| Rank IC | 0.004 (t 0.2) | 0.005 (t 0.3) | 0.003 (t 0.2) |
+| Top 10 against the average stock | +0.82% (t 1.1) | +0.57% (t 0.7) | +1.36% (t 1.4), hindsight |
+| ...kept while in the top 30 | +0.71% (t 0.9) | +0.52% (t 0.7) | +1.41% (t 1.4), hindsight |
+| Top 10's monthly swing | 9.5% | 9.6% | 11.6% |
+| Deepest fall of the top 10 | −50% | −50% | −58% |
+| The average stock itself | +1.47% | +1.62% | +1.78% |
+
+None of these leads can be told from luck, and the last column is no better at
+ranking (its IC is the lowest). What is real in it is the risk: **with the 100
+among them the picks swing more and fall deeper.** On 31 December half of the top
+10 by prices alone came from the 100. The page says how many of today's picks the
+test does not cover, and the page of each such stock says so too.
+
+- **Too new to be ranked.** A rank needs 253 trading days of prices (`MIN_BARS`).
+  Ten of the 100 have fewer, Anthropic (29) and SpaceX (140) among them. They are
+  listed with price, chart, news and filings, and can be followed, held and waited
+  for, but get no Buy, no Sell and no order. Each gets its rank by itself once it
+  has the days.
+- **The 97 that left** (`LEFT`) are loaded but neither ranked nor listed: whoever
+  holds or follows one still sees its price, and the page says that the routine has
+  nothing to say about it.
+- **Risk tiers** are cut where the 400 are cut, because how well each tier's range
+  held was measured on them. Most of the 100 fall in the higher-risk tier.
+- **Foreign companies** (TSMC, ASML, SAP, Shell and about thirty others) report to
+  the SEC in another form: their filings section stays empty rather than mix
+  currencies or count an American share certificate as a whole share.
+- **The live record starts again** (`RANKING_REVISION` 2): it had three days.
+
 ### From 250 stocks to 497 (31 December 2026)
 
-The list is now the whole S&P 500: 500 companies, one share class each, less
+The list was then the whole S&P 500: 500 companies, one share class each, less
 three listed for under a year that cannot be ranked yet (`universe.js` names
 them). It was done to have **information on more stocks, not a better ranking**.
 On the ten years of prices of 31 December, after costs, a month:
@@ -618,8 +663,8 @@ planted signal out-of-sample, and reports *no* edge on pure noise.
   column, with the same search and field filter.
 - **Shariah-compliant only toggle** — filters the whole app and re-ranks within
   the filtered set. A stock is marked compliant when the Shariah fund SPUS, which
-  picks from the S&P 500 by S&P's Shariah screen, held it on 31 December 2026: 212
-  of the 497. The fund also leaves out some whole industries, and other screens
+  picks from the S&P 500 by S&P's Shariah screen, held it on 31 December 2026. The 100 added stocks are
+  not screened by it and never marked. The fund also leaves out some whole industries, and other screens
   disagree on some names, so an unmarked stock is not proven forbidden. The marks
   live in `universe.js` and do not update by themselves. They are **approximate
   and informational — not a religious ruling**; verify with a screening service
@@ -1146,7 +1191,8 @@ the next run. A paid plan does not sleep.
 
 - **Universe / sectors / fields / Shariah tags:** edit `universe.js` (other words to
   search a field by: `FIELD_WORDS` in `src/summary.js`). More stocks need
-  more memory: see *From 250 stocks to 497* for what they take.
+  more memory: see *From 250 stocks to 497* for what they take. A stock that leaves
+  the list goes into `LEFT` as long as someone may hold it.
 - **Horizon, walk-forward folds, ridge strength, analyst blend weight:**
   constants at the top of `engine.js` (`HORIZON`, `FOLD_BARS`, `MAX_FOLDS`,
   `RIDGE_LAMBDA`, `ANALYST_BLEND`).

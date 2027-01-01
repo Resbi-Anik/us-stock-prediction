@@ -10,7 +10,7 @@ import { fmtPct, fmtPrice, riskMeta } from "../format.js";
 import { deltaColor } from "../theme.js";
 import { CALLS } from "../call.js";
 
-const GROUPS = { BUY: "Top fifth", HOLD: "Middle", SELL: "Bottom fifth" };
+const GROUPS = { BUY: "Top fifth", HOLD: "Middle", SELL: "Bottom fifth", NEW: "Too new to be ranked", LEFT: "Yours, and no longer on the list" };
 
 /**
  * The stocks as rows, the same on every screen. `ranks` adds the rank numbers, `groups` the fifths, `risk` each risk tier,
@@ -42,7 +42,7 @@ export default function StockList({ stocks: all, selected, onSelect, ranks, grou
               data-row={s.symbol}
               onClick={() => onSelect(s.symbol)}
               aria-current={active ? "true" : undefined}
-              aria-label={`${s.symbol}, rank ${s.rank} of ${s.rankTotal}${held?.has(s.symbol) ? ", held" : ""}${s.followed ? ", followed" : ""}${word ? `, ${word.label}` : ""}: open details`}
+              aria-label={`${s.symbol}, ${s.rank ? `rank ${s.rank} of ${s.rankTotal}` : "without a rank"}${held?.has(s.symbol) ? ", held" : ""}${s.followed ? ", followed" : ""}${word ? `, ${word.label}` : ""}: open details`}
               sx={{
                 display: "grid", gridTemplateColumns: `${ranks ? "24px " : ""}minmax(0, 1fr) 56px 76px`, gap: 1.2, alignItems: "center", textAlign: "left",
                 px: 2, py: 1, minHeight: 56, fontVariantNumeric: "tabular-nums",
@@ -51,7 +51,7 @@ export default function StockList({ stocks: all, selected, onSelect, ranks, grou
                 "&.Mui-focusVisible": { outlineOffset: "-2px" },
               }}
             >
-              {ranks && <Box sx={{ fontSize: "0.78rem", color: "text.secondary" }}>{s.rank}</Box>}
+              {ranks && <Box sx={{ fontSize: "0.78rem", color: "text.secondary" }}>{s.rank ?? "–"}</Box>}
               <Box sx={{ minWidth: 0 }}>
                 <Box sx={{ fontSize: "0.92rem", display: "flex", flexWrap: "wrap", columnGap: 0.8, alignItems: "baseline" }}>
                   <Box component="span" sx={{ fontWeight: 650 }}>{s.symbol}</Box>

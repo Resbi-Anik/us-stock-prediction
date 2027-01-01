@@ -1,6 +1,6 @@
 import Typography from "@mui/material/Typography";
 import Box from "@mui/material/Box";
-import { headline, patientOf, verdictOf } from "../basket.js";
+import { headline, patientOf, verdictOf, WITH_ADDED, word } from "../basket.js";
 import { dateLabel } from "../format.js";
 import More from "./More.jsx";
 
@@ -21,9 +21,11 @@ function Stat({ value, label, color, first }) {
  * stock is close to a coin flip.
  *   basket  the basket test at the cost a trade the reader chose (atCost, in basket.js)
  *   onCost(bps)  another cost is chosen
+ *   tested  how many of the stocks ranked the test was made on
  *   look  { buyDay, reviewDay, days }: the first day they can be bought, and the day the tested routine looks at them again
  */
-export default function Briefing({ found, basket, onCost, filtered, look }) {
+export default function Briefing({ found, basket, onCost, filtered, look, tested = 400 }) {
+  const added = found?.picks.filter((s) => s.added).length || 0;
   // holding on to a pick that slipped a little did at least as well in the test
   const patient = patientOf(basket);
   return (
@@ -39,7 +41,7 @@ export default function Briefing({ found, basket, onCost, filtered, look }) {
           </Typography>
           <Box sx={{ display: "grid", gridTemplateColumns: { "@": "repeat(2, minmax(0, 1fr))", "@600": "repeat(5, minmax(0, 1fr))" }, columnGap: 2.5, rowGap: 2.2, mt: 3, maxWidth: 1100 }}>
             <Stat first value={signed(basket.strictPct)} label="a month against the average stock, counting companies that later shrank or failed" color={basket.strictPct > 0 ? "success.main" : "error.main"} />
-            <Stat value={signed(basket.excessPct)} label="the same among today's S&P 500 companies only, which is hindsight" />
+            <Stat value={signed(basket.excessPct)} label={`the same among today's ${tested} largest S&P 500 companies only, which is hindsight`} />
             <Stat value={`${basket.lossMonthsPct}%`} label="of months it lost money" />
             <Stat value={`${basket.worstMonthPct}%`} label="in its worst month" color="error.main" />
             {basket.pickLostPct != null && <Stat value={`${basket.pickLostPct}%`} label="of months a single pick lost money" />}
@@ -65,6 +67,13 @@ export default function Briefing({ found, basket, onCost, filtered, look }) {
             </Typography>
           )}
           <Typography sx={{ ...small, mt: basket.costs?.length > 1 ? 0.6 : 2.2, maxWidth: "80ch" }}>
+            {added > 0 && (
+              <>
+                <b>This test does not cover {added === found.picks.length ? "any" : word(added)} of today&apos;s {word(found.picks.length)} picks</b>: {added === 1 ? "it is" : "they are"} among the 100
+                stocks added for being new or popular. With those in the test the basket&apos;s months swung ±{WITH_ADDED.volPct[1]}% instead of
+                ±{WITH_ADDED.volPct[0]}%, and its deepest fall averaged {-WITH_ADDED.maxDrawdownPct[1]}% instead of {-WITH_ADDED.maxDrawdownPct[0]}%.{" "}
+              </>
+            )}
             {verdictOf(basket)}
             {basket.momentumPct > basket.excessPct && (
               <>
@@ -93,7 +102,7 @@ export default function Briefing({ found, basket, onCost, filtered, look }) {
           <More label="How this was tested" sx={{ mt: 0.6 }}>
             <Typography sx={{ ...small, maxWidth: "80ch" }}>
               Walk-forward test over {basket.months} months, re-formed monthly, after {basket.costBps / 100}% trading costs per trade:
-              among today&apos;s S&amp;P 500 companies the basket averaged <b>{signed(basket.avgPct)}</b> a month against <b>{signed(basket.universeAvgPct)}</b> for the average
+              among the {tested} largest of today&apos;s S&amp;P 500 companies the basket averaged <b>{signed(basket.avgPct)}</b> a month against <b>{signed(basket.universeAvgPct)}</b> for the average
               stock and <b>{signed(basket.marketAvgPct)}</b> for the S&amp;P 500, and beat the average stock in {basket.beatUniversePct}% of
               months. For each 1% that its months swung it returned {basket.perSwing}%, the average stock {basket.universePerSwing}%, the
               S&amp;P 500 {basket.marketPerSwing}%. Its months swung more (typically ±{basket.volPct}% vs ±
