@@ -1279,7 +1279,7 @@ const answerInsiders = (req, send) =>
 // ---------- notifications ----------
 
 // the app's key is made from the secret of the sessions, so there is nothing to set up
-const push = pushing.createPush({ store: devices, seed: () => auth.sign("push"), contact: APP_URL.startsWith("https:") ? APP_URL : "https://stock-radar-us.onrender.com" });
+const push = pushing.createPush({ store: devices, seed: () => auth.sign("push"), contact: APP_URL.startsWith("https:") ? APP_URL : "https://mystockradar.onrender.com" });
 const pushed = alerts.createSender({
   store: devices,
   most: 2000,

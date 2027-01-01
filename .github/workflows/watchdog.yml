@@ -25,7 +25,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TITLE: The live app needs a look
         run: |
-          found="$(node .github/watchdog.mjs https://stock-radar-us.onrender.com/api/health)"
+          found="$(node .github/watchdog.mjs https://mystockradar.onrender.com/api/health)"
           open="$(gh issue list --state open --limit 200 --json number,title,author --jq "[.[] | select(.title == \"$TITLE\" and .author.is_bot)][0].number // empty")"
           echo "${found:-all is well}"
           if [ -n "$found" ] && [ -z "$open" ]; then

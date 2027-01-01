@@ -22,4 +22,4 @@ jobs:
     steps:
       - name: Ask the app whether it is there
         # never fails: an app that is slow to wake must not send an email every 5 minutes
-        run: curl -sS -m 100 --retry 1 -o /dev/null -w "answered %{http_code} in %{time_total}s\n" https://stock-radar-us.onrender.com/api/health || echo "no answer this time"
+        run: curl -sS -m 100 --retry 1 -o /dev/null -w "answered %{http_code} in %{time_total}s\n" https://mystockradar.onrender.com/api/health || echo "no answer this time"

@@ -945,7 +945,7 @@ The app makes its `users` table itself the first time someone signs up.
    first time, Google asks for the consent screen: an app name and a contact
    address are enough.)
 2. Under **Authorized JavaScript origins** add every address the app is opened
-   at: `https://stock-radar-us.onrender.com`, and for your own computer
+   at: `https://mystockradar.onrender.com`, and for your own computer
    `http://localhost` and `http://localhost:3000` (Google wants both).
 3. Set the consent screen to **In production**, or only the test users you
    list can sign in. Only the name and email are asked for, which needs no
